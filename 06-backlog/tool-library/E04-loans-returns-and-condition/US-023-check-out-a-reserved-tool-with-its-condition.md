@@ -3,10 +3,11 @@ id: US-023
 title: Check out a reserved tool with its condition
 epic: E04
 traces_to: [BR-005, BR-015, BR-011, NFR-001, NFR-004, NFR-006]
-depends_on: [US-006, US-008, US-012, US-018, US-019, US-026, US-032]
-components: [WebClient, ApiService, Lending, AllocationEngine, PrimaryDatabase, PilotEvidence, Localisation, POST /api/v1/loans, GET /api/v1/reservations, GET /api/v1/operations/{key}, Loan, ConditionRecord, Reservation, ReservationIssue, Allocation, Acknowledgement, ToolBlock, AuditEvent, IdempotencyRecord]
+depends_on: [US-002, US-003, US-005, US-006, US-007, US-008, US-012, US-014, US-017, US-018, US-019, US-020, US-021, US-022, US-026]
+components: [Lending, AllocationEngine, MemberPrivacy, Catalogue, ApiService, IdentityAccess, WebClient, Localisation, PrimaryDatabase, POST /loans, GET /reservations, GET /tools, "GET /labels/{code}", "GET /operations/{key}", POST /acknowledgements, Tool, Member, LendingPoint, LendingRuleVersion, Reservation, ReservationIssue, Allocation, Loan, ToolBlock, ConditionRecord, Acknowledgement, TextVersion, IdempotencyRecord, AuditEvent]
+creates: [POST /loans, ConditionRecord]
 priority: Must
-estimate: L
+estimate: XL
 status: Draft
 ---
 
@@ -15,36 +16,42 @@ status: Draft
 **As a** volunteer, **I want** to check out a reserved tool with its condition, **so that** the loan starts with a complete record.
 
 ## Acceptance Criteria
-- [ ] Given an eligible member with a collectable reservation and all required acknowledgements, when the volunteer confirms the borrower is present, chooses "no issue" or enters a condition note, confirms an allowed due date and saves, then one transaction creates the `Loan` (tool, borrower, actual and entry times, due date, recorder) and the outgoing `ConditionRecord` (result, time, recorder). It also marks the reservation collected, links the acknowledgements to the loan, writes the audit event, and updates the reservation's existing `Allocation` row with `loan_id` and period `[checkout date, due + 1)`.
-- [ ] Given the check-out form, when it opens, then no condition result is preselected and "no issue" takes one action. If the volunteer saves without a result, or chooses "issue noted" without a note, nothing is saved and the entered data is kept.
-- [ ] Given a blocked or retired tool, an open loan (including an exception loan), an ineligible member, an unresolved blocking reservation issue, a borrower who is not the reservation holder, a collection before the start date, or a due date that overlaps another allocation, when check-out is attempted, then it is refused with a specific reason and nothing is saved. This also holds when a block or cancellation commits at the same moment.
-- [ ] Given a required acknowledgement of the current loan rules or published tool safety text is missing, or safety text is missing while `missing_safety_text_blocks` is true, when check-out is attempted, then it is refused with a reason that says what is missing.
-- [ ] Given the response is lost after saving, when the client checks the operation or retries with the same idempotency key, then only one loan exists and the original result is returned. The screen shows "Saved", "Not saved" or "Result unknown". If the result cannot be checked, it directs the volunteer to the paper fallback. Reusing the key with a different payload returns 409.
-- [ ] Given the technical design's test network and data volume, when check-out saves are load tested, then the client-measured p95 is under 3 s. Application screen time is recorded as `task_duration_ms`, so that, with observation, the NFR-004 targets can be checked: median under 30 s and no more than 15 s longer than the current method.
+- [ ] Given an active reservation that may be collected today, an eligible borrower who is present and all required acknowledgements, when a volunteer or coordinator records the condition, confirms the due date and saves, then these are saved together: a loan (tool, borrower, actual and entry times, due date, recorder, source `reservation`), an `out` condition record, the reservation as `collected`, the acknowledgement links and an audit event. The same allocation row gains the loan and covers checkout date to due date, and a clear "Saved" result is shown.
+- [ ] Given the check-out form, when it opens, then no condition is preselected and "no issue" takes one action. Saving with no condition, or with `issue_noted` and no note, is refused, and the entered data is kept.
+- [ ] Given a blocked or retired tool, an ineligible borrower, any open loan on the tool, a conflicting allocation or exception, a missing acknowledgement of a current version, missing safety text when the rules say it blocks lending, or a reservation whose blocking condition remains (rechecked live for late return and missed collection), when check-out is attempted, then nothing is saved and the specific reason is shown.
+- [ ] Given a collection before the reservation's start date, a borrower other than the reservation's member, `borrower_present` not true, a due date that breaks the lending rules or reaches another claim, or a member session, when check-out is attempted, then it is refused and nothing changes.
+- [ ] Given a check-out racing a cancellation, a block, another check-out or an overlapping reservation, or a lost response retried with the same idempotency key, when processed, then no conflicting allocation or second open loan is created, and a repeat returns the original result. A reused key with a different payload gets 409. If the outcome cannot be checked, the app shows "Result unknown" and directs the volunteer to the paper fallback.
+- [ ] Given the NFR-001 test conditions and timed desk tests, when reserved tools are checked out, then the client-measured 95th percentile save is under 3 s. The median check-out, including condition recording and any acknowledgement at the desk, is under 30 s and no more than 15 s longer than the current method. Acknowledgement time is also reported separately.
 
 ## Technical Notes
-- `POST /api/v1/loans` (Volunteer, Coordinator) takes `CheckOut`: `tool_id`, `member_id`, `reservation_id`, `due_date`, `condition`, `borrower_present` and optional `task_duration_ms`.
-- Follow the allocation write flow: reserve the idempotency key, lock `Member` and then `Tool`, check, then write. Only `AllocationEngine` writes `Allocation` and `ReservationIssue`.
-- Late-return and missed-collection issues are rechecked live. A flagged reservation authorises check-out only after its blocking condition is gone.
-- The exclusion constraint, the `guard_allocation` trigger and the `uq_loan_open` index back up the service checks. Map constraint violations to 409 with a reason code.
-- The loan, condition record, reservation change, allocation change, acknowledgement links, audit event and idempotency result commit together.
-- `WebClient` selects the tool by search or typed code. It keeps the idempotency key and operation type in `sessionStorage` until the result is known. Scanning (US-013) is not a prerequisite.
-- Overdue status and availability are derived, not stored.
+- Endpoint: `POST /api/v1/loans` with the `CheckOut` schema (`tool_id`, `member_id`, `reservation_id`, `due_date`, `condition`, `borrower_present`, `task_duration_ms`) and `Idempotency-Key`.
+- The screen selects the tool through `GET /tools` or `GET /labels/{code}` and the reservation through `GET /reservations`. It records a missing acknowledgement through US-026 without losing the form. Camera scanning is US-013.
+- Write order: reserve the idempotency key; lock `Member`, then `Tool`, with `FOR NO KEY UPDATE`; check permission, eligibility, restriction, tool state, blocks, open loans, rules, reservation issues and acknowledgements; then write. No external call is made under the lock.
+- Only `AllocationEngine` writes `Allocation` and `ReservationIssue`. It converts the existing row to `[checkout date, due + 1)`. The `guard_allocation` trigger checks this gain of claim again.
+- `Lending` owns `Loan` and `ConditionRecord` and uses the acknowledgement check from US-026 and the `MemberPrivacy` eligibility check from US-006.
+- `Loan` and `ToolBlock` come from US-017. `original_due_date` equals `due_date` at check-out.
+- Constraint violations return 409 with a specific reason code. A failed save keeps the form data.
 
 ## Tasks
-- [ ] Add `PrimaryDatabase` migrations and `Lending` models for `Loan` and `ConditionRecord`, including constraints and indexes, and connect `Allocation.loan_id` to the overdue and open-loan guards.
-- [ ] Add the `AllocationEngine` operation that converts a reservation's allocation into a loan, with lock order, live issue rechecks and constraint-to-reason mapping.
-- [ ] Implement `POST /api/v1/loans` for reserved check-out in `ApiService` and `Lending`: authorisation, eligibility and acknowledgement checks, condition validation, audit and idempotency.
-- [ ] Add PostgreSQL integration tests in `Lending` and `AllocationEngine` for every refusal, parallel check-outs, a racing cancellation or block, repeated keys and the role matrix.
-- [ ] Build the `WebClient` reserved check-out flow with Spanish and Catalan `Localisation` keys, specific refusal messages, kept form data and the three save states.
-- [ ] Record check-out timing from `WebClient` as `PilotEvidence` (marking test transactions) and add the NFR-001 save-time test for `POST /api/v1/loans`.
+- [ ] Add the `ConditionRecord` migration in `PrimaryDatabase`, with one record per loan and stage and the result checks.
+- [ ] Implement the `AllocationEngine` collect operation: lock order, in-place `Allocation` conversion, due-date checks and live `ReservationIssue` rechecks.
+- [ ] Implement the `Lending` check-out service: eligibility, safety-text rule, acknowledgement check and linking, `Loan`, `ConditionRecord` and `AuditEvent` in one transaction.
+- [ ] Add `POST /loans` in `ApiService` with the staff-only `IdentityAccess` policy, `CheckOut` validation, `IdempotencyRecord` handling and reason codes.
+- [ ] Build the reserved check-out screen in `WebClient`: tool and reservation selection, acknowledgement step, condition, due date, the three result states and `Localisation` keys.
+- [ ] Add PostgreSQL tests for `AllocationEngine` and `Lending`: collection racing cancellation, block and reservation, parallel check-outs, retries, refusal reasons, role access and daylight-saving days.
+- [ ] Measure `POST /loans` save time under load, and run timed desk tests of the `WebClient` flow against a recorded baseline.
 
 ## Open Questions
-- Assumption: collection before the reservation start date is refused, as the technical design proposes until the site decides.
-- Assumption: a different person cannot collect a reservation as the same loan (PRD-proposed). The system relies on the volunteer's `borrower_present` confirmation and cannot verify identity itself.
-- Assumption: the due date defaults to the reservation end date. Whether the volunteer may shorten or extend it, within the lending rules, is not settled.
-- Assumption: no collection is allowed after the reservation has been marked missed. The handling of late collection before that, including after the end date, depends on the missed-collection rule from Discovery.
-- Assumption: collection hours do not by themselves refuse a desk check-out. Neither source says whether they should.
-- Assumption: a processing restriction or objection does not have a settled effect on collecting an existing reservation. The design only says that restriction blocks new bookings, pending the controller's decision.
-- Assumption: US-019 delivers the `Allocation` table, guard trigger, `ReservationIssue`, idempotency handling and the operation status endpoint, and US-032 delivers `ToolBlock`. If US-019 does not, this story becomes XL. Split out the shared transaction and idempotency foundation as separate work.
-- Assumption: in-app timing alone does not meet NFR-004. The current-method baseline and acknowledgement time at the desk need observation, and required desk acknowledgement time counts in check-out time (PRD-proposed).
+- This is XL. Proposed split: (1) condition schema, collect operation, API and database tests; (2) desk screen, retry states and timing tests. Add the new story IDs to the PRD story map before splitting.
+- Build order: US-026 comes before this story despite its higher number, because check-out requires acknowledgement. Assumption: the proposed rule that acknowledgement is required before check-out is accepted.
+- Assumption: collection before the start date is refused, as the design says, until the site decides. Collection after the reservation's end date is also refused; this is not settled.
+- Assumption: once the missed-collection rule has passed, check-out against that reservation is refused, even if it is not yet marked missed. Whether staff can override this or must use a walk-in needs a Discovery decision.
+- Assumption: any open reservation issue refuses check-out until it is resolved or its cause is gone. As in US-022, a `rule_change` issue that staff have kept allows collection.
+- Assumption: the due date defaults to the reservation's end date. It may be shortened, or extended within `max_loan_days` if nothing conflicts. Whether extension is allowed, and how the limit is counted, is not settled.
+- Assumption: a processing restriction refuses check-out, as it refuses new bookings. The controller must confirm this.
+- Whether collection hours restrict when a check-out can be saved is not settled. Assumption: they do not.
+- A safety concern found at check-out is not part of this flow. Assumption: the volunteer does not lend the tool and applies a block through US-032.
+- Who may collect for a borrower needs confirmation. The PRD proposes that a different person cannot collect on the same loan.
+- Assumption: this story only accepts `task_duration_ms` and checks timing by observation. `PilotEvidence` does not exist yet, so US-063 decides how timings are stored.
+- A current-method baseline is needed for the 15 s comparison.
+- Wrong tool selection is corrected through US-041.

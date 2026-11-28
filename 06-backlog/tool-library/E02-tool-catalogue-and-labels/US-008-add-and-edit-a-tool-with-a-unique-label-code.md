@@ -3,8 +3,9 @@ id: US-008
 title: Add and edit a tool with a unique label code
 epic: E02
 traces_to: [BR-001, NFR-004]
-depends_on: [US-001, US-002, US-011]
-components: [Catalogue, WebClient, ApiService, PrimaryDatabase, POST /tools, GET /tools/{id}, PATCH /tools/{id}, PUT /tools/{id}/label, GET /labels/{code}, Tool, Label, AuditEvent]
+depends_on: [US-002, US-003, US-007]
+components: [Catalogue, ApiService, IdentityAccess, WebClient, Localisation, PrimaryDatabase, GET /tools, POST /tools, GET /tools/{id}, PATCH /tools/{id}, PUT /tools/{id}/label, Tool, Label, TextVersion, AuditEvent]
+creates: [Catalogue, GET /tools, POST /tools, GET /tools/{id}, PATCH /tools/{id}, PUT /tools/{id}/label, Tool, Label]
 priority: Must
 estimate: L
 status: Draft
@@ -15,36 +16,36 @@ status: Draft
 **As a** volunteer, **I want** to add and edit a tool with a unique label code, **so that** the catalogue matches physical stock.
 
 ## Acceptance Criteria
-- [ ] Given a signed-in volunteer or coordinator and an unassigned label, when they save a new tool with a name, a category and that label's code, then an active tool with a random identifier is created, the label becomes assigned to it and the screen shows "Saved" with the typed code.
-- [ ] Given an existing tool, when a volunteer edits its name, category or description using the current `version`, then the change is saved. A stale `version` returns 409, nothing is overwritten and the entered values stay on screen.
-- [ ] Given a code that is unknown, already linked to another tool or replaced, when a volunteer tries to link it, then the link is refused with a specific reason, no label or tool link changes and the form keeps the entered data. This includes two simultaneous requests for one label, of which only one can succeed.
-- [ ] Given a tool whose label is damaged or lost, when a volunteer assigns a new unassigned label, then the old label becomes replaced and cannot be reused, the tool has exactly one assigned label and the replacement is audited.
-- [ ] Given a signed-in member, when they call a tool create, edit or label assignment endpoint, then the server refuses the request and nothing changes.
-- [ ] Given prepared labels and the agreed timed test, when volunteers add tools, then the median time from starting a tool to a saved record with its label attached is under 2 minutes, including any photo where US-010 is delivered.
+- [ ] Given a signed-in volunteer or coordinator, when they save a new tool with a name, a category and an unassigned label code, then an active tool with a random identifier is created, the label is assigned to it, and a clear saved result is shown.
+- [ ] Given an existing tool, when staff edit its name, category or description with the current `version`, then the change and an attributable, timestamped audit event are saved together.
+- [ ] Given a label code that is unknown, already assigned or previously replaced, when staff try to link it, then the server refuses with a specific reason. No label changes, and the entered data stays on screen.
+- [ ] Given a damaged or lost label, when staff assign an unassigned label with a replacement reason, then the old label becomes `replaced` and can never be reused. The new label is the tool's only assigned label, and the change is audited.
+- [ ] Given a member session or a stale `version`, when a tool create, edit or label request is sent, then the server returns 403 for the member or 409 for the stale version, and nothing changes.
+- [ ] Given a volunteer on the pilot's test phone with a prepared label, when timed adding of tools is observed, then the median time to save a tool with its label attached is recorded against the target of under 2 minutes. The check is repeated with a photo if US-010 is delivered.
 
 ## Technical Notes
-- `Catalogue` owns `Tool` and `Label`. `Tool.id` is the random tool identifier. Two identical physical tools have separate records and labels.
-- Endpoints: `POST /tools` (`ToolCreate`, optional `label_code`), `GET /tools/{id}`, `PATCH /tools/{id}` (`ToolPatch` with `version`), `PUT /tools/{id}/label` (`LabelAssign`) and `GET /labels/{code}`. This story resolves codes for linking; US-012 adds the lookup used to find tools.
-- The partial unique index `uq_label_active` allows one assigned label per tool. `Label.scan_id` and `Label.short_code` are unique.
-- This story maintains the normalised `Tool.search_text` (lower case, accents folded). US-012 adds search and the trigram index.
-- Each change commits in one transaction with its `AuditEvent`. Audit detail holds allow-listed references only, with no names or free text.
-- State changes in this story do not include retirement (US-009). The photo is covered by US-010 and safety text by US-014.
-- `Tool.blocked` is derived from open `ToolBlock` rows and is never an editable field.
-- `Tool.is_test` marks test records so pilot measures can exclude them.
+- `Catalogue` owns `Tool` and `Label`. `Tool.id` is the random tool identifier. `Label` holds `scan_id`, a unique `short_code` and a status of `unassigned`, `assigned` or `replaced`. The partial unique index `uq_label_active` allows one assigned label per tool.
+- This migration creates `Tool` and adds the foreign key on `TextVersion.tool_id`, as US-007 expects.
+- `GET /tools` is a basic paginated list here. Search is added in US-012. `GET /tools/{id}` returns role-filtered details.
+- `PATCH /tools/{id}` edits details only in this story. Retirement is added in US-009.
+- `PUT /tools/{id}/label` takes `code` and an optional `replacement_reason`. `POST /tools` also accepts an optional `label_code`.
+- Each change commits in one transaction with its `AuditEvent`. A failed save keeps the form data, and a retry must not create a duplicate.
+- Label batches are generated in US-011. Tests here use seeded labels.
 
 ## Tasks
-- [ ] Add the `Tool` model and migration, including `version`, `state`, `search_text` and `is_test` in `PrimaryDatabase`, and add the `Label.tool_id` foreign key and `uq_label_active` index.
-- [ ] Add `Catalogue` create, read and edit services with `POST /tools`, `GET /tools/{id}` and `PATCH /tools/{id}`, including role checks, version conflicts and `AuditEvent` writes.
-- [ ] Add label linking and replacement in `Catalogue` with `PUT /tools/{id}/label` and `GET /labels/{code}`, locking so concurrent requests cannot link one label twice.
-- [ ] Build the `WebClient` add and edit screens with typed code entry, clear saved, not saved and unknown results, and form data kept after errors.
-- [ ] Add integration tests on PostgreSQL for the role matrix, stale versions, invalid and replaced codes and concurrent label assignment.
-- [ ] Run and record a timed `WebClient` cataloguing test with prepared labels against the 2-minute target.
+- [ ] Add `Tool` and `Label` migrations in `PrimaryDatabase`, with status checks, unique indexes and the `TextVersion.tool_id` foreign key.
+- [ ] Create the `Catalogue` module with `GET /tools`, `GET /tools/{id}` and role-filtered response models in `ApiService`.
+- [ ] Add `POST /tools` and `PATCH /tools/{id}` with the staff-only `IdentityAccess` policy, versioning, duplicate-safe retry and `AuditEvent` writes.
+- [ ] Add `PUT /tools/{id}/label` for assignment and replacement, with tests for concurrent assignment and code reuse.
+- [ ] Build the mobile add, edit and label-link screens in `WebClient` with `es` and `ca` keys in `Localisation`, keeping entered data after errors.
+- [ ] Add role-matrix tests and record observed cataloguing timings on a test phone.
 
 ## Open Questions
-- Assumption: a tool can be saved without a label, because `label_code` is optional in the technical design, and is shown as "No label". The PRD says each active tool has a unique typed code. Confirm whether an unlabelled tool may be reserved or lent.
-- Assumption: `label_code` and `LabelAssign.code` accept either the typed code or the scanned identifier.
-- Assumption: name and category are the only required fields. Category is free text, since no category list is defined.
-- The PRD says a retry must not create a duplicate, but the technical design defines no idempotency key for `POST /tools`. A linked `label_code` makes a retry conflict instead of duplicating, but a tool saved without a label is not protected. Decide whether to add `Idempotency-Key`.
-- Assumption: `replacement_reason` is required when a tool already has a label.
-- No story is named as the creator of the `AuditEvent` table and write service. Assumption: it exists from the E01 foundation work; otherwise add it to this story and re-estimate.
-- `Tool.blocked` needs `ToolBlock`, which E05 creates. Assumption: it returns false until then, no real lending happens before blocks are delivered, and US-032 connects it.
+- Assumption: as the earliest story that needs them, this one creates `Catalogue`, `Tool`, `Label`, `GET /tools` and `GET /tools/{id}`. US-011 creates label batches and therefore follows this story. Real cataloguing needs both.
+- The PRD says each active tool has a unique short code, but the design makes `label_code` optional and `short_code` nullable. Assumption: a tool may be saved without a label and is shown as unlabelled. Whether an unlabelled tool may be lent is not settled.
+- The design does not define how a retried `POST /tools` is recognised, because its idempotency key does not cover tool creation. Assumption: the web client blocks repeat submission, and a request with an already assigned label code is refused. A retry without a label code needs a decision from the tech lead.
+- Assumption: a replacement reason is required when the tool already has a label. The design marks the field optional.
+- Assumption: tool names need not be unique, because identical tools have separate records and codes.
+- The `Tool` response includes `blocked`, but `ToolBlock` arrives in US-032. Assumption: US-032 adds the derived value. No real lending happens before then.
+- The design does not say how `task_duration_ms` is captured for cataloguing. In-app timing is left to US-063. Timing through label attachment needs observation.
+- The estimate is at the top of L. If it grows, split label assignment and replacement into a follow-up story. That would need a new story ID in the PRD.

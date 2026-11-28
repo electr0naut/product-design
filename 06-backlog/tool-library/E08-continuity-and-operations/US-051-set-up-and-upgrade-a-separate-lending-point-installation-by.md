@@ -3,8 +3,9 @@ id: US-051
 title: Set up and upgrade a separate lending-point installation by script
 epic: E08
 traces_to: [BR-006, NFR-002, NFR-003, NFR-013]
-depends_on: []
-components: [OpsToolkit, EdgeProxy, ApiService, JobRunner, PrimaryDatabase, ObjectStore, WebClient, IdentityAccess, Telemetry, "GET /health", LendingPoint]
+depends_on: [US-001, US-002, US-004, US-007, US-010]
+components: [OpsToolkit, EdgeProxy, ApiService, JobRunner, WebClient, PrimaryDatabase, ObjectStore, IdentityAccess, EmailGateway, RecoveryLedger, GET /health, provision, upgrade, LendingPoint, Account, AuthToken, Job]
+creates: [EdgeProxy, GET /health, provision, upgrade]
 priority: Must
 estimate: XL
 status: Draft
@@ -15,37 +16,38 @@ status: Draft
 **As an** operator, **I want** to set up and upgrade a separate lending-point installation by script, **so that** it is repeatable without undocumented knowledge.
 
 ## Acceptance Criteria
-- [ ] Given a prepared host and valid installation settings and secrets, when the second authorised person runs `provision` using only the documentation, then a healthy installation is created with its own database, database role, object credentials, secrets, containers, network, hostname and configuration, using the shared versioned image.
-- [ ] Given two installations with synthetic data, when the separation test uses one installation's database, object or session credentials against the other, then every attempt fails. The runtime database role also cannot alter the schema or disable triggers.
-- [ ] Given a new version, when `upgrade` runs, then it confirms a successful backup before any database migration, rolls out one installation at a time, checks health and records the version.
-- [ ] Given a missing setting or secret, a failed backup step or any failed command, when `provision` or `upgrade` runs, then it stops at the first failure, reports the step and starts no further installation. A documented rollback or forward fix applies.
-- [ ] Given a code change, when the pipeline runs, then lint, type, test, migration and build checks must pass, staging uses only synthetic data, and production rollout needs manual approval.
-- [ ] Given scripts, images, logs and the repository, when they are checked, then no plain-text secret appears, containers run as non-root and only `EdgeProxy` is publicly reachable.
+- [ ] Given a prepared host and a complete installation configuration, when the operator runs `provision` following only the documented steps, then it creates a separate database and database roles, object storage prefix or bucket with its own credentials, secrets, containers, network, hostname and `LendingPoint`. It uses the shared versioned image, issues the first coordinator invitation and finishes with a passing `GET /health`.
+- [ ] Given two installations on one host, when separation tests use one installation's database credentials, storage credentials and sessions against the other, then every attempt fails. `CONNECT` is revoked from `PUBLIC`, and the runtime database role cannot alter the schema or disable triggers.
+- [ ] Given a deployed installation, when its configuration is checked, then only `EdgeProxy` is public, TLS is 1.2 or higher with HSTS and the required security headers, database storage and objects are encrypted at rest, containers run as non-root, no secret is stored in plain text in Git, images or logs, and operator access uses individual accounts with multi-factor authentication that is logged.
+- [ ] Given a new version that has passed lint, type, test and build checks and has been deployed to staging with synthetic data, when it is manually approved and the operator runs `upgrade`, then installations are upgraded one at a time, a backup of the installation is confirmed before any database migration, and the new version passes its health check before the next one starts.
+- [ ] Given any step of `provision` or `upgrade` fails, when the script detects it, then it stops at the first failure, exits with an error, does not move on to another installation and points to the documented rollback or forward fix. A rerun does not overwrite or delete an existing installation's data.
+- [ ] Given a call to `GET /health` without signing in, when the service is healthy or unhealthy, then it returns 200 or 503 with no personal or internal detail.
 
 ## Technical Notes
-- Hosting option A is recommended but not decided: Docker Compose, shared `EdgeProxy`, PostgreSQL and `BackupAgent`, and per-installation `api` and `jobrunner`.
-- `OpsToolkit` provides `provision` and `upgrade`. There are no public endpoints for them.
-- PostgreSQL 16+ needs `btree_gist` and `pg_trgm`. Revoke `CONNECT` from `PUBLIC`, and separate the migration and runtime roles.
-- Secrets are encrypted files (for example SOPS with age), mounted read-restricted. They are separate per environment and installation.
-- TLS 1.2+ with 1.3 preferred, HSTS, security headers and encrypted volumes. `GET /health` returns no internal detail.
-- Environments are local, staging and production. Releases avoid lending hours and the 24 hours before the busiest session, except urgent fixes. Migrations use expand-and-contract.
-- US-001 (first coordinator) and US-007 (first privacy notice) add their own `OpsToolkit` commands. US-030 assumes safety contacts are set through installation configuration.
-- US-052 supplies the real backup. Until then, `upgrade` refuses to migrate an installation that holds anything other than disposable synthetic data.
+- `OpsToolkit` gains the `provision` and `upgrade` scripts. Docker with Docker Compose is used, with no Kubernetes.
+- Shared services are `EdgeProxy` (TLS, static files, hostname routing, size and rate limits, headers) and PostgreSQL. Each installation has its own `ApiService` and `JobRunner` containers and configuration. `WebClient` is built once.
+- `PrimaryDatabase` needs `btree_gist` and `pg_trgm`. Migrations use Alembic with expand-and-contract changes, run by a migration role that is separate from the runtime role.
+- `ObjectStore`, `EmailGateway` and `RecoveryLedger` get per-installation keys. The ledger credential is write-only.
+- The first coordinator uses `IdentityAccess` invitations (`Account`, `AuthToken`, `Job`).
+- Environments are local, staging (synthetic data only) and production. Releases avoid lending hours and the 24 hours before the busiest session, except urgent fixes.
+- The product CI pipeline is separate from this document repository's `make check`.
 
 ## Tasks
-- [ ] Define the Docker Compose and `EdgeProxy` setup for shared and per-installation services, with health checks, resource limits, restart policies and TLS.
-- [ ] Add the `OpsToolkit` `provision` script for the database, roles, `ObjectStore` access, hostname and `LendingPoint` configuration, including support and safety contacts.
-- [ ] Add per-environment and per-installation secret handling, with second-person recovery access and key rotation instructions.
-- [ ] Add automated installation separation and runtime-role tests with two synthetic installations.
-- [ ] Add the `upgrade` script with the backup precondition, migrations, staged rollout, health check, version record, stop-on-failure and rollback or forward-fix notes.
-- [ ] Add the product CI/CD pipeline stages, using real PostgreSQL and a synthetic staging deployment with manual production approval.
-- [ ] Write the setup and upgrade runbooks and record a clean rehearsal by the second authorised person.
+- [ ] Define the Compose stack and `EdgeProxy` configuration, with hostname routing, TLS, headers, limits, log scrubbing, non-root containers, health checks and resource limits.
+- [ ] Add `GET /health` to `ApiService`, with tests that it exposes no detail.
+- [ ] Write `provision` for databases, roles, extensions, `ObjectStore` access, `EmailGateway` and `RecoveryLedger` keys, `LendingPoint` configuration and the first coordinator invitation.
+- [ ] Add encrypted secret files and deployment-time mounting, with a documented rotation process and recovery access for a second authorised person.
+- [ ] Add CI gates for the product: lint, types, tests on real PostgreSQL (including concurrency and the role matrix), migration from the previous release, OpenAPI difference, Spanish and Catalan keys, accessibility checks, image build and scan, and a synthetic staging deployment.
+- [ ] Write `upgrade` with manual approval, one-at-a-time rollout, a pre-migration backup gate, stop on failure and a rollback or forward-fix note for each release.
+- [ ] Add two-installation separation tests for database, storage and session access.
+- [ ] Write the setup and upgrade runbooks, including local environment set-up, infrastructure access and named review of high-risk changes, and have the backup contact follow them on a clean host.
 
 ## Open Questions
-- Estimate is XL. Assumption: split into (a) the runtime stack, secrets, `provision` and separation tests, (b) `upgrade`, rollback and runbook rehearsal and (c) the CI/CD pipeline and staging. Part (a) may need further splitting after the hosting choice. Keep US-051 until the owner approves new IDs.
-- Hosting option A or C, the providers, EEA location and encrypted-volume support are Gate A decisions. Option C would change these tasks.
-- Many earlier-numbered stories need a runtime and CI foundation, but their dependency lists do not name this story. Assumption: part (a) and basic CI are scheduled first.
-- The final stage list includes OpenAPI comparison, translation completeness, accessibility, role-matrix and concurrency checks. Assumption: feature stories supply their tests, and this story supplies the pipeline hooks.
-- The design assigns no owner for changing safety and support contacts after setup. Assumption: the operator changes installation configuration with a documented script run.
-- The second authorised person, backup contact and named reviewer for high-risk changes are not yet named. A missing review must be recorded.
-- Capacity for 20 installations is unmeasured and must be tested before Gate E. It is not part of this estimate.
+- Estimate is XL. Suggested split, each part needing its own story ID in the PRD story map: (a) container stack, `EdgeProxy` and health check; (b) `provision`, secrets and separation tests; (c) CI gates and staging; (d) `upgrade` and runbooks.
+- The hosting option (design option A or C), region and providers are not selected. They must be decided at Gate A from quotes. Option A is assumed here. Encrypted volume support must be verified.
+- The pre-migration backup depends on the `backup` script from US-052, which depends on this story. Assumption: `upgrade` refuses to migrate without confirmation of a fresh backup. This is a manual, recorded step until US-052 connects it automatically.
+- `ObjectStore` is created by US-010, a Should story, but this Must story and signed documents or exports need it. Assumption: the `ObjectStore` part must be built even if the photo feature is cut. The backlog owner should consider moving its creation to a Must story.
+- The current backlog gives `OpsToolkit`, `ApiService`, `WebClient`, `PrimaryDatabase` and `LendingPoint` to US-007, and the first coordinator command is assumed to sit with the invitation work (US-001). Confirm this ownership. As a result, scripted setup comes after several features; the team may want an earlier basic deployment.
+- A second authorised person and the backup contact are not named.
+- Supported capacity for 20 installations is unmeasured. Assumption: this story proves repeatable setup and separation. Load testing, including the shared-host test before Gate E, is not covered and has no story.
+- If no named reviewer is available for a high-risk change, assumption: the missing review is recorded in the release record.

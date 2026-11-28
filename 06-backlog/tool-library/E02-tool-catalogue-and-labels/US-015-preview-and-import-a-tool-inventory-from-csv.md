@@ -3,8 +3,9 @@ id: US-015
 title: Preview and import a tool inventory from CSV
 epic: E02
 traces_to: [BR-030, NFR-010]
-depends_on: [US-008]
-components: [Catalogue, WebClient, ApiService, PrimaryDatabase, JobRunner, POST /tool-imports, POST /tool-imports/{id}/commit, ToolImport, Tool, AuditEvent, Job]
+depends_on: [US-002, US-003, US-007, US-008]
+components: [Catalogue, JobRunner, ApiService, IdentityAccess, WebClient, Localisation, PrimaryDatabase, POST /tool-imports, POST /tool-imports/{id}/commit, ToolImport, Tool, Job, AuditEvent]
+creates: [POST /tool-imports, POST /tool-imports/{id}/commit, ToolImport]
 priority: Should
 estimate: L
 status: Draft
@@ -15,37 +16,33 @@ status: Draft
 **As a** volunteer, **I want** to preview and import a tool inventory from CSV, **so that** I don't have to retype an existing list.
 
 ## Acceptance Criteria
-- [ ] Given a CSV in the documented format, when a volunteer or coordinator uploads it, then a preview shows the proposed tools, errors by row and likely duplicates, and no tool is created.
-- [ ] Given a valid preview that has not expired, when the user confirms it, then the previewed tools are created in one transaction, the result shows how many were created and the import is audited.
-- [ ] Given a file that is unreadable, over the size or row limit or missing required columns, or that has invalid rows, when it is uploaded or confirmation is tried, then the problems are reported (by row where possible) and no tool is created. Commit is refused while any row is invalid (assumption, see Open Questions).
-- [ ] Given an already committed import or a repeated confirmation, including two at once, when commit is requested, then no extra tools are created. Uploading the same file again shows a repeat-import warning before confirmation.
-- [ ] Given an expired preview or a failure during commit, when the user confirms, then nothing is partly imported and the screen says whether anything was saved. Expired preview data is purged.
-- [ ] Given cells that start like spreadsheet formulas or columns outside the documented tool fields, when the file is processed, then formulas are neutralised and extra columns are neither imported nor kept in the preview.
+- [ ] Given a valid CSV of tools, when a volunteer or coordinator uploads it, then a preview shows the rows to be created and any likely duplicates, and no tool is created yet.
+- [ ] Given invalid rows or a file that is malformed or over the limits, when it is validated, then problems are reported by row where possible, or for the whole file. Nothing is imported, and an import with errors cannot be committed.
+- [ ] Given a valid, unexpired preview, when staff confirm it, then all its tools are created in one transaction with an audit event. If any write fails, none is created.
+- [ ] Given a committed import, when the confirmation is repeated or sent twice at once, then no extra tools are created. When the same file is uploaded again, then a repeat-import warning is shown before confirmation.
+- [ ] Given a CSV with columns outside the allowed tool fields, such as member details, when it is uploaded, then the file is refused and those values are neither stored nor logged.
+- [ ] Given cells that could run as spreadsheet formulas, when the file is previewed and imported, then they are neutralised. A member session is refused, and an expired preview cannot be committed and its stored rows are purged.
 
 ## Technical Notes
-- `POST /tool-imports` uploads a multipart file and validates it. `POST /tool-imports/{id}/commit` confirms it.
-- `ToolImport` stores `file_sha256`, `preview`, `status`, `expires_at` and `committed_at`. Lock it at commit so only one confirmation applies.
-- Created tools follow the US-008 validation rules and `search_text` normalisation.
-- Do not keep the raw file or log row contents. Staging uses synthetic data only (NFR-010).
-- This story imports tools only. Member import is not specified.
-- Per the PRD, this story becomes Must if manual setup would block the pilot.
+- `POST /tool-imports` is a multipart upload. It stores a `ToolImport` with `file_sha256`, a `preview` of rows, errors and likely duplicates, a `status` and `expires_at`.
+- `POST /tool-imports/{id}/commit` locks the import, checks its status and expiry, then creates `Tool` rows through the `Catalogue` service.
+- Limit file size and row count. Keep file content out of logs and error monitoring.
+- A `Job` in `JobRunner` purges expired previews.
+- The import covers tools only. It assigns no labels, publishes no safety text and imports no members. Labels are linked afterwards through US-008.
 
 ## Tasks
-- [ ] Add the `ToolImport` model and migration, and document the `Catalogue` CSV format with a synthetic example file.
-- [ ] Add CSV parsing and validation in `Catalogue`, with size and row limits, row errors, formula neutralisation and likely-duplicate detection.
-- [ ] Add `POST /tool-imports` with role checks, preview storage and the repeat-file warning.
-- [ ] Add `POST /tool-imports/{id}/commit` with atomic `Tool` creation, repeat and expiry protection and `AuditEvent`.
-- [ ] Add a `JobRunner` job that purges expired `ToolImport` preview data.
-- [ ] Build the `WebClient` upload, preview, confirmation and result screens.
-- [ ] Add tests for bad files, repeated and concurrent commits, rollback, expiry and role access to the import endpoints.
+- [ ] Add the `ToolImport` migration in `PrimaryDatabase`.
+- [ ] Add CSV parsing in `Catalogue` with an allowed-column list, limits, formula neutralisation and row errors.
+- [ ] Add `POST /tool-imports` in `ApiService`, with likely-duplicate and repeated-file detection and the staff-only policy.
+- [ ] Add `POST /tool-imports/{id}/commit` with an atomic, repeat-safe transaction and `AuditEvent`, with concurrency tests.
+- [ ] Add the preview expiry and purge `Job` in `JobRunner`.
+- [ ] Build upload, preview, error and confirmation screens in `WebClient` with `Localisation` keys.
 
 ## Open Questions
-- The columns, encoding and delimiter are not defined. Assumption: UTF-8 with comma or semicolon delimiters, required `name` and `category` and optional `description`.
-- The PRD does not say whether valid rows may be imported when other rows fail. Assumption: all or nothing, so the user fixes the file and uploads it again.
-- The rule for a likely duplicate is not defined. Assumption: a matching normalised name and category, within the file or against existing tools, gives a warning only, because identical tools are allowed.
-- Assumption: a repeat of the same file warns but can be confirmed as a separate import.
-- File size limit, row limit and preview expiry have no values yet.
-- Assumption: the import assigns no labels and includes no safety text or photos. Labels are linked through US-008, so imported tools are unlabelled until then.
-- Tool descriptions could contain personal data. Assumption: guidance tells users to remove it before upload. Confirm with the privacy adviser whether a real inventory import must wait for Gate B.
-- The `JobRunner` foundation is not assigned to a particular story. Assumption: it exists first.
-- If the estimate grows after the format is agreed, split the work into upload with preview and confirmed commit.
+- This is a Should that becomes Must if manual setup would block the pilot. The inventory size and that decision need confirming in Discovery. If it becomes Must, it cannot be cut.
+- The CSV format is not defined. Assumption: UTF-8 with the columns name, category and optional description, where name and category are required. A downloadable template and other delimiters or encodings are not settled.
+- The size limit, row limit and preview expiry period are not set.
+- The rule for likely duplicates is not defined. Assumption: the same normalised name and category, within the file or against existing tools. It warns only, because identical tools are valid.
+- Assumption: staff can confirm a file despite duplicate or repeat-file warnings. Excluding single rows means correcting the file and uploading it again.
+- Refusing files with extra columns is an assumption made for data minimisation. It cannot detect personal data typed into allowed fields, so the screen should tell staff not to include any.
+- A member import is not specified. It would need a new story, data cleaning, a notice and Gate B.

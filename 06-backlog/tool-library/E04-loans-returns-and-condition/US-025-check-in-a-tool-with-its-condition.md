@@ -3,10 +3,11 @@ id: US-025
 title: Check in a tool with its condition
 epic: E04
 traces_to: [BR-005, BR-015, NFR-001, NFR-004]
-depends_on: [US-023, US-032]
-components: [WebClient, ApiService, Lending, AllocationEngine, SafetyControl, RecoveryLedger, JobRunner, PrimaryDatabase, PilotEvidence, Localisation, GET /api/v1/loans, POST /api/v1/loans/{id}/return, GET /api/v1/operations/{key}, Loan, ConditionRecord, Allocation, ReservationIssue, SafetyReport, ToolBlock, WarningTarget, Job, AuditEvent, IdempotencyRecord]
+depends_on: [US-002, US-003, US-004, US-007, US-008, US-012, US-017, US-019, US-022, US-023, US-024]
+components: [Lending, AllocationEngine, SafetyControl, Catalogue, ApiService, IdentityAccess, JobRunner, RecoveryLedger, WebClient, Localisation, PrimaryDatabase, GET /loans, "POST /loans/{id}/return", GET /tools, "GET /labels/{code}", "GET /operations/{key}", Tool, Member, LendingPoint, Reservation, ReservationIssue, Allocation, Loan, ConditionRecord, ToolBlock, SafetyReport, WarningTarget, IdempotencyRecord, Job, AuditEvent]
+creates: [GET /loans, "POST /loans/{id}/return", SafetyControl, SafetyReport, WarningTarget]
 priority: Must
-estimate: L
+estimate: XL
 status: Draft
 ---
 
@@ -15,35 +16,39 @@ status: Draft
 **As a** volunteer, **I want** to check in a tool with a "no issue" or noted condition result, **so that** its return and condition are recorded quickly.
 
 ## Acceptance Criteria
-- [ ] Given an open loan, when the volunteer chooses "no issue" or enters a note and saves without a block, then the return time, recorder and incoming `ConditionRecord` are saved and the allocation is released in one transaction. Under the technical design's test conditions, the client-measured save p95 is under 3 s. Screen time is recorded so that, with observation, the NFR-004 targets can be checked: median under 30 s and no more than 15 s longer than the current method.
-- [ ] Given the check-in form, when it opens, then no result is preselected and "no issue" takes one action. If the volunteer saves without a result, or chooses "issue noted" without a note, nothing is saved and the entered data is kept.
-- [ ] Given an open loan that is overdue, or whose tool is blocked or retired, when a valid check-in is saved, then the return is accepted. Existing blocks stay open and the tool's retired state does not change.
-- [ ] Given a safety concern at check-in, when the volunteer selects a block reason and saves, then the return, condition, any safety report, block, warning targets, allocation release and flags on affected reservations commit together. The tool is never available in between. A failure to ship the recovery ledger entry does not undo or delay the block.
-- [ ] Given a check-in with a block, when the transaction cannot be saved, then neither the return nor the block is saved and the screen says so clearly. It tells the volunteer to mark the physical tool, withhold it, add it to the fallback list and record the report on paper.
-- [ ] Given a lost response, repeated submission, stale loan version or already closed loan, when check-in is checked or submitted, then no second return or condition record is created. A retry with the same key returns the original result, and a stale or new conflicting request gets 409. An unknown result is shown as "Result unknown" until checked, with the paper fallback if it cannot be checked.
+- [ ] Given a tool on loan, when a volunteer or coordinator selects it, records "no issue" or a noted condition and saves, then the return time, recorder, `in` condition record, allocation release and audit event are saved together. "No issue" takes one action and is not preselected. A missing result, or a noted issue without a note, is refused and the form data is kept.
+- [ ] Given a safety concern at check-in, when the volunteer adds a block reason and saves, then the return, condition, block, any safety report, warning targets for affected reservations, reservation flags and allocation release are saved in one transaction. The tool is never available in between. If any part cannot be saved, the app clearly says nothing was saved and tells the volunteer to mark and withhold the tool and record the report on paper.
+- [ ] Given an open loan that is overdue, or whose tool is blocked or retired, when it is returned, then the return is accepted. Existing blocks stay. After an early or on-time return with no other restriction, a same-day walk-in succeeds if no reservation conflicts.
+- [ ] Given a stale `version`, an already returned loan or a repeat with the same idempotency key, when a return is sent, then a stale or second return gets 409 and a true repeat returns the original result. If the outcome cannot be checked, the app shows "Result unknown" and directs the volunteer to the paper fallback.
+- [ ] Given a member session, when it attempts a return, then it gets 403. When it lists loans, then it sees only its own, with no other person's identity.
+- [ ] Given the NFR-001 test conditions and timed desk tests, when tools are checked in, then the client-measured 95th percentile save is under 3 s. The median check-in, including condition recording, is under 30 s and no more than 15 s longer than the current method.
 
 ## Technical Notes
-- `POST /api/v1/loans/{id}/return` (Volunteer, Coordinator) takes `CheckIn`: `version`, `condition`, optional `block` (`reason`, optional `report`) and optional `task_duration_ms`.
-- `GET /api/v1/loans` supports finding the open loan after the tool is selected by search or typed code.
-- Lock the tool, close the loan, save the condition, apply the block through `SafetyControl`, create `WarningTarget` rows, and have `AllocationEngine` release the allocation and write `ReservationIssue`.
-- Releasing an allocation always passes the guard. Late-return issues are rechecked live.
-- The recovery ledger `Job` commits with the block and runs at once. No external call happens while the tool lock is held.
-- A return note records facts only, including when someone else brings the tool back. It assigns no fault.
-- Corrections, including a wrong tool selected, go through US-041.
+- Endpoints: `GET /api/v1/loans` (role-filtered and paginated) and `POST /api/v1/loans/{id}/return` with the `CheckIn` schema (`version`, `condition`, optional `block` with optional `report`, `task_duration_ms`) and `Idempotency-Key`.
+- Lock `Member`, then `Tool`. `AllocationEngine` sets `Allocation.live = false` and uses the US-022 flagging operation for `block` issues. Releases pass the `guard_allocation` trigger.
+- `SafetyControl` applies the block through a service interface that E05 stories reuse. `ToolBlock` comes from US-017. This story adds `SafetyReport` and `WarningTarget`, and the `ToolBlock.safety_report_id` foreign key.
+- `WarningTarget` is a snapshot, so a later cancellation does not remove a person. Being listed does not count as being warned.
+- The block commits locally with a `Job` that ships a `RecoveryLedgerEntry` (identifiers only) through the US-004 ledger. A ledger failure never delays or undoes the block.
+- `SafetyReport.responsible_person` uses the `LendingPoint` safety contacts. `AuditEvent` detail holds no free text.
 
 ## Tasks
-- [ ] Implement the `Lending` return transaction and `POST /api/v1/loans/{id}/return` with version check, condition record, audit and idempotency.
-- [ ] Add the `AllocationEngine` release operation, including live late-return issue handling.
-- [ ] Integrate `SafetyControl` into check-in so that report, block, warning targets, reservation flags and the `RecoveryLedger` job commit atomically.
-- [ ] Add `Lending` and `SafetyControl` integration tests for late, early, blocked and retired returns, failed block saves, ledger failure, repeated and stale requests, and no availability gap under concurrent reservation and check-out.
-- [ ] Add the role-filtered open-loan lookup to `GET /api/v1/loans`, with member ownership tests.
-- [ ] Build the `WebClient` check-in flow with the one-action "no issue", optional block, save states, block failure instructions and Spanish and Catalan `Localisation` keys.
-- [ ] Add check-in `PilotEvidence` timing and the NFR-001 save-time test.
+- [ ] Add `GET /loans` in `Lending` and `ApiService` with role filtering, ownership checks, pagination and separate member and staff response models.
+- [ ] Add the `SafetyReport` and `WarningTarget` migrations in `PrimaryDatabase`, with the `ToolBlock.safety_report_id` foreign key and the restriction on deleting safety reports.
+- [ ] Set up `SafetyControl` with an in-transaction block operation: `ToolBlock`, optional `SafetyReport`, `WarningTarget` snapshot, `AuditEvent` and the ledger `Job` in `JobRunner` for `RecoveryLedger`.
+- [ ] Implement the `Lending` return operation and `AllocationEngine` release, including `ConditionRecord`, locks, versioning and `ReservationIssue` flags.
+- [ ] Add `POST /loans/{id}/return` in `ApiService` with the staff-only policy, `IdempotencyRecord` handling and error codes.
+- [ ] Build the check-in screen in `WebClient`: tool selection, condition, safety block step, the three result states, paper fallback instructions and `Localisation` keys.
+- [ ] Add PostgreSQL tests for `Lending`, `AllocationEngine` and `SafetyControl`: atomic rollback, block racing reservation, late and early returns, overdue chains, same-day reissue, retries and ledger failure.
+- [ ] Measure `POST /loans/{id}/return` save time under load, and run timed desk tests of the `WebClient` flow.
 
 ## Open Questions
-- Assumption: no story in this epic covers lost-tool closure through `POST /api/v1/loans/{id}/loss`. PRD 4.4 and the technical design describe it, but the E04 story map has no ID for it. The product owner must assign it to a story. It is not part of this one.
-- Assumption: how to handle partial returns is not settled. The loan has a single return time, so there is no separate partial-return state.
-- Assumption: it is not settled whether the `reported_unsafe` reason requires a `SafetyReport`, or who the responsible person on a report created at check-in is.
-- Assumption: US-032 provides the reusable block operation. Ownership of warning target creation between US-032 and US-033 must be agreed. This check-in must still create the targets, and recording warnings stays in US-033. If US-032 provides neither block flags nor warning targets, split the block-at-check-in work into its own pull requests and re-estimate (likely XL).
-- Assumption: if a check-in with a block fails, the volunteer should not save the return without the block, because the tool could become available. The runbook needs to confirm how the return is then recorded.
-- Assumption: a tool returned with "issue noted" and no block stays lendable. The pilot site has not settled which conditions require a block.
+- This is XL. Proposed split: (1) loan listing, return operation and basic check-in screen; (2) the safety block at check-in, with `SafetyControl`, its tables and ledger job. Add the new story IDs to the PRD story map before splitting. Do not release check-in for real loans without part 2.
+- Assumption: as the earliest story that needs them, this one creates `SafetyControl`, `SafetyReport` and `WarningTarget`. US-017 expected an E05 story to create `SafetyReport` and its foreign key. E05 stories that use these, including US-031, US-032 and US-033, must depend on this story and not recreate them. `WarningRecord` and the block endpoints are left to E05.
+- Whether the returning borrower belongs in the warning list is not settled. Assumption: targets are people with affected active reservations, since the tool is back. The returning borrower is already linked to the loan.
+- When a safety report is required with a block, rather than optional, is not settled. Assumption: it stays optional, as in the design. When one is given, the volunteer enters the actual received time.
+- Assumption: a block at check-in is optional and chosen by the volunteer. A noted issue never creates a block automatically.
+- A tool returned by someone else, or a partial or damaged return, is recorded in the condition note without assigning fault. Assumption: a partial return closes the loan only if the volunteer records the tool as returned; handling of missing parts is not settled.
+- No E04 story covers `POST /loans/{id}/loss`, although the PRD and design describe lost-tool closure and US-009 relies on it. It needs an owning story and ID in the PRD story map. Until then, a lost tool's loan stays open.
+- Assumption: a live late-return item disappears when the tool is returned. Closing already saved issues follows the unsettled rule noted in US-022.
+- Assumption: this story only accepts `task_duration_ms`. US-063 decides how timings are stored. A current-method baseline is needed.
+- Wrong returns are corrected through US-041.

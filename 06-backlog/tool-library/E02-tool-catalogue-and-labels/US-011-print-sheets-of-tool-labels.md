@@ -3,8 +3,9 @@ id: US-011
 title: Print sheets of tool labels
 epic: E02
 traces_to: [BR-002, NFR-004, NFR-005]
-depends_on: [US-001, US-002]
-components: [Catalogue, WebClient, Localisation, ApiService, PrimaryDatabase, POST /labels, Label]
+depends_on: [US-002, US-003, US-007, US-008]
+components: [Catalogue, ApiService, IdentityAccess, WebClient, Localisation, PrimaryDatabase, POST /labels, PUT /tools/{id}/label, Label, AuditEvent]
+creates: [POST /labels]
 priority: Must
 estimate: M
 status: Draft
@@ -15,30 +16,28 @@ status: Draft
 **As a** volunteer, **I want** to print sheets of labels with a scannable code and a short typed code, **so that** I can attach them while cataloguing.
 
 ## Acceptance Criteria
-- [ ] Given a signed-in volunteer or coordinator, when they request between 1 and 200 labels, then that many unassigned labels are created and a printable file is returned, with a scannable code and the matching typed code on each label.
-- [ ] Given a generated label, when its scannable code is decoded, then it contains only the label's random `scan_id`, with no web link, personal data or tool data.
-- [ ] Given any number of batches, when labels are generated, then every scan identifier and typed code is unique. Typed codes have 8 characters and exclude `0`, `O`, `1`, `I` and `L`, and a generation collision never reuses an existing or replaced code.
-- [ ] Given a count outside 1 to 200 or a signed-in member, when a batch is requested, then the request is refused and no labels are created.
-- [ ] Given generation of the batch or file fails, when the volunteer sees the result, then no success is shown and no partial batch is saved.
-- [ ] Given a sheet printed on the agreed label stock, when it is checked, then each typed code is readable and can be copied without a camera, each scannable code decodes in a print test on Android and iOS phones and the file loads no remote resources.
+- [ ] Given a signed-in volunteer or coordinator, when they request between 1 and 200 labels, then that many unassigned labels are created and returned as a printable file. Each shows a QR code and its short code.
+- [ ] Given any generated label, when its QR code is decoded, then it contains only the label's random `scan_id`, with no web link, tool detail or personal data.
+- [ ] Given generated labels, when their short codes are checked, then each is unique and 8 characters long, using an alphabet without `0`, `O`, `1`, `I` or `L`. A collision is regenerated and never reuses an existing code.
+- [ ] Given a count below 1 or above 200, or a member session, when a batch is requested, then it is refused with 400 or 403 and no labels are created.
+- [ ] Given a failure while the file is being produced, when the request ends, then an error is shown and no file is presented as complete.
+- [ ] Given a sheet printed on the chosen label stock, when a prepared label is attached and linked to a tool by typing its code, then the code is readable and the link succeeds. QR scan results on Android and iOS under site lighting are recorded.
 
 ## Technical Notes
-- `POST /labels` takes `LabelBatch` (`count`, optional `language`) and returns a file.
-- `Label` has `scan_id`, `short_code`, `status` (`unassigned`, `assigned`, `replaced`) and `tool_id`. This story creates the table. US-008 adds the foreign key to `Tool` and handles linking.
-- Any printed text comes from the `es` and `ca` message files in `Localisation`.
-- The code-generation library needs a licence review.
-- Printing labels in advance supports the cataloguing time target in NFR-004.
+- `POST /labels` takes `count` and an optional `language` (`es` or `ca`). It creates `Label` rows with status `unassigned`.
+- Printable output must not fetch remote resources. It must work from the supported mobile and desk browsers.
+- Linking uses `PUT /tools/{id}/label` from US-008.
+- The batch commits with an `AuditEvent`. The QR library needs a licence review.
 
 ## Tasks
-- [ ] Add the `Label` model and migration in `PrimaryDatabase`, with unique constraints on `scan_id` and `short_code` and a status check.
-- [ ] Add random identifier and typed code generation in `Catalogue`, with collision handling and tests.
-- [ ] Add printable sheet rendering in `Catalogue` using a licence-reviewed code library, `Localisation` text and no remote resources.
-- [ ] Add `POST /labels` with role checks, count validation and all-or-nothing batch creation.
-- [ ] Add the label printing screen to `WebClient`, with download and failure states.
-- [ ] Test a printed `Label` sheet for decoding and readability on Android and iOS, and record the results.
+- [ ] Add short-code and `scan_id` generation in `Catalogue`, with alphabet, uniqueness and collision tests.
+- [ ] Add `POST /labels` in `ApiService` with the staff-only policy, count limits, transaction and `AuditEvent`.
+- [ ] Add the printable sheet renderer in `Catalogue` using a licence-reviewed QR library and no remote resources, with a decode test for the payload.
+- [ ] Add the batch request and download or print screen in `WebClient` with `es` and `ca` keys in `Localisation`.
+- [ ] Run a print and attach test on the chosen stock and test phones, and record readability, scan results and attach time.
 
 ## Open Questions
-- The file format, paper size, sheet layout, label dimensions, label stock and printer are not settled. Assumption: a PDF on A4, to be confirmed with the pilot site before layout work.
-- The API has no way to reprint an existing batch. Assumption: after a lost download, a new batch is generated and the unused codes stay unassigned.
-- The PRD says a retry must not create a duplicate, but `POST /labels` has no idempotency key. Assumption: an extra batch of unassigned labels is acceptable. Confirm.
-- Assumption: `Localisation` message files can be used here without the full US-056 delivery.
+- Label size, sheet layout, file format, printer and durable label stock are not settled. Assumption: one A4 PDF layout.
+- `POST /labels` has no idempotency key, and the design defines no way to reprint a batch. Assumption: a retry creates new codes, and unused labels from a lost file stay unassigned.
+- Decoding with the in-app scanner is US-013. Assumption: scan tests here use a separate QR reader and are repeated with the in-app scanner if US-013 is delivered.
+- Attaching a prepared label counts toward the NFR-004 add-tool time. The full timing is checked in US-008.

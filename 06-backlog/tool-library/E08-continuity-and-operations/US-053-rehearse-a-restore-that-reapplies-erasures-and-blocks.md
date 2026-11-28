@@ -3,8 +3,9 @@ id: US-053
 title: Rehearse a restore that reapplies erasures and blocks
 epic: E08
 traces_to: [BR-026, BR-024, NFR-008, NFR-013]
-depends_on: [US-004, US-032, US-034, US-037, US-038, US-044, US-045, US-049, US-050, US-051, US-052]
-components: [OpsToolkit, BackupAgent, RecoveryLedger, Continuity, IdentityAccess, RecordsDataControl, SafetyControl, AllocationEngine, Reminders, JobRunner, EmailGateway, EdgeProxy, PrimaryDatabase, ObjectStore, RecoveryLedgerEntry, LendingPoint, ToolBlock, Member, Account, AuthSession, AuthToken, Reminder, Job, AuditEvent]
+depends_on: [US-002, US-004, US-007, US-010, US-017, US-018, US-022, US-025, US-032, US-034, US-037, US-039, US-044, US-045, US-049, US-050, US-051, US-052]
+components: [restore, OpsToolkit, BackupAgent, RecoveryLedger, Continuity, IdentityAccess, MemberPrivacy, RecordsDataControl, SafetyControl, AllocationEngine, Reminders, JobRunner, EmailGateway, EdgeProxy, ApiService, PrimaryDatabase, ObjectStore, rights-erase, POST /reconciliations, LendingPoint, Member, Account, AuthSession, AuthToken, ToolBlock, ReservationIssue, Allocation, Reminder, Job, AuditEvent]
+creates: [restore]
 priority: Must
 estimate: XL
 status: Draft
@@ -15,37 +16,37 @@ status: Draft
 **As an** operator, **I want** a rehearsed restore that reapplies erasures and blocks, **so that** recovery does not bring back restricted data.
 
 ## Acceptance Criteria
-- [ ] Given an off-host backup, when `restore` runs, then the installation starts in `restore_hold` with public access, outgoing email and jobs disabled. Every referenced object is checked.
-- [ ] Given ledger entries for erasures, restrictions, restriction lifts, objections, access removals and blocks, when they are replayed, including more than once, then they are reapplied in the correct order without duplicate effects, and all sessions and unused tokens are revoked.
-- [ ] Given a block release in the ledger, when replay runs, then the tool stays blocked unless a person explicitly confirms that release.
-- [ ] Given a missing key, unreachable ledger, failed or unmatched entry or missing referenced object, when restore runs, then it reports the problem and the installation stays in `restore_hold`.
-- [ ] Given uncertain reminders, lost events or tools with uncertain location or safety status, when recovery is reconciled, then uncertain reminders are suppressed for manual follow-up, lost events are re-entered from paper and stock is compared. Uncertain tools are held, and reopening needs a named person's approval.
-- [ ] Given a full rehearsal with synthetic data, before the pilot and then quarterly, when the backup contact follows the runbook, then the evidence shows the backup age, data lost, elapsed time against one business day, replay results and any failure. A result outside 24 hours of loss or one business day is recorded as failed.
+- [ ] Given a chosen encrypted backup, when the operator runs `restore` with the installation name, recorded instruction and confirmation after a dry run, then the database and objects are restored in `restore_hold` mode. Public access is closed, outgoing email and normal jobs are disabled, only coordinator reconciliation and the actions it needs are allowed, and every referenced object is checked.
+- [ ] Given recovery ledger entries newer than the backup, when they are replayed, then erasures, restrictions, restriction lifts, objections, access removals and blocks are reapplied through their owning modules, and replaying them again has the same result. Affected reservations are flagged.
+- [ ] Given a block release in the ledger, when it is replayed, then the tool stays blocked until a named person confirms the release.
+- [ ] Given the replayed installation, when recovery continues, then all sessions and unused tokens are revoked, reminders are reconciled with the provider where possible, uncertain ones are suppressed for manual follow-up, lost events are re-entered from paper and physical stock is compared. Any tool with uncertain location or safety status is held.
+- [ ] Given a failed or incomplete step, such as an unreadable ledger, a missing key, a missing object, a failed erasure or unfinished reconciliation, when someone tries to reopen the service, then it stays in `restore_hold` with the reason shown. It reopens only after every required step passes and a named person approves.
+- [ ] Given a rehearsal before the pilot and then each quarter, when it is run from the runbook with synthetic data by following documented steps, including by the backup contact, then evidence records the backup age (data loss window), elapsed time against the one-business-day target, checks performed, failures and follow-up actions.
 
 ## Technical Notes
-- `OpsToolkit` `restore` needs the installation name, a dry run, the recorded written instruction where destructive and confirmation. Evidence is kept outside the database being replaced.
-- Restore sets `LendingPoint.mode = restore_hold`. Only coordinator reconciliation and the actions needed for it are allowed. `EdgeProxy`, `ApiService` and `JobRunner` must enforce the hold.
-- `RecoveryLedgerEntry` holds identifiers only. Writers come from US-004, US-032, US-034, US-044 and US-045, and check-in and paper-entry blocks reuse the block path.
-- Replay uses the owning module services. Only `AllocationEngine` writes allocations and reservation issues.
-- Reminders are reconciled with the provider through `EmailGateway.lookup` where possible.
-- Paper re-entry and conflicts use US-049 and US-050.
+- This story introduces the `OpsToolkit` `restore` script and enforces the `LendingPoint.mode = restore_hold` rules in `ApiService`, `JobRunner`, `EdgeProxy` and `EmailGateway`.
+- `BackupAgent` supplies and decrypts backups. `RecoveryLedger` entries contain identifiers only.
+- Replay uses `RecordsDataControl`, `MemberPrivacy` and `rights-erase` for rights actions, `IdentityAccess` for access removal (`Account`, `AuthSession`, `AuthToken`) and `SafetyControl` with `AllocationEngine` for blocks (`ToolBlock`, `ReservationIssue`, `Allocation`).
+- `Reminders` handles uncertain `Reminder` items. Queued `Job` rows must not run before they are checked.
+- `Continuity` handles paper re-entry and reconciliation, using `POST /reconciliations`.
+- Restore evidence is kept outside the database being restored. Recovery actions are audited with actor kind `operator` in `AuditEvent`.
 
 ## Tasks
-- [ ] Add the `OpsToolkit` `restore` script with retrieval, decryption, preconditions, database and object restore, reference checks and external evidence.
-- [ ] Enforce `restore_hold` across `EdgeProxy`, `ApiService` and `JobRunner`, with tests that no email or job runs.
-- [ ] Add idempotent, ordered `RecoveryLedger` replay for data, access and block entries, with release confirmation and unmatched-entry handling.
-- [ ] Add session and token revocation and reminder reconciliation or suppression.
-- [ ] Add the reopen gate with replay and reconciliation checks, named approval and audit.
-- [ ] Add a full restore test with ledger replay, missing key, missing object and repeated replay cases.
-- [ ] Write the restore runbook, then run and record the pre-pilot rehearsal with the backup contact and set the quarterly repeat.
+- [ ] Write `restore` with safeguards, dry run, `BackupAgent` retrieval and decryption, database-then-object checks and evidence output.
+- [ ] Enforce `restore_hold` in `ApiService`, `JobRunner`, `EmailGateway` and `EdgeProxy`, with tests that no email, job or public request gets through.
+- [ ] Add idempotent ledger replay for erasures, restrictions, restriction lifts and objections through `RecordsDataControl` and `rights-erase`.
+- [ ] Add replay for access removals and blocks, with confirmation before any release, and revoke all sessions and unused tokens.
+- [ ] Add reminder reconciliation and suppression in `Reminders`.
+- [ ] Add the reopening checklist with `Continuity` reconciliation, held tools, stock comparison and named approval.
+- [ ] Add automated synthetic restore tests covering ledger replay, a missing key and missing objects.
+- [ ] Write the restore runbook, hold the pre-pilot rehearsal with the backup contact and record the quarterly schedule.
 
 ## Open Questions
-- Estimate is XL. Assumption: split into (a) restore, `restore_hold` and integrity checks, (b) ledger replay and revocation and (c) reminder reconciliation, the reopen gate and rehearsal. Keep US-053 until the owner approves new IDs.
-- An identifier-only block entry may not be enough to rebuild a lost `ToolBlock`, which needs a reason and applying user. A tool, member or account created after the backup may not exist at all. The ledger or replay design must be extended before this is built. Assumption: until then, unmatched entries keep the installation held.
-- The ledger has no action for role or permission reductions (see US-004) or support grant revocation. Assumption: restore revokes all support grants and a coordinator checks roles and permissions before reopening.
-- A host lost before a ledger entry ships can lose it. Assumption: operators check paper and fallback-list notes for blocks. No equivalent fallback is defined for restrictions, objections or access removal.
-- How do coordinators sign in and reach the installation while public access is closed and sessions are revoked? The design also allows volunteers to enter paper events, but `restore_hold` names only coordinator reconciliation.
-- How does a person confirm a release or hold a tool with uncertain status during `restore_hold`? Who is the named reopening approver?
-- US-045 asks whether scheduled retention deletions need ledger entries. If not, retention processing must run again before reopening; this needs privacy review.
-- How long are ledger entries kept? Assumption: at least as long as any backup that could restore the affected data, subject to controller approval.
-- Which business-day calendar measures the recovery target?
+- Estimate is XL. Suggested split, each part needing its own story ID in the PRD story map: (a) `restore` and `restore_hold`; (b) ledger replay; (c) reminder, paper and stock reconciliation with reopening approval; (d) the runbook and rehearsal.
+- Gate B requires a tested restore before real data, but this story depends on many later features. Assumption: a basic restore is rehearsed for Gate B, and the full replay and reconciliation rehearsal is complete before launch and Gate C. The owner and Engineering Lead must confirm this.
+- The ledger has a lag: a host lost before shipping may lose entries. This remains an accepted risk only if the owner agrees. The runbook also needs a paper or fallback-list note for each new block.
+- The ledger does not cover eligibility withdrawals, corrections, role or permission changes, or MFA resets made after the backup. Assumption: the runbook requires manual review of these before reopening. The Engineering Lead should decide whether any need ledger entries.
+- The design does not say who the "named person" is for release confirmation or reopening. Assumption: release confirmation needs someone allowed to release blocks, and the controller or site names who approves reopening.
+- The design does not say how stock comparison, held tools or reopening approval are recorded. Assumption: held tools are blocked through the normal block flow, and the rest is recorded in the restore evidence. No new entity or endpoint is added.
+- The time that counts as one business day, and when the recovery clock starts, are not defined.
+- This story depends on US-010 only for `ObjectStore` (see US-051).

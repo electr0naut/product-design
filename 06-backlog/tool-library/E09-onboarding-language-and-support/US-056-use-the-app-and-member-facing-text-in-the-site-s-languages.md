@@ -3,8 +3,9 @@ id: US-056
 title: Use the app and member-facing text in the site's languages
 epic: E09
 traces_to: [BR-029, NFR-011, NFR-014]
-depends_on: [US-002, US-005, US-007]
-components: [Localisation, WebClient, ApiService, MemberPrivacy, Catalogue, Lending, "GET /api/v1/me", "GET /api/v1/text-versions", "POST /api/v1/text-versions", LendingPoint, Member, TextVersion, TextTranslation]
+depends_on: [US-002, US-005, US-007, US-014]
+components: [Localisation, WebClient, ApiService, MemberPrivacy, EmailGateway, GET /me, GET /privacy-notices/current, GET /text-versions, POST /text-versions, "PATCH /members/{id}", Member, LendingPoint, TextVersion, TextTranslation]
+creates: []
 priority: Must
 estimate: L
 status: Draft
@@ -15,36 +16,35 @@ status: Draft
 **As a** member, **I want** the interface and member-facing text in the site's languages, with Spanish and Catalan supported by the system, **so that** I understand what I am doing.
 
 ## Acceptance Criteria
-- [ ] Given a site configured for Spanish, Catalan or both, when a person uses the app, then only the site's configured languages are offered. If both are configured, the person can switch, and interface text, validation messages and translated error `code` values appear in the chosen language.
-- [ ] Given `Localisation` receives a member's `preferred_language` and it is one of the site's languages, when member-facing interface text, an email template or a printable is rendered for that member, then it uses that language, even if the volunteer helping them uses another.
-- [ ] Given a message key used by the interface, email or printables is missing or empty in `es` or `ca`, when the release check runs, then it fails and names the key and language. This applies even if the pilot site enables only one language.
-- [ ] Given a `privacy_notice`, `loan_rules`, `safety` or `app_terms` version lacks a language the site requires, when publication is attempted, then it is refused and the previous version stays current. If a requested translation does not exist, the app says it is unavailable and never shows another language in its place without saying so.
-- [ ] Given a person changes language while completing a form, when the page text changes, then the entered data is kept and no action is submitted.
-- [ ] Given each configured language on a phone with a keyboard, screen reader or enlarged text, when the checked screens are used, then the page declares the correct language, longer text stays readable and controls stay usable. This is tested against WCAG 2.1 AA, with no conformity claim.
+- [ ] Given a site that requires one or both of Spanish and Catalan, when a member uses the screens and account emails built so far, then the interface, errors and emails appear in a required language. This follows the member's preferred language where the site provides it, even if a volunteer at the desk uses another language.
+- [ ] Given an interface, email or printable message key that is missing from either the `es` or `ca` file, when the release check runs, then it fails and names the key and the language.
+- [ ] Given a new privacy notice, loan rules, safety text or app terms version that lacks a language the site requires, when publication is attempted, then it is refused. The previously published version stays current.
+- [ ] Given a requested language with no published translation of a versioned text, when it is shown, then the app says the text is unavailable and does not silently substitute another language or version. Missing safety text is shown as "Safety information not provided" and never as "no risks".
+- [ ] Given Spanish and Catalan member-facing text, when it is released for pilot use in a language, then a named person has reviewed it for equivalent meaning and the result is recorded. Both languages must pass this review before wider release.
+- [ ] Given the member screens in each required language, when they are tested on a phone with a keyboard, a screen reader and enlarged text, then longer text stays readable and usable and the page declares its language. Results and gaps against WCAG 2.1 AA are recorded, with no conformity claim without that testing.
 
 ## Technical Notes
-- `Localisation` holds the `es` and `ca` message files for the interface, email and printables. `WebClient` translates the API's error `code` values.
-- `LendingPoint.languages` sets the site's languages. `Member.preferred_language` holds a member's language.
-- Published `TextVersion` and `TextTranslation` records are immutable. A version needs every language the site requires.
-- US-007, US-014 and US-026 own publishing for their text kinds. This story checks that the completeness rule is applied the same way to all of them.
-- Each feature story adds its own message keys. This story provides the shared mechanism, language selection and release check, and closes gaps in keys already added.
-- The release check belongs to the product code's CI pipeline. Passing it does not show that the two languages mean the same. A person must review that.
-- Build this early. Several stories already use `Localisation` message files before this story is complete.
+- US-007 creates `Localisation`, its `es` and `ca` message files, the missing-key release check, `LendingPoint`, `TextVersion` and `TextTranslation`. This story applies and completes them and does not recreate them.
+- `Localisation` covers the interface, email and printables. `WebClient` translates API error `code` values.
+- The site's required languages come from `LendingPoint.languages`. A member's preference is `Member.preferred_language`, changed by staff through `PATCH /members/{id}`.
+- `GET /me` supplies the signed-in context. `EmailGateway` messages from earlier stories, such as recovery, use `Localisation` templates.
+- `POST /text-versions` (US-014) and the privacy notice publishing path (US-007) must apply the same required-language rule. A published version is immutable.
+- Later stories add their own `es` and `ca` keys, including reminder emails. The release check covers them as they arrive.
 
 ## Tasks
-- [ ] Add or consolidate the shared `Localisation` loader and `es` and `ca` message file structure for `WebClient`, email and printables.
-- [ ] Add language selection to `WebClient` from `LendingPoint.languages` and the preferred language, keeping form data and setting the page language.
-- [ ] Add the CI release check for missing or empty keys and for hard-coded user-facing text, with failing-case tests.
-- [ ] Add translations for API error `code` values in `Localisation`, with a test that every defined code has `es` and `ca` text.
-- [ ] Add `ApiService` tests that all four `TextVersion` kinds refuse incomplete publication and report unavailable translations, fixing any gaps in `MemberPrivacy`, `Catalogue` or `Lending`.
-- [ ] Record a human review of Spanish and Catalan meaning, plus layout and accessibility checks of `WebClient` screens at phone size. List any screens delivered later as not yet checked.
+- [ ] Apply language selection in `WebClient` using `Localisation`, `LendingPoint.languages`, `GET /me` and `Member.preferred_language`, including a language choice on public pages.
+- [ ] Move any remaining hard-coded interface text and `ApiService` error code messages into `Localisation` files, and extend the missing-key release check to email and printable keys.
+- [ ] Localise the existing account `EmailGateway` templates through `Localisation`.
+- [ ] Verify and fill gaps in required-language checks for `POST /text-versions` and the `MemberPrivacy` publishing service, with tests that a refused publication leaves the current `TextVersion` unchanged.
+- [ ] Add unavailable-translation states in `WebClient` for `GET /privacy-notices/current` and `GET /text-versions`, including the safety text wording.
+- [ ] Produce a side-by-side export of `Localisation` and `TextTranslation` content for meaning review, and record the review result.
+- [ ] Run and record phone and accessibility checks on `WebClient` member screens in both languages.
 
 ## Open Questions
-- Which languages the site and law require in the pilot is undecided. The pilot provides those. Both languages, with equivalent meaning, are required before wider release.
-- Who translates, who reviews equivalent meaning and who approves the text are not settled.
-- The technical design names no response that gives `WebClient` the site's languages before sign-in. Assumption: they are added to an existing public response or the installation settings loaded from the API. The design needs updating to say which.
-- Language precedence is not settled. Assumption: before sign-in, a matching browser language is used, otherwise a site default. After sign-in, a linked member's `preferred_language` applies. The site default is also not modelled.
-- The member endpoints allow only volunteers and coordinators to change `preferred_language`. Assumption: a member's language switch lasts only for the current browser session, and a volunteer changes the saved preference.
-- `Account` has no language field. Assumption: staff without a member record choose a language for the current session.
-- If a member's preferred language is not configured for the site, the fallback is undecided. Assumption: the interface uses the site default and says so. Missing member-facing content is shown as unavailable, with advice to ask a volunteer.
-- If the text added by earlier stories needs substantial extraction or correction, this will not fit 3 days. Assumption: split the shared mechanism and release check from the translation review and retrofit, under a backlog change.
+- Which languages the site and law require in the pilot is undecided. Both languages are required before wider release. The site and qualified review must settle the pilot set.
+- Who translates, reviews meaning and approves wording is not named. Assumption: the controller approves legal and safety text, and the product team prepares interface text.
+- The design stores a preferred language on `Member` only. How the language is chosen for accounts without a member record and for signed-out visitors is not settled. Assumption: a visible choice among the site's languages, defaulting to a site language, with no new account field.
+- Whether a member can change their own preferred language is not settled; `PATCH /members/{id}` is for volunteers and coordinators. Assumption: staff change it, and an on-screen choice does not update the stored value.
+- Assumption: the release check requires both `es` and `ca` keys even if the pilot site provides only one language. Versioned site text is required only in the languages in `LendingPoint.languages`.
+- This story's coverage checks apply to screens that exist when it is done. Assumption: meaning review and accessibility testing are repeated on the full set before launch. A named owner and a point in the release checklist are needed.
+- The PRD requires member app terms, and US-007 notes that no story displays them. This story applies the language rule to `app_terms` but does not add that display. An owning story is still needed.

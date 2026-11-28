@@ -4,7 +4,8 @@ title: Log support and onboarding time by category
 epic: E09
 traces_to: [BR-032, NFR-015]
 depends_on: []
-components: [SupportLog]
+components: []
+creates: []
 priority: Must
 estimate: S
 status: Draft
@@ -15,30 +16,28 @@ status: Draft
 **As a** product owner, **I want** to log time and category for each support request and onboarding activity, **so that** effort can be compared with the plan.
 
 ## Acceptance Criteria
-- [ ] Given a support request or onboarding activity, when the person doing the work logs it in the spreadsheet, then the entry records category, minutes spent, when it happened and who recorded it.
-- [ ] Given logged entries and a Discovery plan, when the product owner reviews a period, then hours are totalled by category and shown against the planned figures. Where no planned figure exists, the comparison says so.
-- [ ] Given an entry with no category or time, or with zero, negative or non-numeric minutes, when the log is checked, then it is flagged and the affected totals are marked incomplete. Missing values are not estimated.
-- [ ] Given Discovery has started and the application is not available, when support or onboarding work happens, then it can be logged manually, and the same log can continue through the pilot.
-- [ ] Given someone records a request, when they follow the logging instructions, then the log holds no member names, contact details, health details or other unnecessary personal data, and access is limited to named people.
-- [ ] Given the support owner is away, when the fallback person handles a request, then they can log it under their own name using the same categories and instructions.
+- [ ] Given a support request or onboarding activity, including one in Discovery, when it is logged in the manual log, then the entry has the date it happened, the type (support or onboarding), a category, the minutes spent, who recorded it and an optional short note.
+- [ ] Given logged entries and the Discovery plan, when the product owner reviews a period, then hours are totalled by type and category for each lending point and compared with the planned effort.
+- [ ] Given an entry with no category or no positive number of minutes, or a known activity that was not logged, when the period is reviewed, then it is marked incomplete. Missing time is not estimated or counted as zero.
+- [ ] Given a category or period with no planned figure to compare against, when the comparison is shown, then it says "not measurable" and still reports the logged hours.
+- [ ] Given a request that involves a member, when it is logged, then the entry holds no unnecessary member data, such as names, contact details or health information, and access to the log is limited to named people.
 
 ## Technical Notes
-- The technical design's build reduction uses a spreadsheet and defers `/support-logs`. This story builds no endpoint, screen or database entity. `SupportLogEntry` stays deferred.
-- The spreadsheet fields follow `SupportLogEntry`: category, minutes, time of the activity, optional note and recorder.
-- It supports the `SupportLog` responsibility for time logging and needs no software from other stories.
-- PRD planning target: about 0.5 h a month per paying point and 0.25 h per free point, or limit or remove the free tier.
-- Time logging starts in Discovery, proposed from 2026-11-30, so this is needed ahead of the MVP build.
+- This is not software work for the pilot: the technical design's build reduction uses a spreadsheet and defers `/support-logs` and `SupportLogEntry`. No component, endpoint or data entity is added.
+- The `SupportLog` module created by US-030 serves contact information. This story does not use or change it.
+- Columns follow the fields of the deferred `SupportLogEntry` (category, minutes, time of the activity, note and recorder) plus the support or onboarding type, so that a later move stays simple.
+- It has no build dependency, because logging starts in Discovery, before any software exists.
 
 ## Tasks
-- [ ] Create a `SupportLog` spreadsheet template with required fields, category choices and entry checks, containing no real data.
-- [ ] Add `SupportLog` period totals by category, with plan comparison and incomplete markers.
-- [ ] Write the `SupportLog` logging instructions, covering what to record, data to leave out, access, fallback recording and use of the log for onboarding work.
-- [ ] Test the `SupportLog` template with invented entries, including missing and invalid values and a period with no planned figure, and record the totals check.
+- [ ] Create the spreadsheet template with required fields, a fixed category list, positive-minute checks and a note warning against member data.
+- [ ] Add period totals by type, category and lending point, with the plan comparison and the incomplete and "not measurable" states.
+- [ ] Write short instructions covering the owner, who may access the log, when to record, how to correct an entry and how often to review.
+- [ ] Test the sheet with synthetic entries, including missing fields and a missing plan figure, then start the Discovery log.
 
 ## Open Questions
-- The spreadsheet defers an in-app log subject to Gate A and privacy review. Because logging starts before Gate A, assumption: the manual log is used from Discovery, and the longer-term choice is confirmed at those reviews. If an in-app log is required, it needs a new estimate.
-- Categories are not defined. Assumption: the product owner agrees a short list, separating support from onboarding, before the first entry.
-- The planned hours by category, review period and rule for whether a pilot point counts as paying or free are not settled.
-- The spreadsheet tool, storage location, access list, retention period and any data location or processor review are undecided. The controller's role for any personal data in the log, including recorder names, needs confirmation.
-- Assumption: logging this story's template and instructions in the repository is acceptable, while the filled log is kept outside it.
-- If the proposed 2026-11-30 start is missed or the template is not ready, assumption: entries are noted with the same fields and copied in later. Time that was never recorded stays marked as missing.
+- Using a spreadsheet is a design build reduction that is subject to Gate A and privacy review. If an in-app log is later required, it needs a new estimate and this story must be revisited.
+- Discovery is proposed to start on 2026-11-30, so the log is needed by then if that date is approved. This story does not approve Discovery spending.
+- The category list is not defined. Assumption: the product owner fixes a short list before the first entry and records any later change.
+- The Discovery plan figures are not yet set. The PRD planning target is about 0.5 h a month per paying point and 0.25 h per free point, with a limit on or removal of the free tier otherwise. Assumption: onboarding effort is compared separately against its own planned figure.
+- Who the support owner is (the product owner unless reassigned), where the spreadsheet is hosted, who may access it and how long it is kept are not settled. The provider's data location and terms need checking, and the controller or privacy adviser must settle retention before any personal data is logged.
+- Assumption: the recorder is identified by name or role in the sheet. This is personal data about staff or volunteers and should be covered by the privacy review.

@@ -3,8 +3,9 @@ id: US-029
 title: Submit a fault report in the app
 epic: E05
 traces_to: [BR-014, BR-013, BR-012, NFR-011]
-depends_on: [US-002, US-030, US-032, US-033]
-components: [WebClient, ApiService, SafetyControl, AllocationEngine, Localisation, EG-Safety, POST /fault-reports, GET /operations/{key}, SafetyReport, ToolBlock, WarningTarget, ReservationIssue, LendingPoint, AuditEvent, IdempotencyRecord, RecoveryLedger]
+depends_on: [US-002, US-003, US-004, US-005, US-007, US-008, US-014, US-017, US-019, US-022, US-025, US-030, US-031, US-032, US-033]
+components: [SafetyControl, AllocationEngine, ApiService, IdentityAccess, JobRunner, RecoveryLedger, WebClient, Localisation, PrimaryDatabase, POST /fault-reports, GET /support-info, "GET /tools/{id}", "GET /operations/{key}", LendingPoint, Account, Member, Tool, Reservation, ReservationIssue, Allocation, Loan, ToolBlock, SafetyReport, WarningTarget, IdempotencyRecord, Job, AuditEvent]
+creates: [POST /fault-reports]
 priority: Should
 estimate: M
 status: Draft
@@ -15,33 +16,34 @@ status: Draft
 **As a** member, **I want** to submit a fault report in the app, **so that** I can tell the responsible person what is wrong.
 
 ## Acceptance Criteria
-- [ ] Given a signed-in member on a tool's report screen, when they submit a description marked as a safety concern, then the report and a `reported_unsafe` block are saved in one transaction, and the member sees confirmation that it was received.
-- [ ] Given the tool is on loan or has active reservations, when a safety report is submitted, then the affected reservations are flagged, warning targets are listed for staff and the loan can still be returned. No target is marked as warned automatically.
-- [ ] Given the report screen, when it is shown in Spanish or Catalan, then it says this is not an emergency channel, discourages health and unnecessary personal details, and shows the manual route and fallback contact.
-- [ ] Given a submission is rejected or fails, when the member sees the result, then the screen shows "Not saved", keeps the entered data and shows the manual and fallback contacts.
-- [ ] Given the response to a submission is lost, when the member checks the result or retries with the same idempotency key, then an unknown result is shown as "Result unknown" until resolved, and no second report or block is created.
-- [ ] Given a keyboard or screen-reader user, when they complete the form with valid or invalid input, then all controls are labelled, errors and the saved result are readable and announced, and no status relies on colour alone. The form is designed and tested to WCAG 2.1 AA, with no conformity claim.
+- [ ] Given a signed-in member viewing a tool, when they submit a description marked as a safety concern, then the report and a `reported_unsafe` block are saved in one transaction, with reservation flags, warning targets and an audit event. A confirmation of receipt is shown without waiting for anyone to review it.
+- [ ] Given a report that is not marked as a safety concern, when it is submitted, then it is saved with `safety_concern` false and receipt is confirmed. No block is applied, and the screen never says the tool is safe.
+- [ ] Given a tool that is on loan or already blocked, when a safety report is submitted, then a separate report and block are saved and existing blocks stay open. A current borrower is listed as needing a warning, and the tool can still be returned.
+- [ ] Given a failed save or a lost response, when the form handles it, then it keeps the entered text and shows "Not saved" or "Result unknown", with the manual and fallback contacts. A retry with the same idempotency key creates no second report or block.
+- [ ] Given a request with no session, no linked member record, an invalid description or an unknown tool, when it is sent, then it is refused (401, 403, 400 or 404 respectively) and nothing is saved. No response contains another member's identity.
+- [ ] Given the report form on a phone, when it is tested against WCAG 2.1 AA with keyboard, screen reader and enlarged text, then results and gaps are recorded, with no conformity claim. The form says it is not an emergency channel and asks people not to enter health details.
 
 ## Technical Notes
-- `POST /api/v1/fault-reports` (`EG-Safety`, marked v1.1) takes `tool_id`, `description` (up to 2,000 characters) and `safety_concern`. It needs a session, a CSRF token and accepts an `Idempotency-Key`, which `WebClient` always sends.
-- `SafetyControl` saves `SafetyReport` and `ToolBlock` using the block service from US-032, so reservation flags, audit and ledger behaviour match staff blocks. Warning targets come from US-033.
-- The server takes the reporter from the session, never from the request. The response contains no other person's identity.
-- A failed warning step or ledger shipment never undoes the block.
-- `GET /api/v1/operations/{key}` returning `not_found` means no committed result is visible at that moment. Retrying with the same key is safe.
-- Release: PRD section 8 puts this story in v1.1. It is an optional pilot Could if there is capacity and is the first item to cut. The manual route (US-030, US-031) must exist either way.
+- Endpoint: `POST /api/v1/fault-reports` (`x-release: v1.1`) with the `FaultReport` schema (`tool_id`, `description` up to 2000 characters, `safety_concern`), CSRF protection and `Idempotency-Key`.
+- The reporter comes from the session, never from the request body.
+- `SafetyControl` reuses the in-transaction block operation from US-025 and US-032. `AllocationEngine` is the only writer of `ReservationIssue`.
+- `SafetyReport.responsible_person` comes from the `LendingPoint` safety contacts. The block commits with its ledger `Job`. A ledger failure does not undo it.
+- If the request fails, the page must still show contacts already loaded from `GET /support-info`.
+- `AuditEvent` detail and logs hold no report text.
 
 ## Tasks
-- [ ] Add the `POST /fault-reports` contract and endpoint in `ApiService`, with validation, member authorisation, CSRF, idempotency and role tests.
-- [ ] Add the `SafetyControl` in-app report path that saves `SafetyReport`, `ToolBlock` and `AuditEvent` atomically through the US-032 block service, with rollback and repeat-submission tests.
-- [ ] Build the `WebClient` report form with the not-emergency notice, free-text guidance, receipt confirmation and the saved, not-saved and unknown states.
-- [ ] Add `es` and `ca` `Localisation` messages and run keyboard, screen-reader, contrast and text-enlargement checks.
-- [ ] Add integration tests for reports on loaned and reserved tools, several reports on one tool, and a report racing a reservation.
+- [ ] Add the non-safety report operation to `SafetyControl`, writing `SafetyReport` and `AuditEvent`.
+- [ ] Add `POST /fault-reports` in `ApiService` with the `IdentityAccess` session and ownership policy, validation and `IdempotencyRecord` handling.
+- [ ] Connect safety submissions to the `SafetyControl` block operation, including reservation flags, `WarningTarget` rows and the ledger `Job`.
+- [ ] Build the report form and receipt confirmation in `WebClient`, linked from the tool view, with `Localisation` keys, the three result states and fallback contacts.
+- [ ] Add `SafetyControl` PostgreSQL tests for atomic rollback, retries, several reports, a report racing check-out and member identity leakage.
+- [ ] Run and record accessibility checks on the `WebClient` form.
 
 ## Open Questions
-- Assumption: a report with `safety_concern = false` is saved without a block. The PRD only requires safety reports to block. The design has no endpoint or screen for staff to read, receive or act on such a report, so this must be settled before build. The alternative is to block every in-app report.
-- Assumption: the member chooses `safety_concern`, with no preselected answer. The wording, and what to do when the member is unsure, are not settled.
-- Assumption: an in-app report uses a new `SafetyReport.source` value such as `app`, which is not in the manual report source list. `received_at` and `receipt_confirmed_at` are the server's save time.
-- On-screen confirmation shows the system saved the report, not that the responsible person has seen it. How that person is notified, and how quickly they must look, are not settled. Assumption: the screen does not say a person has read it.
-- Assumption: any signed-in member can report any visible tool, whether or not they have borrowed it. Whether staff also use this form, and whether an ineligible member may report, are not settled.
-- The handling of false or abusive free text and any report-specific rate limit are not defined. Assumption: no automatic judgement or penalty applies, and the report and block remain until staff act.
-- Injury incidents go to the assigned manual duty. Assumption: the screen directs members there, using wording and a contact the site must approve.
+- This is Could in the pilot if the manual route is in place, and Should for the second release. It is the first optional item to cut.
+- The design has no endpoint to list or read reports and no notification to the responsible person. Assumption: staff can see safety reports only through the tool's blocks, and there is no way to see non-safety reports. Settle how the responsible person learns of both kinds, and within what time, before release. A new endpoint or notification needs a design change and may need its own story.
+- Assumption: the receipt confirmation is the on-screen saved result, and `receipt_confirmed_at` is set when the report is saved. It does not mean a person has read the report.
+- Assumption: any signed-in account with a linked member record can report any tool, including staff who borrow, whether or not they have borrowed that tool or are currently eligible. A processing restriction does not stop a safety report. Privacy review must confirm this.
+- No limit or moderation rule is set for false or abusive reports, and every safety report blocks a tool. Assumption: no separate report limit in this story. A mistaken report is handled by releasing its block (US-034) and keeping the report.
+- Injury incidents follow the assigned manual duty. The wording that directs people to it is not settled.
+- Retention and erasure of report text depend on controller decisions and E07.

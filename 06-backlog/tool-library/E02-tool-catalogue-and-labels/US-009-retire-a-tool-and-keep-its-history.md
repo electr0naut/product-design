@@ -3,8 +3,9 @@ id: US-009
 title: Retire a tool and keep its history
 epic: E02
 traces_to: [BR-001]
-depends_on: [US-008, US-019, US-023]
-components: [Catalogue, AllocationEngine, WebClient, PrimaryDatabase, PATCH /tools/{id}, Tool, Label, Loan, Allocation, Reservation, ReservationIssue, AuditEvent]
+depends_on: [US-002, US-003, US-007, US-008, US-019, US-023, US-025, US-032]
+components: [Catalogue, AllocationEngine, ApiService, IdentityAccess, WebClient, Localisation, PrimaryDatabase, PATCH /tools/{id}, Tool, Label, Loan, Reservation, ReservationIssue, Allocation, AuditEvent]
+creates: []
 priority: Must
 estimate: M
 status: Draft
@@ -15,31 +16,30 @@ status: Draft
 **As a** volunteer, **I want** to retire a tool without deleting its history, **so that** it can no longer be lent.
 
 ## Acceptance Criteria
-- [ ] Given an active tool with no open loan, when a volunteer or coordinator confirms retirement using the current `version`, then the tool becomes retired, its record, label links and past records remain and the retirement is audited.
-- [ ] Given a retired tool, when anyone tries to reserve it, check it out or extend a claim on it, then the server refuses the request, including a direct allocation write that gains a claim.
-- [ ] Given a tool with an open loan, including an overdue loan or an unresolved lost tool, when a volunteer tries to retire it, then retirement is refused with the reason and nothing changes.
-- [ ] Given an active tool with current or future reservations and no open loan, when it is retired, then each affected reservation is kept, gets an open `retired` issue and cannot be checked out. Staff can still cancel it.
-- [ ] Given a retirement and a reservation or check-out for the same tool submitted at the same time, when both are processed, then either retirement is refused because a loan now exists, or the tool is retired and no unflagged reservation or new loan remains.
-- [ ] Given a retired tool's label code, when someone tries to assign it to another tool, then the assignment is refused.
+- [ ] Given an active tool with no open loan, when a volunteer or coordinator retires it with the current `version`, then its state becomes `retired` and an audit event is saved. Its loan, condition, reservation and label records remain.
+- [ ] Given a retired tool, when anyone tries to reserve it, check it out or expand a claim on it, then the server refuses with `tool_retired`.
+- [ ] Given a tool with future reservations, when it is retired, then each affected reservation gets an open `retired` issue in the same transaction. None is silently cancelled, and none authorises check-out.
+- [ ] Given a tool with an open loan, including an overdue loan or a lost tool with no recorded loss, when staff try to retire it, then the server refuses with a specific reason and changes nothing. After the return is recorded, retirement can succeed.
+- [ ] Given a retirement and a check-out or reservation sent at the same time, when both are processed, then they run one after the other under the tool lock. The tool never ends up retired with a new open loan, and any reservation saved first is flagged.
+- [ ] Given a retired tool's label code, when staff try to assign it to another tool, then the server refuses it.
 
 ## Technical Notes
-- `PATCH /tools/{id}` with `state: retired` is the only state change in `ToolPatch`.
-- `AllocationEngine` is the only writer of `ReservationIssue`. `Catalogue` calls it through its service interface. The state change, issues and `AuditEvent` commit in one transaction.
-- Lock the `Tool` row with `FOR NO KEY UPDATE`. Any path that also locks `Member` must keep the order `Member`, then `Tool`.
-- The `guard_allocation` trigger refuses new or expanded claims on a retired tool. Releasing or narrowing a claim still passes.
-- No `Tool`, `Label`, `Loan` or `Reservation` row is deleted.
+- `PATCH /tools/{id}` with `state: retired` and `version`. `Catalogue` calls the `AllocationEngine` service, which is the only writer of `Allocation` and `ReservationIssue`.
+- Lock the `Tool` row with `FOR NO KEY UPDATE`. The state change, issues and `AuditEvent` commit together.
+- Retirement does not change `Allocation` rows. The `guard_allocation` trigger refuses new or expanded claims on a tool that is not active. Returns, cancellations and narrowing still pass.
+- There is no delete operation. History views are US-039.
 
 ## Tasks
-- [ ] Add the retirement service in `Catalogue` and `PATCH /tools/{id}`, with the open-loan check, version check, tool lock and `AuditEvent`.
-- [ ] Add an `AllocationEngine` service method that creates `retired` `ReservationIssue` rows for affected reservations in the same transaction.
-- [ ] Add the retire confirmation, refusal reasons and retired state to the `WebClient` tool screens.
-- [ ] Add integration tests for open and overdue loans, flagged reservations, label reuse and direct `Allocation` writes against a retired tool.
-- [ ] Add concurrency tests racing retirement against reservation and check-out in `AllocationEngine`.
+- [ ] Extend `PATCH /tools/{id}` in `Catalogue` and `ApiService` with the retirement transition, open-loan refusal, versioning and `AuditEvent`.
+- [ ] Add an `AllocationEngine` operation that flags a retiring tool's reservations with `ReservationIssue` inside the same transaction.
+- [ ] Add PostgreSQL tests for retirement racing reservation and check-out, `tool_retired` refusals and label reuse.
+- [ ] Add the retire action, confirmation, refusal reasons and retired status in `WebClient`, with `Localisation` keys and without relying on colour alone.
 
 ## Open Questions
-- This Must story depends on reservations (US-019) and loans (US-023), so it can only be finished after parts of E03 and E04. Walk-in loans (US-024) use the same `Loan` data and should be covered by regression tests when delivered.
-- No story in the PRD story map clearly owns `POST /loans/{id}/loss`, where recording a loss also retires the tool. Assumption: it is outside this story and must be assigned before real lending.
-- `ToolPatch` offers no way to reverse a retirement. Assumption: retirement is final in v1. Confirm how a mistaken retirement or a lost tool that is found is handled.
-- Assumption: a retired tool's label stays `assigned` to it, so scanning or typing the code identifies the retired tool.
-- Assumption: no retirement reason is collected, because the API has no field for one.
-- The PRD does not say how members with a flagged reservation are told. Assumption: a volunteer follows up through the US-022 queue.
+- This is a Must story in E02, but it cannot be finished until loans, returns, reservations and blocks exist. Schedule it after US-032 and US-025.
+- Assumption: US-019 creates `AllocationEngine`, `Reservation` and `Allocation` (with its guard), US-023 creates `Loan`, and an earlier flagging story, taken here to be US-032, creates `ReservationIssue`. Confirm this when E03 to E05 declare what they create, and update `depends_on` if ownership differs.
+- Recording a loss (`POST /loans/{id}/loss`) retires the tool in the design, but no E02 story owns that endpoint. It needs an owner in another epic, and that path should reuse this retirement operation.
+- Assumption: retirement cannot be reversed, because `ToolPatch` allows only `retired`. A mistaken retirement has no defined correction route.
+- Assumption: the retired tool's label stays linked to it and is never freed.
+- Assumption: no retirement reason is required, and open blocks stay on record without being released.
+- The refusal code for an open loan is not named in the design. Assumption: `tool_not_returned`.

@@ -3,8 +3,9 @@ id: US-004
 title: Remove a person's access and end their sessions
 epic: E01
 traces_to: [BR-006, NFR-002]
-depends_on: [US-001, US-002]
-components: [IdentityAccess, WebClient, JobRunner, RecoveryLedger, /api/v1/accounts/{id}, Account, AuthSession, AuthToken, AuditEvent, Job, RecoveryLedgerEntry]
+depends_on: [US-001, US-002, US-003, US-007]
+components: [IdentityAccess, ApiService, WebClient, Localisation, PrimaryDatabase, JobRunner, RecoveryLedger, PATCH /accounts/{id}, Account, AuthSession, AuthToken, Job, AuditEvent]
+creates: [PATCH /accounts/{id}, RecoveryLedger]
 priority: Must
 estimate: L
 status: Draft
@@ -15,33 +16,33 @@ status: Draft
 **As a** coordinator, **I want** to remove a person's access and end their sessions, **so that** former volunteers or members cannot keep using the system.
 
 ## Acceptance Criteria
-- [ ] Given an active account with sessions on several devices, when a coordinator removes access, then the status becomes `removed`, all sessions and unused tokens are revoked immediately, and the next request, sign-in or recovery attempt gains no access.
-- [ ] Given a removed person with a linked member record, when removal is saved, then the member record and any records referring to it, including loans and follow-ups, are not deleted or changed.
-- [ ] Given only one active coordinator, when anyone tries to remove that account or change its role, including through two simultaneous requests against the last two coordinators, then at least one active coordinator remains and the refused request shows why.
-- [ ] Given a coordinator changing an account's role or permissions, when the change is saved, then the new access applies from the next request and the change is audited.
-- [ ] Given a stale `version` or a caller who is not a coordinator, when `PATCH /api/v1/accounts/{id}` is called, then it returns 409 or 403 respectively and changes nothing.
-- [ ] Given the recovery ledger is unavailable, when access is removed, then local removal still commits immediately and the queued ledger entry is retried until shipped.
+- [ ] Given an active person signed in on one or more devices, when a coordinator removes their access, then the account becomes `removed` and all sessions and unused tokens are revoked. Their next request, sign-in, recovery or invitation acceptance gives no access.
+- [ ] Given a removed account linked to a member, when removal completes, then the member record and its linked records are kept for loan history and follow-up.
+- [ ] Given only one active coordinator, when anyone tries to remove or demote that account, including through two simultaneous requests against the last two coordinators, then at least one active coordinator remains and the refused request returns 409 with a clear reason.
+- [ ] Given a coordinator changing a person's role or permissions, when the change is saved, then it is audited and applies from that person's next request, including any second-factor requirement.
+- [ ] Given a non-coordinator, or a stale account `version`, when `PATCH /accounts/{id}` is called, then it is refused (403 or 409 respectively) and nothing changes.
+- [ ] Given recovery ledger storage is unavailable, when access is removed, then removal still takes effect at once, and the queued ledger entry is retried until shipped, with its unshipped state visible to the operator.
 
 ## Technical Notes
-- `PATCH /api/v1/accounts/{id}` takes `AccountPatch`: `version`, `role`, `permissions` and `status`.
-- For the last-coordinator guard, lock all active coordinator accounts and count them in the same transaction.
-- Account change, session and token revocation, `AuditEvent` and the ledger `Job` commit together. No external call happens inside the transaction.
-- The `access_removed` `RecoveryLedgerEntry` holds identifiers only and is stored off-host with a write-only application credential. The ledger job runs immediately. US-053 reapplies entries on restore.
-- Alerting for entries unshipped after 5 minutes uses the monitoring delivered by US-054. This story exposes the lag.
-- Role and status are loaded on every request.
+- Endpoint: `PATCH /api/v1/accounts/{id}` with `version`, and optionally `role`, `permissions` (`release_block`, `support_owner`, `pilot_metrics`) and `status` (`active`, `removed`).
+- For the last-coordinator rule, lock all active coordinator accounts and count them within the transaction.
+- The account change, `AuthSession` and `AuthToken` revocation, `AuditEvent` and ledger `Job` commit together. No external call is made inside that transaction.
+- Queued invitation and recovery jobs must recheck account status, so they cannot issue a token for a removed account.
+- A `RecoveryLedgerEntry` with action `access_removed` holds identifiers only. It is stored off-host with a write-only application credential, using object retention if available. The restore procedure that replays it belongs to US-053.
 
 ## Tasks
-- [ ] Implement `PATCH /api/v1/accounts/{id}` with version checks, role and permission validation and audit events.
-- [ ] Revoke sessions and unused tokens atomically on removal, and stop queued invitation or recovery jobs from issuing new tokens.
-- [ ] Add the transactional last-coordinator guard, with concurrency tests on real PostgreSQL.
-- [ ] Add the `RecoveryLedger` write adapter (or extend it if already built) and an idempotent `access_removed` job that exposes unshipped lag.
-- [ ] Build the coordinator account change and removal views in `WebClient`, with confirmation and a clear saved or not-saved result.
-- [ ] Add regression tests for immediate revocation, preserved linked records, refusals and ledger failure.
+- [ ] Add `PATCH /accounts/{id}` in `IdentityAccess` and `ApiService`, with coordinator-only policy, versioning, role and permission changes and `AuditEvent` writes.
+- [ ] Add atomic removal in `IdentityAccess`: revoke `AuthSession` and `AuthToken` rows, and make queued email jobs recheck status.
+- [ ] Add last-coordinator locking in `IdentityAccess`, with concurrency tests on real `PrimaryDatabase`.
+- [ ] Add the `RecoveryLedger` entry format and off-host writer for identifier-only entries.
+- [ ] Add the ledger shipping `Job` handler to `JobRunner`, with retry, idempotency and an unshipped-age signal and log.
+- [ ] Build the coordinator account management and removal confirmation screens in `WebClient`, with `Localisation` text and a clear saved or not-saved result.
 
 ## Open Questions
-- **Assumption:** Role and permission changes belong to this story because they share the endpoint and last-coordinator guard. The story title covers only removal.
-- Loan and follow-up tables arrive in E04 and E06. **Assumption:** those epics add integration tests showing removal leaves their records intact.
-- Removal does not settle what happens to the person's eligibility or future reservations, or whether volunteers may still book or lend to them as an assisted member.
-- Restoring a removed account is not defined.
-- Whether role or permission changes should rotate or end sessions is not set. **Assumption:** per-request checks are enough, with MFA enforced by US-003.
-- The ledger has an `access_removed` action but no action for other role or permission reductions. Confirm how a restore avoids bringing back reduced permissions.
+- Assumption: as the earliest story that needs it, this one creates `RecoveryLedger` and its shipping job. Later block, restriction and erasure stories that use it must depend on this story. Ledger storage is not yet selected.
+- The design requires an alert if an entry is unshipped after 5 minutes. Assumption: this story exposes the signal and US-054 delivers the alert.
+- A person with an open loan can lose access while the loan and follow-up remain. Loans do not exist at this build stage, so E04 must test this case. What happens to their future reservations is not settled.
+- Assumption: demoting the last coordinator is blocked in the same way as removal. The PRD mentions removal only.
+- Can a coordinator remove or demote their own account when another coordinator remains? Assumption: yes.
+- `AccountPatch` allows `status: active`, but reactivation is not described. Assumption: reactivating a removed account is refused until it is defined.
+- `PATCH /accounts/{id}` covers role and permission changes, and the story map has no separate story for them. Assumption: they belong here.

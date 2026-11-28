@@ -2,9 +2,10 @@
 id: US-059
 title: Show the support route and incident runbooks
 epic: E09
-traces_to: [BR-032, NFR-015, NFR-014]
-depends_on: [US-002, US-030, US-056]
-components: [SupportLog, WebClient, ApiService, Localisation, EG-Public, "GET /api/v1/support-info", LendingPoint, OpsToolkit]
+traces_to: [BR-032, NFR-015]
+depends_on: [US-007, US-030, US-032, US-038, US-048, US-049, US-056]
+components: [SupportLog, ApiService, WebClient, Localisation, OpsToolkit, GET /support-info, LendingPoint]
+creates: []
 priority: Must
 estimate: L
 status: Draft
@@ -15,35 +16,33 @@ status: Draft
 **As a** volunteer, **I want** to see the support channel, hours, escalation route and incident runbooks, **so that** I know what to do when something fails.
 
 ## Acceptance Criteria
-- [ ] Given the site's support details are configured and approved for display, when a volunteer opens the support page, then it shows the single support channel, hours, support owner, escalation route and fallback contact, with links to the incident runbooks.
-- [ ] Given a volunteer opens the page or its printed copy, including outside support hours or while the support owner is away, when they look for urgent help, then they find an out-of-hours notice, SEV1 escalation instructions and the fallback contact. No 24/7 cover or numerical response promise for the pilot service is implied.
-- [ ] Given an outage, failed safety block, email failure, lost paper sheet or suspected security or data incident, when a volunteer opens the matching runbook, then it gives immediate steps, whom to contact and what to record. Security and data incidents are marked SEV1, and the failed block steps say to mark the physical tool and fallback list, withhold the tool and record the report on paper.
-- [ ] Given the app or connection is unavailable, when a volunteer needs help, then a current printed copy of the support route and volunteer runbooks, showing its version and date, can be used without the service.
-- [ ] Given a contact is not approved for public display, or required support details are missing or cannot be loaded, when `GET /api/v1/support-info` is called or the page is opened, then the unapproved contact is absent from the response. The page says what is unavailable, directs the volunteer to the printed copy and shows no placeholder as valid.
-- [ ] Given the support owner and backup contact review the runbooks, when readiness for the first loan is checked, then the internal NFR-015 targets are recorded against SEV1 and SEV2, and the restore, key rotation and developer absence runbooks can be located. Any missing runbook or contact is recorded and readiness is not marked as met.
+- [ ] Given configured and approved support details, when a volunteer opens the support page on a phone in a site language, then it shows the named support channel, support owner, hours, escalation route and fallback contact, and tells them where to find the incident runbooks.
+- [ ] Given a time outside the published hours, when the support page is read, then it shows an out-of-hours notice and SEV1 escalation instructions, including that security and data incidents are SEV1. It promises no 24/7 cover and does not present internal response targets as a guarantee.
+- [ ] Given the service or the volunteer's connection is down, or the support details fail to load, when the volunteer needs help, then a printed copy gives the support route and the volunteer incident steps. A failed page load shows a clear error that points to that copy, not an empty contact section.
+- [ ] Given a missing support channel, owner, hours, escalation route or fallback contact, when the launch readiness check runs, then it fails and names what is missing, so that nothing is left unpublished before the first loan.
+- [ ] Given the runbooks for outage, safety block failure, email failure, restore, security or data breach, lost paper sheet, key rotation and developer absence, when launch readiness is reviewed, then each has an owner, steps, an escalation route and a rehearsal status. The backup contact's rehearsals are recorded, and any gap is shown as open.
+- [ ] Given the support owner is away, when a volunteer follows the escalation route, then it names who to contact instead.
 
 ## Technical Notes
-- `SupportLog` handles support contacts. `GET /api/v1/support-info` (`EG-Public`, no authentication) reads `LendingPoint.support_contacts`. The server filters out anything not approved for public display. US-030 delivers the safety contact part.
-- The page is in `WebClient`, with interface text and volunteer guidance in the site's languages through `Localisation`. There is no offline service worker, so the offline copy is a printed document.
-- Technical design runbooks: outage, safety block failure, email failure, restore, security or data breach, lost paper sheet, key rotation and developer absence. The backup contact rehearses them.
-- Operator technical procedures belong with the E08 work in `OpsToolkit`, including the alert runbooks in US-054. This story provides the volunteer steps and an index, and refers to those procedures without copying them.
-- NFR-015: same-day response during agreed pilot cover. In supported hours, SEV1 response within 1 h with containment or workaround within 4 h; SEV2 response within 1 business day with workaround within 3. These are internal targets pending staffing and agreement.
-- Support hours, owner, escalation and fallback contacts must be published before the first loan.
+- `SupportLog` and `GET /support-info` are created by US-030. This story extends them for support details and does not recreate them. It does not build the deferred `/support-logs`.
+- Contacts are read from `LendingPoint.support_contacts` and set through `OpsToolkit` configuration. `GET /api/v1/support-info` is public and returns only fields approved for public display.
+- `WebClient` shows the support page, with fixed text in `Localisation`. There is no offline service worker, so offline access relies on printed copies.
+- Runbooks belong with `OpsToolkit`. The restore (US-053), alerting (US-054) and reconciliation (US-050) stories must keep the related runbooks current as they are built.
+- The volunteer steps rely on blocking (US-032), reminder follow-up (US-038), the fallback list (US-048) and paper entry (US-049). If a block cannot be saved, the steps are: mark the physical tool and fallback list, withhold the tool and record the report on paper.
 
 ## Tasks
-- [ ] Define and validate the `LendingPoint.support_contacts` structure, including public-display flags, with synthetic staging data and an `OpsToolkit` configuration step.
-- [ ] Add the support part of `GET /api/v1/support-info` in `SupportLog` and `ApiService`, with tests that unapproved contacts are never returned.
-- [ ] Write the volunteer runbooks for outage, safety block failure, email failure, lost paper sheet and suspected security or data incident, with the severity and escalation guidance.
-- [ ] Build the `WebClient` support page with runbook links, the out-of-hours notice, and loading, missing and failure states, using `Localisation`.
-- [ ] Add a self-contained printable copy with version and date in the site's languages.
-- [ ] Add the runbook index with `OpsToolkit` references, and record a walkthrough with synthetic scenarios, meaning review, accessibility and print checks, and open gaps.
+- [ ] Extend the `SupportLog` allow-list and `GET /support-info` in `ApiService` for the support channel, owner, hours, escalation and fallback fields, with tests that non-public fields are not returned.
+- [ ] Extend the `OpsToolkit` contact configuration and launch readiness check to require the support fields.
+- [ ] Build the support page in `WebClient`, with out-of-hours, SEV1 and load-failure states and `Localisation` keys.
+- [ ] Write the volunteer incident sheets in the site's languages for outage, safety block failure, email failure, security or data incident and lost paper sheet, and keep them with the `OpsToolkit` runbooks.
+- [ ] Write or index the operator runbooks in `OpsToolkit` for restore, key rotation and developer absence, and for operator steps in the other incidents, with an owner and rehearsal status for each.
+- [ ] Rehearse the volunteer sheets and escalation route with the backup contact using synthetic data, and record results and open gaps.
 
 ## Open Questions
-- The support channel, hours, support owner, escalation route, fallback and backup contacts are unnamed or not agreed. The product owner is first-line support unless reassigned.
-- SEV1 and SEV2 are not fully defined beyond security and data incidents being SEV1. Assumption: the support owner and pilot site agree definitions before the first loan.
-- The design defines no signed-in response for support contacts that are not approved for public display. Assumption: everything needed on the support page is approved for public display. Otherwise the private contacts go only on the printed copy, and the design needs updating.
-- The design has no endpoint or screen for editing support contacts. Assumption: the operator sets them through installation configuration. US-051 does not need to be finished to build this page with synthetic data, but production values must be configured before the first loan.
-- Assumption: volunteer runbooks are versioned documents delivered with the app, linked from a signed-in page and holding no secrets. The documents do not settle their storage or access control.
-- Operator runbooks may not be finished when this page is built. Assumption: they are checked at launch readiness, so they are not story dependencies.
-- The maximum fallback list age, rules for new reports during an outage, injury incident duties, processor breach notice (C-14) and the required languages are undecided. The runbooks must not fill these with invented values.
-- The estimate assumes short runbooks. If it does not fit 3 days, split the support page and endpoint from runbook writing and walkthrough, under a backlog change.
+- The support owner, channel, hours, escalation route, fallback and backup contacts are not named. They must be settled and published before the first loan. Response targets are internal and pending staffing and agreement.
+- `GET /support-info` is public, and the design has no signed-in view for private contacts. Assumption: the app shows only publicly approved contacts, and any volunteer-only escalation numbers appear on the controlled printed sheet. If they must appear in the app, the technical design needs a change.
+- The design does not say whether volunteers read runbooks in the app. Assumption: volunteer steps are printable sheets that the support page refers to. Operator runbooks have restricted access and are not shown to volunteers or published through the app.
+- Assumption: the out-of-hours notice is always visible beside the published hours, so no business-hours or holiday calculation is needed.
+- The full SEV1 and SEV2 definitions are not given here beyond security and data incidents being SEV1. The support owner must define them. The processor breach notice commitment (C-14) is also pending.
+- Restore, alert and reconciliation runbooks depend on US-053, US-054 and US-050. They are not dependencies here, so those entries stay marked unrehearsed until that work is done. The launch review must check them again.
+- If these runbooks cannot be written and rehearsed in 3 days, split off the operator runbooks. The PRD story map would need a new ID.

@@ -3,10 +3,11 @@ id: US-041
 title: Resolve disputes with auditable corrections
 epic: E07
 traces_to: [BR-019, BR-023]
-depends_on: [US-027, US-040, US-042]
-components: [WebClient, ApiService, RecordsDataControl, Lending, AllocationEngine, PrimaryDatabase, "GET /disputes", "POST /disputes/{id}/resolution", "POST /corrections", Dispute, Correction, AuditEvent, Loan, ConditionRecord, Acknowledgement, Allocation, ReservationIssue, IdempotencyRecord]
+depends_on: [US-002, US-003, US-007, US-019, US-023, US-025, US-026, US-028, US-032, US-039, US-040]
+components: [RecordsDataControl, Lending, AllocationEngine, ApiService, IdentityAccess, WebClient, Localisation, PrimaryDatabase, GET /disputes, "POST /disputes/{id}/resolution", POST /corrections, "GET /members/{id}/history", "GET /tools/{id}/history", "GET /operations/{key}", Tool, Member, Reservation, ReservationIssue, Allocation, Loan, LoanRenewal, ConditionRecord, Acknowledgement, ToolBlock, Dispute, Correction, IdempotencyRecord, AuditEvent]
+creates: ["POST /disputes/{id}/resolution", POST /corrections, Correction]
 priority: Must
-estimate: L
+estimate: XL
 status: Draft
 ---
 
@@ -15,32 +16,35 @@ status: Draft
 **As a** coordinator, **I want** to resolve disputes with auditable corrections, **so that** records can be fixed without hiding what changed.
 
 ## Acceptance Criteria
-- [ ] Given an open dispute, when the coordinator upholds the record with a reason, then the record is unchanged, and the decision, reason, coordinator and time are saved with an audit event and shown as the dispute's outcome.
-- [ ] Given an open dispute, or an error found without a dispute, when the coordinator corrects an allow-listed field with a reason and the current record version, then the owning service applies the change and saves the `Correction` (old value, new value, actor, time, reason) and audit event in the same transaction. A dispute resolution also updates the dispute in that transaction.
-- [ ] Given a correction to a field that is not on the allow-list, an attempt to clear a safety block, a missing reason or a user who is not a coordinator, when it is submitted, then it is refused and nothing changes.
-- [ ] Given a stale record version or an already resolved dispute, when a correction or resolution is submitted, then the API returns 409 and no second change is made.
-- [ ] Given a date correction that would conflict with another allocation or fail the allocation guard, when it is submitted, then `AllocationEngine` refuses it with a specific reason, and the record, dispute and allocation stay unchanged.
-- [ ] Given a retried correction with the same idempotency key and payload, when it is received, then the original result is returned. The same key with a different payload returns 409.
+- [ ] Given an open dispute, when a coordinator upholds the record with a reason, then the dispute is closed with decision, reason, decider and time, the record is unchanged and an audit event is saved. The member can see that it was upheld.
+- [ ] Given an open dispute, or an error found without one, when a coordinator corrects an allow-listed field with a reason, then the record change, a `Correction` (old value, new value, actor, time and reason), the audit event and any dispute closure are saved in one transaction.
+- [ ] Given a field outside the allow-list, a missing reason, a stale record version or an already resolved dispute, when a correction or resolution is sent, then nothing changes. The response is 400 for invalid input and 409 for a version or state conflict.
+- [ ] Given a date correction that would break allocation rules, such as overlapping another claim, when it is saved, then `AllocationEngine` refuses it with a specific reason and neither the record nor the allocation changes.
+- [ ] Given any correction, when it is saved, then no safety block is released or removed.
+- [ ] Given a volunteer or member session, or a repeat of a correction with the same idempotency key, when the request is sent, then the former gets 403 and the latter returns the original result without a second `Correction`.
 
 ## Technical Notes
-- `POST /disputes/{id}/resolution` uses `DisputeResolve` (`corrected` or `upheld`). `POST /corrections` uses `CorrectionCreate`, with a server allow-list per record type.
-- Corrections go through `Lending` as owner of the record. Any date change goes through `AllocationEngine`, the only writer of `Allocation` and `ReservationIssue`, using the `Member` then `Tool` lock order.
-- If a lost tool is found, the coordinator records an audited correction. The tool's block stays until it is released through `SafetyControl`.
-- Ordinary users cannot edit or delete a `Correction`. Its values and reason remain subject to approved erasure and retention rules (US-045).
-- `AuditEvent.detail` holds the field name and references, not old or new free-text values.
-- US-027 is a dependency only if signed-document or equivalent-note fields are correctable. See Open Questions.
+- Endpoints: `GET /api/v1/disputes`, `POST /api/v1/disputes/{id}/resolution` (`DisputeResolve`) and `POST /api/v1/corrections` (`CorrectionCreate`, with `Idempotency-Key`).
+- `RecordsDataControl` holds a server allow-list per record type and calls the owning service. `Lending` changes `Loan`, `ConditionRecord` and `Acknowledgement`. Only `AllocationEngine` writes `Allocation` and `ReservationIssue`.
+- Lock `Member`, then `Tool`. Reopening or widening a claim must pass `guard_allocation`.
+- `Correction.old_value` and `new_value` may hold personal data, so US-045 must be able to scrub them. `AuditEvent` holds references and allow-listed keys only.
+- Ordinary users have no way to edit or delete a `Correction`.
 
 ## Tasks
-- [ ] Add the `Correction` model and migration, and define the field allow-list and validation for each record type in `RecordsDataControl`.
-- [ ] Implement `POST /corrections` for non-date fields through `Lending`, with version checks, idempotency and audit.
-- [ ] Route date corrections through `AllocationEngine`, updating the allocation and reservation issues atomically.
-- [ ] Implement `POST /disputes/{id}/resolution` for upheld and corrected outcomes, reusing the correction service in one transaction.
-- [ ] Build the coordinator dispute queue, resolution and direct correction screens in `WebClient`, showing the earlier and new values.
-- [ ] Add tests for roles, disallowed fields, block clearing, stale versions, date conflicts, rollback and retries.
+- [ ] Add the `Correction` migration and restricted grants in `PrimaryDatabase`.
+- [ ] Add the `RecordsDataControl` correction operation with per-record allow-lists, version checks, `Correction` and `AuditEvent`.
+- [ ] Add `Lending` correction operations for non-date fields on `Loan`, `ConditionRecord` and `Acknowledgement`.
+- [ ] Add date corrections through `Lending` and `AllocationEngine`, with locks, guard checks and `ReservationIssue` effects.
+- [ ] Add `POST /corrections` in `ApiService` with coordinator policy, `IdempotencyRecord` handling and error codes.
+- [ ] Add `POST /disputes/{id}/resolution` in `ApiService` and `RecordsDataControl` for upheld and corrected decisions.
+- [ ] Build the dispute queue, resolution and correction screens in `WebClient`, showing earlier values in history to coordinators, with `Localisation` keys.
+- [ ] Add PostgreSQL tests for `AllocationEngine` and `RecordsDataControl`: atomic rollback, overlaps, unchanged blocks, roles, stale versions and retries.
 
 ## Open Questions
-- Assumption: the allow-list covers loan times and due date, condition result and note, and acknowledgement method. The exact fields, including loss outcome and borrower, are not settled. US-027 is listed as a dependency on the assumption that its fields are included. Remove it if they are not, especially if that Should story is cut.
-- Assumption: correcting a wrongly selected tool is **not** included in this estimate. The PRD sends it to US-041, but the design makes `Allocation.tool_id` immutable, keeps `Allocation.loan_id` unique and revokes allocation deletes, so the loan's claim cannot simply be moved or replaced. This needs a design decision, plus a rule for the related acknowledgement and condition records. If it must be in the pilot, treat the story as XL and split it into (a) disputes and field or date corrections and (b) wrong-tool correction.
-- Assumption: a found lost tool stays retired unless the design is extended. Recording a loss retires the tool, and the API has no way to make it active again.
-- Assumption: `DisputeResolve` has no dispute version or idempotency key, so only an open dispute can be resolved, enforced under a row lock. A resolved dispute cannot be reopened.
-- Assumption: the member sees the outcome and reason in the app. Any other notification is manual.
+- This is XL. Proposed split: (1) `Correction`, non-date corrections, dispute resolution and screens; (2) date and loan-state corrections through `AllocationEngine`. Add the new ID to the PRD story map before splitting.
+- The allow-list of correctable fields is not settled and must be agreed before build. Assumption: it starts with condition result and note, and loan due date and return time. Recorder and audit fields are never correctable.
+- US-023 sends wrong tool selection here, but `Allocation.tool_id` is immutable and the application role cannot delete loans or allocations. How to correct a wrong tool or borrower needs a technical design decision. Assumption: neither field is correctable until then.
+- How to undo a mistaken return, or correct a loss when a lost tool is found (including its retired state), is not settled. Assumption: these are not supported until the design defines the allocation and tool-state changes.
+- `POST /disputes/{id}/resolution` has no idempotency key in the design. Assumption: a repeat gets 409 because the dispute is already closed, and the screen then shows the saved decision.
+- What members see of old values and decision reasons is not settled. Assumption: they see the current value, the dispute decision and its reason.
+- How corrections affect reminders already scheduled and pilot measures is not settled. Assumption: reminders use the corrected due date through the existing send-time recheck.

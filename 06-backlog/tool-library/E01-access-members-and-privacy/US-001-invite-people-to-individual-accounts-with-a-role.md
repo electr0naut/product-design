@@ -3,10 +3,11 @@ id: US-001
 title: Invite people to individual accounts with a role
 epic: E01
 traces_to: [BR-006, NFR-002]
-depends_on: [US-007]
-components: [IdentityAccess, MemberPrivacy, WebClient, JobRunner, EmailGateway, OpsToolkit, Localisation, /api/v1/invitations, /api/v1/auth/invitations/accept, Account, AuthToken, PrivacyNoticeRecord, AuditEvent, Job]
+depends_on: [US-002, US-003, US-005, US-007]
+components: [IdentityAccess, ApiService, WebClient, Localisation, MemberPrivacy, OpsToolkit, JobRunner, EmailGateway, POST /invitations, POST /auth/invitations/accept, GET /privacy-notices/current, Account, AuthToken, RateLimitBucket, Job, Member, PrivacyNoticeRecord, TextVersion, AuditEvent]
+creates: [POST /invitations, POST /auth/invitations/accept]
 priority: Must
-estimate: XL
+estimate: L
 status: Draft
 ---
 
@@ -15,39 +16,39 @@ status: Draft
 **As a** coordinator, **I want** to invite people to individual accounts with a role, **so that** each person gets only the access their work needs.
 
 ## Acceptance Criteria
-- [ ] Given an authorised coordinator, when they invite a new person with a sign-in identifier, email address and role (`member`, `volunteer`, `coordinator` or `vendor_support`), then an `invited` account is created, an invitation email is queued and an audit event is saved in the same transaction.
-- [ ] Given a valid invitation, when the invitee opens it, reads the current privacy notice and sets a password of 12–128 characters that passes the common-password check, then the account becomes `active`, the token is marked used and a `PrivacyNoticeRecord` stores the notice version, language, method and time. No notice consent checkbox is shown.
-- [ ] Given an invitation token that is expired (after 7 days), already used, revoked or invalid, when someone tries to accept it, then no password or account change is saved and the person is told how to get a new invitation.
-- [ ] Given someone who is not an authorised coordinator, including an unauthenticated visitor, when they call the invitation endpoint, then the server refuses with 401 or 403 and creates nothing. No public self-registration route exists.
-- [ ] Given an invitation email that fails or is retried, when a new token is issued by a retry or a coordinator's reissue, then earlier unused tokens are revoked, no second account is created and only the new token works.
-- [ ] Given a new installation with a published privacy notice and no coordinator, when an operator runs the first-coordinator command, then an invitation is issued for a coordinator account without setting a password on that person's behalf.
+- [ ] Given a coordinator with a verified second factor, when they invite a person with a sign-in identifier, email and role (`member`, `volunteer`, `coordinator` or `vendor_support`), then an `invited` account and an email job are saved with an audit event, and the email carries a single-use link that expires after 7 days.
+- [ ] Given a valid invitation, when the invitee is shown the current privacy notice and sets a password that meets the password rules, then the account becomes `active`, the token is marked used, and the notice version, language, method and time are recorded. Setting up sign-in never requires consent to the notice, or accepts terms or a waiver together with it.
+- [ ] Given a used, expired, replaced or unknown token, when someone tries to accept it, then the request is refused and no password or account state changes.
+- [ ] Given an invited account whose link expired or never arrived, when a coordinator reissues the invitation, then a new link is sent, earlier unused links stop working and no second account is created.
+- [ ] Given a signed-in volunteer or member, or a coordinator without a verified second factor, when they call `POST /invitations`, then it is refused and nothing is saved or sent. A sign-in identifier already used by another person's account is refused with 409.
+- [ ] Given a new installation with a published privacy notice and no coordinator, when the operator runs the first-coordinator command, then an invitation is issued without any shared or preset password.
 
 ## Technical Notes
-- `POST /api/v1/invitations` (coordinator) takes `InvitationCreate`. `POST /api/v1/auth/invitations/accept` (single-use token) takes `InvitationAccept`: `token`, `password`, `notice_version_id` and `language`.
-- `IdentityAccess` owns `Account` and `AuthToken`. Use one deny-by-default policy module and store roles separately from explicit permissions. Normalise `sign_in_identifier`, keep it unique and keep it separate from the delivery email.
-- Hash passwords with Argon2id through a maintained library. Store only token hashes.
-- The `Job` holds record references only. The worker creates the token at send time. The link carries it in the URL fragment. Disable provider click and open tracking.
-- The account change, `AuditEvent` and `Job` commit together. `AuditEvent` is append-only for the application role and holds no names or free text.
-- Send through `EmailGateway.send(message, idempotency_key)` using the common timeout and backoff policy. No email vendor is selected. Use synthetic data outside production.
-- The invitation page links to the notice, which must be read before sign-in setup.
-- Real sessions come from US-002 and MFA enforcement from US-003. Until then, test coordinator routes with a test-only principal that cannot be enabled in production.
-- US-005 creates `Member`, adds the foreign keys to it and delivers invitation linking through `member_id`.
+- Endpoints: `POST /invitations` (coordinator, CSRF protected) and `POST /auth/invitations/accept` (single-use token), both under `/api/v1`. The invitation page reads `GET /privacy-notices/current`.
+- `InvitationCreate` takes `sign_in_identifier`, `email`, `role` and an optional `member_id`. `InvitationAccept` takes `token`, `password`, `notice_version_id` and `language`.
+- `Account.member_id` links a member, or a staff member who also borrows, to one `Member`. Assisted members need no account, and `vendor_support` accounts have no member.
+- The `Job` holds record references only. `JobRunner` creates the token when it sends, and stores only its hash in `AuthToken`. A retry issues a new token and revokes the previous one.
+- The token goes in the URL fragment. Provider click and open tracking are disabled. Tokens must not appear in logs.
+- Passwords use Argon2id, a 12-character minimum (128 maximum) and a common-password check, reusing the password service from US-002.
+- Acceptance writes a `PrivacyNoticeRecord` against the account and, where linked, the member.
+- A `vendor_support` account has no access without a support grant (US-055).
+- Account changes, jobs and `AuditEvent` rows commit in one transaction. Audit detail holds no names or email addresses.
 
 ## Tasks
-- [ ] Add `Account`, `AuthToken` and append-only `AuditEvent` migrations, with constraints, database grants and the audit-writing interface.
-- [ ] Build the deny-by-default role policy in `IdentityAccess`, with a role-matrix test harness that every later route joins.
-- [ ] Add the `Job` table and the minimum `JobRunner` claim, lease, retry and dead-job handling.
-- [ ] Add the `EmailGateway` send adapter (with a synthetic test adapter) and the localised invitation message, creating and revoking tokens at send time.
-- [ ] Implement `POST /api/v1/invitations`, including reissue, and the coordinator invitation screen in `WebClient`.
-- [ ] Implement `POST /api/v1/auth/invitations/accept` and the notice-then-password screen, recording the `PrivacyNoticeRecord`.
-- [ ] Add the first-coordinator command to `OpsToolkit`, with regression tests for expiry, reuse, reissue, role refusal and email retry.
+- [ ] Add `POST /invitations` in `IdentityAccess` and `ApiService`: coordinator-only policy, validation, optional `Member` link, invited `Account`, `AuditEvent` and `Job`.
+- [ ] Add the invitation email handler to `JobRunner` and `EmailGateway`: token creation at send time in `AuthToken`, reissue and revocation, and Spanish and Catalan templates in `Localisation`.
+- [ ] Add `POST /auth/invitations/accept` with token checks, attempt limits through `RateLimitBucket`, password setup and the `PrivacyNoticeRecord` write through `MemberPrivacy`.
+- [ ] Build the coordinator invite and reissue screen in `WebClient`, keeping entered data after errors and showing a saved or not-saved result.
+- [ ] Build the invitation acceptance page in `WebClient`: notice from `GET /privacy-notices/current` before password setup, usable on a phone.
+- [ ] Add the first-coordinator command to `OpsToolkit`, using the same `IdentityAccess` invitation service.
+- [ ] Add `IdentityAccess` role-matrix, token expiry and reuse, retry and log-scrubbing tests.
 
 ## Open Questions
-- **Split needed (XL):** Split into (a) accounts, role policy and audit foundation; (b) job runner and invitation email delivery; and (c) invitation, acceptance and first-coordinator flows. The owner would need to add story IDs to the PRD story map. This expansion keeps one story.
-- **Assumption:** The technical design records that it found no PRD approval in `review/tool-library.json` on 2026-11-28. The owner should confirm the review gate before implementation. This story records no approval.
-- **Assumption:** Calling `POST /api/v1/invitations` again for a still-`invited` account reissues the invitation. The design defines no reissue endpoint. An identifier belonging to an active account returns 409. Reinviting a removed account is not settled.
-- **Assumption:** Accepting an invitation does not sign the person in. They then sign in through US-002.
-- **Assumption:** A `member` invitation links to a `Member` record created through US-005, so it is usable for members only after US-005. The design makes `member_id` optional and does not say who creates the record otherwise. Confirm how this works with notice provision at both steps, and when staff accounts get a member record for borrowing.
-- Collecting a staff email before the invitee has read the notice needs privacy review.
-- The email provider is not selected. It must support send idempotency or lookup by caller-supplied reference.
-- This story creates only the `vendor_support` role. Its access requires a time-limited grant under US-055.
+- Assumption: reissue is a repeated `POST /invitations` for the same person while the account is still `invited`. The design defines no separate reissue endpoint or how the request identifies a reissue.
+- Assumption: acceptance records the notice method as `shown`. `InvitationAccept` has no method field, and the design does not list the method values for self-service.
+- Staff invitations collect an email address before the invitee has read the notice. The design says this needs privacy review before real data.
+- Assumption: a `member` invitation requires an existing `member_id`, so the account can borrow. The schema makes the field optional and no endpoint is defined for linking a member later.
+- Shared email or phone needs a Discovery decision. Delivery emails need not be unique, but sign-in identifiers must be. The format of the identifier is not settled.
+- How is someone with a removed account invited again? Assumption: this story does not reactivate removed accounts.
+- `POST /invitations` has no idempotency key. Assumption: the unique sign-in identifier prevents duplicate accounts, and a retry is handled as a reissue.
+- No email provider is selected. Assumption: development and tests use a test adapter, and a provider must be chosen before real invitations are sent.

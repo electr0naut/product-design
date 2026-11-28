@@ -2,9 +2,10 @@
 id: US-058
 title: Provide member help and a poster for getting started
 epic: E09
-traces_to: [BR-031, BR-029, NFR-011, NFR-014]
-depends_on: [US-001, US-002, US-005, US-007, US-019, US-021, US-030, US-056]
-components: [WebClient, Localisation, "GET /api/v1/support-info", LendingPoint]
+traces_to: [BR-031, BR-029, NFR-011]
+depends_on: [US-001, US-002, US-005, US-007, US-019, US-020, US-021, US-025, US-030, US-056]
+components: [WebClient, Localisation, GET /support-info, LendingPoint]
+creates: []
 priority: Must
 estimate: M
 status: Draft
@@ -15,31 +16,30 @@ status: Draft
 **As a** member, **I want** short help and a poster explaining how to join, reserve and return, **so that** I can get started.
 
 ## Acceptance Criteria
-- [ ] Given a person opens member help on a phone in a site language, when they read it, then it briefly explains how to join, reserve and return. It says the pilot is for adults, that accounts are by invitation and that the privacy notice is provided before data is collected.
-- [ ] Given a person has no email, suitable phone or online confidence, when they read the poster or help, then it explains that they can ask a volunteer to create their record and reserve for them, and does not require an app account.
-- [ ] Given the poster is printed in each site language, when it is checked at its intended size, then the join, reserve and return steps are readable without the app or a camera, meaning does not rely on colour alone, and a person has confirmed equivalent meaning.
-- [ ] Given the in-app help, when it is tested with a keyboard, screen reader and enlarged text, then headings, links and steps are usable. It is designed and tested to WCAG 2.1 AA, with issues recorded and no conformity claim.
-- [ ] Given a person needs to report a safety fault, when they use the help or poster, then they can find the manual safety route, and it says this is not an emergency channel. No unapproved contact is shown, and no unreleased in-app fault form is implied.
-- [ ] Given support contacts or help content cannot be loaded, or a required site detail is missing, when help is opened or the poster is prepared, then the gap is stated and the person is directed to the lending point. A poster with blank or placeholder details is not marked ready.
+- [ ] Given a person on a phone, signed in or not, when they open member help in a site language, then short steps explain how to join by invitation or with a volunteer's help, how to reserve and cancel, and how to return a tool. It does not offer open self-registration.
+- [ ] Given a person without email, a suitable phone or online confidence, when they read the poster or help, then it explains how a volunteer can create their record and reserve for them, and that the privacy notice is given before their data is collected. It also says that borrowing is limited to adults (18+).
+- [ ] Given the help page or poster, when a member looks for help or wants to report a fault, then it shows the approved support route and points to the safety reporting route. It says that fault reporting is not an emergency channel and never presents "Available" as meaning safe, inspected or certified.
+- [ ] Given that `GET /support-info` fails, when the help page is opened, then the steps stay readable and the page clearly says that contacts could not be loaded and points to the poster or lending desk. It does not show an empty contact section as complete.
+- [ ] Given the poster in each language the site requires, when it is printed at the intended size, then it is readable, matches the in-app help in meaning and does not rely on colour alone.
+- [ ] Given the help page, when it is tested with a keyboard, a screen reader and enlarged text, then results and gaps against WCAG 2.1 AA are recorded, with no conformity claim without that testing.
 
 ## Technical Notes
-- Help pages are in `WebClient`. The poster is a printable document. Both use Spanish and Catalan text held in `Localisation`.
-- `GET /api/v1/support-info` returns only contacts approved for public display. US-030 delivers the safety contact part and safety page.
-- Site languages come from `LendingPoint.languages`, using the language selection from US-056.
-- The help and poster must not word or style "Available" as safe, inspected or certified.
-- Printable output must not fetch remote resources.
-- Both must be ready before the first loan.
+- The help page is in `WebClient`, with its text in `Localisation` `es` and `ca` message files. The design adds no endpoint or entity for help.
+- Contacts come from `GET /support-info` (created by US-030), which returns only fields approved for public display from `LendingPoint`.
+- The poster is a printable document. Its wording follows the help page and the safety route from US-030.
+- Return is a desk task: a volunteer checks the tool in (US-025). The help must not suggest that members record their own return.
 
 ## Tasks
-- [ ] Write the short join, reserve and return content, including the assisted route, as `es` and `ca` `Localisation` messages.
-- [ ] Build the `WebClient` help page with sign-in and safety page links, and with loading and unavailable states.
-- [ ] Create the self-contained printable poster in the site's languages, with the safety route and the not-emergency notice.
-- [ ] Record meaning, print readability and accessibility checks of the `WebClient` page and the poster, and test missing or unapproved contact details.
+- [ ] Build the short public help page in `WebClient`, with `es` and `ca` keys in `Localisation`.
+- [ ] Show contacts on the help page from `GET /support-info`, with a failure state, and link the safety reporting page in `WebClient`.
+- [ ] Link help from the `WebClient` sign-in and member views.
+- [ ] Create the printable member poster in the site's languages, with wording matched to the `Localisation` help text.
+- [ ] Check meaning equivalence and printed readability, and record accessibility checks of the `WebClient` page on pilot phone browsers.
 
 ## Open Questions
-- Assumption: member help is readable without signing in, because people who have not joined need it. The poster is static.
-- Who may join, how they ask for an invitation and where they go are set by the association and not settled. Assumption: the text directs them to the lending point without adding criteria beyond adult eligibility.
-- Collection and return place, hours and rules are not settled. Assumption: the site supplies approved wording. If the help does not read the configured lending rules, someone must update the text and poster when rules change. The owner of that update is unnamed.
-- The documents do not say how site-written wording is stored in each language or who translates and approves it.
-- The poster size, display places and how safety contacts on it are kept current are undecided. Assumption: it is reissued when they change.
-- The required pilot languages are undecided.
+- Assumption: help is public so that people can read how to join before they have an account.
+- How a resident asks to join, and any membership or adult eligibility steps before an invitation, are decided by the association. The wording needs its input.
+- Collection hours, loan period, booking limits, missed-collection and renewal rules, and whether someone else may return a tool are undecided. Assumption: help and poster state only rules the site has confirmed and otherwise direct members to the lending desk. The page does not read configured rules.
+- The poster's size, layout, web address and any QR code to the app are not specified. Assumption: it prints the site's address as text. Any QR code is separate from tool labels and needs site agreement.
+- Which contacts may appear on a public poster needs controller approval. A printed poster can go out of date, so someone must own replacing it when contacts or steps change.
+- Whether a draft poster needs "Tool Library" replaced by a cleared name before printing depends on the brand clearance decision.

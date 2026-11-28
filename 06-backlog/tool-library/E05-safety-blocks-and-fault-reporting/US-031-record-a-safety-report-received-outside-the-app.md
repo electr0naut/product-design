@@ -3,8 +3,9 @@ id: US-031
 title: Record a safety report received outside the app
 epic: E05
 traces_to: [BR-013, BR-012]
-depends_on: [US-005, US-030, US-032]
-components: [WebClient, ApiService, SafetyControl, AllocationEngine, EG-Safety, POST /tools/{id}/blocks, GET /operations/{key}, SafetyReport, ToolBlock, Member, LendingPoint, AuditEvent, IdempotencyRecord, RecoveryLedger]
+depends_on: [US-002, US-003, US-004, US-005, US-007, US-008, US-012, US-017, US-019, US-022, US-025, US-030, US-032]
+components: [SafetyControl, AllocationEngine, Catalogue, ApiService, IdentityAccess, JobRunner, RecoveryLedger, WebClient, Localisation, PrimaryDatabase, "POST /tools/{id}/blocks", "GET /tools/{id}/blocks", GET /members, GET /tools, "GET /operations/{key}", GET /support-info, LendingPoint, Member, Tool, Reservation, ReservationIssue, Allocation, Loan, ToolBlock, SafetyReport, WarningTarget, IdempotencyRecord, Job, AuditEvent]
+creates: []
 priority: Must
 estimate: M
 status: Draft
@@ -15,32 +16,34 @@ status: Draft
 **As a** volunteer, **I want** to record a safety report received outside the app, **so that** the tool is blocked immediately and receipt is documented.
 
 ## Acceptance Criteria
-- [ ] Given a safety report received in person or by phone, email, paper or another route, when a volunteer or coordinator records its source, description and received time, then the `SafetyReport` and a `reported_unsafe` `ToolBlock` are saved in one transaction with no review step, and the tool shows as blocked.
-- [ ] Given the report was received earlier than it is entered, when it is saved, then the block's effective time is the received time, and the time of entry is kept separately.
-- [ ] Given the reporter has already been told the report was received, when the volunteer includes the confirmation time, then it is stored with the report. If none is entered, the app shows receipt as not confirmed and never fills in a time.
-- [ ] Given the tool is already blocked or on loan, when another safety report is recorded, then a separate report and open block are saved, earlier ones are unchanged and the loan can still be returned.
-- [ ] Given the save fails, when the volunteer sees the result, then the app says the block was not saved, keeps the entered data and instructs them to mark the physical tool and fallback list, withhold the tool and record the report on paper.
-- [ ] Given the save result is unknown, when the volunteer checks or retries with the same idempotency key, then no duplicate report or block is created. Until it is confirmed, the app tells them to withhold the tool.
+- [ ] Given a report received in person, by phone, email, paper or another route, when a volunteer or coordinator records its source, description and actual received time for a tool, then the report, a `reported_unsafe` block, warning targets, reservation flags and an audit event are saved in one transaction. The block applies without waiting for review.
+- [ ] Given that receipt has been confirmed to the reporter, when staff record the report with the confirmation time, then that time is saved with it. If no confirmation time is entered, the report is shown as not confirmed and the app never fills one in.
+- [ ] Given a report entered some time after it was received, when it is saved, then the block's effective time is the received time and its applied time is when the system recorded it.
+- [ ] Given a tool that is on loan or already blocked, when another report is recorded, then it gets its own report and block. Earlier ones are unchanged, a current borrower is listed as needing a warning, and the tool can still be returned.
+- [ ] Given a report that cannot be saved, or whose result cannot be checked, when staff see the outcome, then it clearly shows "Not saved" or "Result unknown" and keeps the entered data. It tells them to mark and withhold the physical tool, add it to the fallback list and record the report on paper.
+- [ ] Given a member session, a missing source, description or received time, or a reused idempotency key with a different payload, when the request is sent, then it is refused (403, 400 or 409 respectively) and nothing is saved. A true repeat creates no second report.
 
 ## Technical Notes
-- `POST /api/v1/tools/{id}/blocks` with the optional `report` object (`ManualReport`): `source`, `reporter_member_id`, `description`, `received_at`, `receipt_confirmed_at`. Roles are volunteer and coordinator, with CSRF protection and an `Idempotency-Key`.
-- `SafetyReport` also needs `tool_id`, `safety_concern` and `responsible_person`. `ToolBlock.safety_report_id` links the two records, `applied_at` is the entry time and `effective_at` is the receipt time.
-- Reuses the US-032 block service. Warnings and ledger shipping follow, and their failure never undoes the block.
-- `reporter_member_id` is optional. Audit detail holds references only, with no names or description text.
-- `GET /api/v1/operations/{key}` supports the unknown-result check.
+- Endpoint: `POST /api/v1/tools/{id}/blocks` from US-032, with `BlockCreate.report` using the `ManualReport` schema (`source`, optional `reporter_member_id`, `description`, `received_at`, optional `receipt_confirmed_at`) and `Idempotency-Key`.
+- `SafetyControl` saves `SafetyReport` and `ToolBlock` together, using the operation from US-025. `SafetyReport` comes from US-025.
+- `SafetyReport.responsible_person` is taken from the `LendingPoint` safety contacts.
+- Warnings and ledger shipping follow the commit. Their failure never undoes the block.
+- `GET /tools/{id}/blocks` shows the linked report and receipt status to staff only.
+- `AuditEvent` detail holds no report text or names.
 
 ## Tasks
-- [ ] Extend `POST /tools/{id}/blocks` and `SafetyControl` to validate the `ManualReport` and save it with the `ToolBlock` and `AuditEvent` atomically.
-- [ ] Add tests for rollback, received and entry times, optional reporter, repeat reports, reused idempotency keys and role refusal.
-- [ ] Build the `WebClient` manual report form, with free-text guidance, the not-emergency notice and reporter selection from member records.
-- [ ] Add the saved, not-saved and unknown states with the physical-tool and paper instructions, in Spanish and Catalan.
-- [ ] Draft the one-page procedure for receiving a report, confirming receipt and handling a failed save, including the fallback contact.
+- [ ] Extend `POST /tools/{id}/blocks` in `ApiService` and `SafetyControl` with `ManualReport` handling, effective time, responsible person and idempotency.
+- [ ] Add the linked report and receipt status to the staff-only `GET /tools/{id}/blocks` response in `SafetyControl`.
+- [ ] Build the manual report form in `WebClient`: tool selection by search or typed code, optional member lookup, received and confirmation times, and guidance against health details.
+- [ ] Add the saved, not-saved and unknown-result screens in `WebClient`, with paper instructions and `Localisation` keys.
+- [ ] Add `SafetyControl` PostgreSQL tests for atomic rollback, delayed entry, several reports, tools on loan, retries and role access.
 
 ## Open Questions
-- The design accepts `receipt_confirmed_at` only when the report is created and has no endpoint to add it later. The PRD flow confirms receipt after recording. Assumption: the volunteer confirms receipt to the reporter before saving only if this does not delay the save. Otherwise a later-confirmation action is needed, which requires a design change and must be settled before build. Recording the block must never wait for confirmation.
-- Assumption: the server sets `responsible_person` from the configured safety contact. The API does not accept it, and the handover to the fallback contact is not defined.
-- Assumption: recording through this route always uses `reported_unsafe` and `safety_concern = true`. A non-safety fault is handled as an ordinary block under US-032.
-- The block starts in the system only when it is saved, even though `effective_at` is earlier. Assumption: any reservation or loan made between receipt and entry is reviewed as an incident when it concerns a blocked tool. The process for finding these is not defined.
-- Reporters who are not members have no identity or contact field. Assumption: no extra personal data is collected, and any follow-up detail stays in the approved manual record.
-- Assumption: `received_at` cannot be in the future, and `receipt_confirmed_at` cannot be before `received_at`.
-- If the failure is a loss of service, the paper record is entered later under US-049.
+- The design has no endpoint to add `receipt_confirmed_at` after a report is saved, but the PRD flow confirms receipt after the block applies. Assumption: this story records it only at creation, and staff must not delay saving the block to confirm first. Later confirmation needs a design change and should be settled before Gate C.
+- `ManualReport` has no field for the method of receipt confirmation, or for the contact details of a reporter who is not a member. Assumption: neither is stored.
+- Assumption: a manual safety report always uses the `reported_unsafe` reason.
+- Assumption: `received_at` cannot be in the future, and `receipt_confirmed_at` cannot be before it.
+- The PRD says the responsible person records the report, but this story is for a volunteer. Assumption: any volunteer or coordinator can record it, and the responsible person field holds the configured contact. How a fallback receiving the report is recorded is not settled.
+- A report cannot be edited here, and disputes and corrections in the design do not cover safety reports. Assumption: a mistaken report is kept and its block is released through US-034.
+- The block cannot apply before the responsible person receives the report. The pilot site must set how quickly reports are checked.
+- Injury incidents follow the assigned manual duty, which is not yet defined.

@@ -3,8 +3,9 @@ id: US-032
 title: Block a tool from reservation and check-out
 epic: E05
 traces_to: [BR-012, NFR-006]
-depends_on: [US-008, US-019]
-components: [WebClient, ApiService, SafetyControl, AllocationEngine, PrimaryDatabase, JobRunner, RecoveryLedger, EG-Safety, POST /tools/{id}/blocks, GET /tools/{id}/blocks, ToolBlock, Tool, Allocation, ReservationIssue, AuditEvent, IdempotencyRecord, Job, RecoveryLedgerEntry]
+depends_on: [US-002, US-003, US-004, US-007, US-008, US-012, US-017, US-018, US-019, US-022, US-023, US-024, US-025]
+components: [SafetyControl, AllocationEngine, Catalogue, ApiService, IdentityAccess, JobRunner, RecoveryLedger, WebClient, Localisation, PrimaryDatabase, "POST /tools/{id}/blocks", "GET /tools/{id}/blocks", POST /reservations, POST /loans, GET /tools, "GET /tools/{id}", "GET /tools/{id}/availability", "GET /operations/{key}", Tool, Reservation, ReservationIssue, Allocation, Loan, ToolBlock, SafetyReport, WarningTarget, IdempotencyRecord, Job, AuditEvent]
+creates: ["POST /tools/{id}/blocks", "GET /tools/{id}/blocks"]
 priority: Must
 estimate: L
 status: Draft
@@ -15,36 +16,36 @@ status: Draft
 **As a** volunteer, **I want** to mark a tool broken, under repair or reported unsafe, **so that** it cannot be reserved or checked out.
 
 ## Acceptance Criteria
-- [ ] Given an active tool, when a volunteer or coordinator applies a `broken`, `under_repair` or `reported_unsafe` block, then it takes effect on saving, staff see it prominently in text with its reason, and it stays open until released. It never expires automatically.
-- [ ] Given a tool has an open block, when anyone tries to create or widen a reservation or loan claim, or collect a reservation, including by direct allocation write, then it is refused (409 `tool_blocked` through the API) and no allocation changes.
-- [ ] Given the tool has active reservations, when it is blocked, then those reservations are kept and flagged with a `block` issue. Cancelling or narrowing them, and returning an open loan, remain possible.
-- [ ] Given a block and a reservation or collection claim are submitted at the same time, when both transactions finish, then either the claim is refused, or it committed first and is covered by the block (a reservation is flagged, and collection leaves an open loan to follow up). No claim is accepted after the block commits.
-- [ ] Given the tool already has an open block, when another is applied, then each is stored separately and the tool remains blocked while any is open.
-- [ ] Given the block cannot be saved or its result is unknown, when the volunteer sees the screen, then it never shows "Saved". It says to withhold and physically mark the tool, add it to the fallback list and record it on paper, and a retry with the same key creates no duplicate.
+- [ ] Given a volunteer or coordinator, when they block a tool as `broken`, `under_repair` or `reported_unsafe`, then the block, reservation flags, warning targets, audit event and ledger job are saved together. The block is shown prominently without relying on colour alone.
+- [ ] Given a tool with any open block, when anyone tries to reserve it, check out a reservation or walk-in, or expand a claim on it, then the server refuses with `tool_blocked` and no date shows as available. A block never expires automatically.
+- [ ] Given a block sent at the same time as a reservation or check-out, when both are processed, then they run one after the other under the tool lock. If the block saves first, the other is refused. Otherwise, a saved reservation is flagged and listed for warning, and a saved loan's borrower is listed for warning.
+- [ ] Given a tool on loan, with reservations or already blocked, when it is blocked, then the current borrower and people with affected active reservations are listed as warning targets. No reservation is cancelled, a second block is kept separately, and returns and cancellations still succeed.
+- [ ] Given a block that cannot be saved, or whose result cannot be checked, when the volunteer sees the outcome, then it clearly shows "Not saved" or "Result unknown". It tells them to mark and withhold the physical tool, add it to the fallback list and record the report on paper.
+- [ ] Given a member session, an invalid reason or a repeated request, when a block is sent, then a member gets 403, an invalid reason gets 400 and a true repeat creates one block. If ledger storage is unavailable, the block still applies at once and shipping is retried.
 
 ## Technical Notes
-- `POST` and `GET /api/v1/tools/{id}/blocks` (`EG-Safety`; volunteer or coordinator; CSRF; `Idempotency-Key` on POST).
-- `ToolBlock`: `reason`, `applied_by`, `applied_at`, `effective_at` and the release fields. "Blocked" is derived from any open block and is never an editable field. The app role cannot delete `ToolBlock` rows.
-- `SafetyControl` saves the block. Only `AllocationEngine` writes `ReservationIssue` and `Allocation`. Lock the `Tool` row with `FOR NO KEY UPDATE`; where a `Member` row is also locked, lock it first. No external call is made while the lock is held.
-- The `guard_allocation` trigger refuses claims that gain on a blocked tool and lets releases and narrowing pass. A block changes no allocation row.
-- The block, reservation flags, `AuditEvent`, ledger `Job` and idempotency record commit together. The ledger job runs immediately, and an external failure never delays or undoes the block. Alert if an entry is unshipped after 5 minutes.
-- Member-facing tool and availability responses must show the tool as blocked or unavailable without any other person's identity. Allocations are never cached.
+- Endpoints: `GET` and `POST /api/v1/tools/{id}/blocks`. `POST` uses `BlockCreate`, CSRF protection and `Idempotency-Key`. This story covers blocks without a report. US-031 adds `report`.
+- Reuse the `SafetyControl` in-transaction block operation from US-025, used at check-in. Do not build a second one. Extend it to include the current borrower of a tool on loan in `WarningTarget`.
+- Lock the `Tool` row with `FOR NO KEY UPDATE` before reading loans and reservations, so the target snapshot cannot miss a concurrent claim.
+- Blocking changes no `Allocation` rows. The `guard_allocation` trigger from US-019 refuses new or expanded claims and collection.
+- Flag reservations with `block` issues through the `AllocationEngine` operation from US-022.
+- `ToolBlock` comes from US-017. The derived `blocked` value and availability behaviour also come from US-017. "Blocked" is never stored as an editable field.
+- The `RecoveryLedgerEntry` holds identifiers only. No external call is made under the tool lock.
 
 ## Tasks
-- [ ] Add the `ToolBlock` migration with its constraints, partial index and revoked app-role delete in `PrimaryDatabase`.
-- [ ] Add or verify the open-block check in `guard_allocation` and `AllocationEngine`, with direct-write tests on real PostgreSQL for refused gains and allowed releases.
-- [ ] Implement the `SafetyControl` block service and `POST` and `GET /tools/{id}/blocks`, with `AuditEvent`, idempotency, error codes and the role matrix.
-- [ ] Add `AllocationEngine` flagging of affected `ReservationIssue` records in the block transaction.
-- [ ] Add the `RecoveryLedgerEntry` job for blocks through `JobRunner`, with retry, the unshipped alert signal and failure tests.
-- [ ] Build the `WebClient` apply-block screen and blocked-tool display, with the saved, not-saved and unknown states in Spanish and Catalan. Status must not rely on colour alone.
-- [ ] Add concurrency tests for a block racing a reservation and a collection claim, several blocks, and cancellation or return while blocked.
+- [ ] Extend the `SafetyControl` block operation for standalone blocks, including current-borrower `WarningTarget` rows and `AllocationEngine` flags.
+- [ ] Add `POST /tools/{id}/blocks` in `ApiService` with the staff-only `IdentityAccess` policy, `IdempotencyRecord` handling and error codes.
+- [ ] Add `GET /tools/{id}/blocks` in `ApiService` with a paginated staff-only response showing open and released blocks.
+- [ ] Build the block action, block list and prominent status in `WebClient`, with search or typed-code selection and `Localisation` keys.
+- [ ] Add the saved, not-saved and unknown-result screens in `WebClient`, with paper fallback instructions.
+- [ ] Add `AllocationEngine` and `SafetyControl` PostgreSQL tests for blocks racing `POST /reservations` and `POST /loans`, several blocks, retired tools, direct `Allocation` writes and `ToolBlock` delete attempts.
+- [ ] Test the `RecoveryLedger` job for `ToolBlock` entries, including storage failure, retry and identifier-only content, and measure save time under the proposed load.
 
 ## Open Questions
-- Assumption: US-019 delivers `AllocationEngine`, `Reservation`, `ReservationIssue`, `Allocation` and the guard. The guard refers to `ToolBlock`, so the E03 and E05 migrations need an agreed order, without making US-019 depend on this story.
-- Check-out screens come later. Assumption: this story proves refusal through the engine and database, and US-023 and US-024 add end-to-end check-out and block race tests. US-025 owns the single-transaction check-in with a block. All must pass before Gate C.
-- Assumption: shared `AuditEvent`, idempotency, `Job` and ledger storage foundations exist or are built where first needed. The story map does not clearly assign them. If the job runner or ledger storage must be built here, re-estimate as XL and split the ledger task into a separate piece of work.
-- Assumption: `reported_unsafe` can be applied without a linked report only when a volunteer marks the tool on their own observation. A report received from someone else follows US-031. The design makes `report` optional but does not say when it is required.
-- Assumption: without a report, `effective_at` equals the entry time. The block input has no free-text note or actual-time field.
-- Assumption: retired tools can still be blocked, so that a safety concern can be recorded. The documents do not say.
-- Blocks received during an outage must be added to the fallback list by hand. The list belongs to US-048 and backdated blocks to US-049.
-- The technical design, dated 2026-11-28, recorded that it found no PRD approval in `review/tool-library.json`. This was not rechecked for this story. The owner should confirm the review status before build, which also requires Gate A.
+- US-025 already creates `SafetyControl`, `SafetyReport` and `WarningTarget`, and US-017 creates `ToolBlock` and `ReservationIssue`. This story therefore follows check-in. The US-009 note saying this story creates `ReservationIssue` needs updating.
+- US-023 and US-024 tests rely on block fixtures. Real loans must not start until this story is done (Gate C).
+- Assumption: a `reported_unsafe` block can be saved here without a report, because `report` is optional. Whether it must have a report, and so always go through US-031, is not settled.
+- `BlockInput` has no note field. Assumption: a block without a report records only its reason.
+- Assumption: any volunteer or coordinator can apply any block reason, including to a retired tool.
+- The design asks for a paper or fallback-list note for new blocks in case the host is lost before the ledger entry ships. The runbook owner is not named. The unshipped-entry alert is left to US-054.
+- Assumption: a safety block does not wait for the pilot timing targets. NFR-001 sets save limits only for reservation, check-out and check-in.
