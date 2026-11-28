@@ -1,12 +1,12 @@
 {
-  "assembled_prompt_sha256": "021f4bfa86063003e14e7a4eb72f9a8f33091880c1193caef772f544f92f3468",
-  "document_sha256": "04efa08a4bb59286885d7e81c4abcd65f3728c971efb48e3191dd376f3c2592f",
-  "generated_at": "2026-11-28T20:30:32.873482+00:00",
+  "assembled_prompt_sha256": "c9a75652ce98ef95dec3a1ae5f02419a2eb98fc56f2525930dcd3014b1cbcbd6",
+  "document_sha256": "ea37dca019bf5c85641a584b77b48de5b404a8eaeedebd7fef38a5832cfdf826",
+  "generated_at": "2026-11-28T22:08:41.989437+00:00",
   "input_gate_readiness": null,
   "inputs": [
     {
       "path": "04-prd/tool-library-prd.md",
-      "sha256": "86b24c06fe3e3c3be70a9bc7b89ef51c0562fa35ac270f5b558a31c4b18c4b9f"
+      "sha256": "041a8ca6097bff219501c24764a2e032aaeb6230901fc549cde04ec6cf39b4fb"
     }
   ],
   "instruction": {

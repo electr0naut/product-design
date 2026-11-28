@@ -1,7 +1,7 @@
 {
-  "assembled_prompt_sha256": "378e4d1c029f05a029d03bc53201438134b7108e723a0419ee356abb3d3b3f7e",
-  "document_sha256": "28e91dcf36e16a003bf5783032fae807027efa2949e9b3023810911ce59a4424",
-  "generated_at": "2026-11-28T20:20:28.878462+00:00",
+  "assembled_prompt_sha256": "f95f4614285bb91ebeb89db25d2b3105e81cf5a747a88f7f91ad9f2acbef8657",
+  "document_sha256": "6f7cd920f4253b8d5ced2c72254b9b47670153462f046bd51de295ba7946a780",
+  "generated_at": "2026-11-28T21:59:53.160452+00:00",
   "input_gate_readiness": null,
   "inputs": [
     {
@@ -39,7 +39,7 @@
   ],
   "instruction": {
     "path": "/home/ubay/tool-library-trial/shared/prompts/03-generate-brd.md",
-    "sha256": "90e168664929738fa58f172a760a304e259f2d35399085b71714c800ef296088"
+    "sha256": "f0e37cac16436d74ace4035ae556a1fd1bd491ff3ef5bba4ff851c10127fae39"
   },
   "model": null,
   "output_review_status": {
