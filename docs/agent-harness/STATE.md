@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T00:42:06+0100. Host-only copy: `state.json`.
-Kit: `9f1a4a1c122a802f5d25734dbca5318ab305c415`
+Written by the runner at 2026-11-29T00:54:30+0100. Host-only copy: `state.json`.
+Kit: `b03564a58c15581eb0c348bb532ef915d9917eb7`
 
 ## What changed
-- decision applied D-20261128-1: retired 2 hidden test(s) from the fix-lens history [commit 0ba188e70a46, 2026-11-28T23:41:00+00:00, signature: by a listed key]
-- decision applied D-20261128-2: refreshed the fix-lens copies from 0ba188e70a46: design sha256 5a8b2a0fa2af, 31 hidden test files [commit 12d9c130ef86, 2026-11-28T23:41:10+00:00, signature: by a listed key]
+- kit commit is now b03564a58c15581eb0c348bb532ef915d9917eb7
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
