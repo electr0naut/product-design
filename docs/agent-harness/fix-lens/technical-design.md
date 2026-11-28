@@ -1,6 +1,6 @@
 # FIX Lens - Technical Design
 
-**Version:** 2.0-E (proposal), for PRD v2.0. **Sections 17 to 22 are new and are NOT APPROVED yet.** They
+**Version:** 2.0-E (proposal), for PRD v2.0. **Sections 17 to 24 are new and are NOT APPROVED yet.** They
 cover the first theme of phase 2, field-level validation (US-011, US-012, US-013), and were written on
 2026-11-28 after Ubay Gonzalez approved PRD v2.0 ("v2.0 approved, start phase 2"). Sessions (US-014 to
 US-016) and orders (US-017, US-018) get their sections later, each before its tickets. No ticket of phase 2 is
@@ -654,7 +654,8 @@ The dictionary of each version gains what a message may carry. It changes sectio
   way to it is required as well. So Symbol 55 is required in a FIX 4.2 NewOrderSingle and is **not** required
   in a FIX 4.4 one: the Orchestra file marks the Instrument component as required but not the Symbol inside
   it. The page follows the file (AC-064: "required as marked in the dictionary").
-- **`groups`** maps each count tag of that level to a group id. The same count tag opens different groups in
+- **`groups`** maps each count tag of that level to a group id, the `id` attribute of the Orchestra `group`
+  element, as text. The same count tag opens different groups in
   different messages (NoAllocs 78 has five definitions in FIX 4.4), which is why a message names its own.
 - **A group entry:** `count` is its count tag, `first` is the first tag of its definition after the count
   (through a component when the definition starts with one), `fields`, `required` and `groups` are as for a
@@ -709,7 +710,7 @@ the finding is about, or `null` when the finding is about a field that is not th
 | `int` | `-?[0-9]+` |
 | `Length`, `SeqNum`, `NumInGroup` | `[0-9]+` |
 | `Qty`, `Price`, `PriceOffset`, `Amt`, `float` | `-?([0-9]+(\.[0-9]*)?|\.[0-9]+)`: at least one digit; no exponent, `0x`, space, separator or `+` |
-| `char` | exactly one character |
+| `char` | exactly one character (one code point) |
 | `Boolean` | `Y` or `N` |
 | `UTCTimestamp` | `YYYYMMDD-HH:MM:SS` or `YYYYMMDD-HH:MM:SS.sss`, a real date and time |
 | `UTCTimeOnly` | `HH:MM:SS` or `HH:MM:SS.sss`, a real time |
@@ -756,7 +757,7 @@ row, which is marked (section 22).
 **Multiple values in the decode (AC-067).** In `decode()`, the `enumName` of a field whose `baseType` is
 `MultipleValueString` and that has a code set is the meaning of each part, joined by `, ` (a comma and a
 space); a part that is not in the code set reads `unknown value`. `18=1 6` reads
-`NotHeld, ParticipateDontInitiate`.
+`NotHeld, ParticipateDoNotInitiate`.
 
 **Speed (TR-005).** `validate` over the 10,000 messages of the performance test finishes in under 0.5
 seconds, and a test checks it.
@@ -832,15 +833,21 @@ is a number only when `isDecimal` (section 18) holds; then it is converted as to
 
 - A Fill or a TradeCorrect whose 32 or 31 is present, not empty and not a number in that sense is treated
   as section 13 treats one whose LastQty is not a finite number above zero, and is **left out**.
-- `tradeSummary` returns `{ rows, unmatched, leftOut }`: `leftOut` counts the left-out reports whose number
-  is in `shown`, each message once.
+  So a left-out Fill makes no execution and is not remembered (a cancel that names it is unmatched); a
+  left-out TradeCorrect changes nothing, and is unmatched as well when the execution it names is not in the
+  log. A TradeCancel is never left out, whatever its 32 and 31.
+- `tradeSummary` returns `{ rows, unmatched }` as today. A new export of `src/summary.js`,
+  `leftOutFills(decoded, shown)`, returns the number of left-out reports: the messages of a supported
+  version with 35=8 that `executionKind` calls `Fill` or `TradeCorrect` and whose 32 or 31 is present, not
+  empty and not a number. `shown` is as for `tradeSummary`: with a set, only the messages whose number is in
+  it count. Every such message counts, a report sent again included.
 - An OrderQty that is not a number adds nothing to `orderedQty`, as today, and is not counted in `leftOut`.
 - An empty or missing value, a zero and a negative quantity are handled as today and are not left out in
   this sense.
 - On the page, after the note of AC-048 and the unmatched note: `p.note.left-out` with
   `N fills were left out because their quantity or price is not a number.` (singular: `1 fill was left out
-  because its quantity or price is not a number.`), when `leftOut` is above zero. It is shown with or
-  without rows.
+  because its quantity or price is not a number.`), when the count is above zero. It is shown with or
+  without rows; without rows it follows the `p.empty`.
 
 Exact decimal sums (AC-097) come with the order theme.
 
@@ -850,7 +857,8 @@ It changes section 8.2 and section 14.
 
 - **Card.** A message with findings has, between `header.card-head` and `table.fields`, a `ul.findings` of
   one `li.finding` per finding, its text set with `textContent`. The `tr` of each field that a finding
-  points to (`index`) has the class `flagged`.
+  points to (`index`) has the class `flagged`. A message without a `findings` key is drawn as one with
+  none.
 - **Summary strip.** `div.stats` ends with one `span.findings-stat`: `N with findings` (singular and plural
   alike), the number of messages shown that have at least one finding. It is not a `span.stat`.
 - **Filter.** `view.filters` gains `findings`, `true` or `null`. `applyFilters` keeps, after the five
@@ -869,7 +877,7 @@ It changes section 8.2 and section 14.
 | FXL-28 | `checkValue` and `isDecimal` in `src/validate.js` (section 18, values) | 27 |
 | FXL-29 | `validate`, findings on each decoded message, multiple values in the decode (section 18) | 28 |
 | FXL-30 | A line with no BeginString (section 20) |  |
-| FXL-31 | Numbers in the trading summary, `leftOut` (section 21) | 28 |
+| FXL-31 | Numbers in the trading summary, `leftOutFills` (section 21) | 28 |
 | FXL-32 | Findings on the page: cards, strip, filter, the left-out note (section 22) | 29, 31 |
 
 Section 19 (groups) is step 2 and gets its tickets after step 1 has landed.

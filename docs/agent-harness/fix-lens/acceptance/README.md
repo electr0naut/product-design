@@ -186,3 +186,63 @@ files pass on v1.3 and on v1.4, so no `retire_hidden` is needed.
 **Order of operations.** After the approval of the v1.4 wording, and once FXL-19 to FXL-21 have landed and no
 card is running: refresh the host copy; deploy the kit commit that adds the five lines to the table; then load
 FXL-22 to FXL-26.
+
+## v2.0, step 1 (reviewer, 2026-11-28, for tickets FXL-27 to FXL-32)
+
+Field-level validation, the first theme of phase 2 (PRD v2.0 US-011 and US-013, AC-068; design v2.0
+sections 17, 18, 20, 21 and 22). Six files, 147 tests:
+
+| File | Ticket | Tests | What it pins |
+|---|---|---|---|
+| `acc-structure.test.js` | FXL-27 | 11 | The message structure of both versions (digest of the whole object), `baseType`, `messageDef`, `groupDef`, the file format and size |
+| `acc-values.test.js` | FXL-28 | 15 | `checkValue` over 696 rows of tag, value and expected rule; `isDecimal` (FL-10) |
+| `acc-findings.test.js` | FXL-29 | 40 | `validate` over 32 messages, findings in `analyse()`, AC-063 (nothing else moves), multiple values (FL-14), speed |
+| `acc-headless.test.js` | FXL-30 | 10 | A line with no BeginString is a malformed message (FL-12) |
+| `acc-leftout.test.js` | FXL-31 | 50 | Only plain decimals count in the trading summary; `leftOutFills` (FL-10) |
+| `acc-findings-page.test.js` | FXL-32 | 21 | Findings on the card, the count in the strip, the filter, the left-out note, through `main.js` |
+
+**Where the expected values come from.** For `acc-structure`, `acc-values` and `acc-findings` they were
+computed in Python from the two pinned Orchestra files, by a reader and a checker written apart from the
+product and from the reviewer's JavaScript build; the two agreed on every row before the tests were written.
+For `acc-headless`, `acc-leftout` and `acc-findings-page` each figure was worked by hand from the design.
+
+**Checked on the reviewer's build** (the product as landed with FXL-26 plus the reviewer's own v2.0 step 1
+changes, in a throwaway container): all 147 pass.
+
+- **One ticket at a time.** On the product as landed, adding the reviewer's files of FXL-27, FXL-28, FXL-29,
+  FXL-30, FXL-31 and FXL-32 in that order makes exactly that ticket's file pass at each step, and no other
+  hidden test fails, apart from the two below at FXL-30.
+- **On the product as landed** 88 of the 147 fail or cannot load. The 59 that pass are checks that today's
+  behaviour stays (for example `lookup` and `enumName` are as before, and lines that are not messages stay
+  ordinary text).
+- **Deliberate breaks,** on `acc-leftout` and `acc-findings-page`: seven single changes to the reviewer's
+  build (the count taken over the whole log instead of the messages shown, the flagged row one off, the
+  findings filter not narrowing, the left-out count ignoring the filter, corrections not left out, a bad
+  price counted as a fill without a price, the filter asking for two findings). Each makes at least one test
+  fail. The other four files were not put through deliberate breaks.
+- **Not covered:** a `char` value outside the Basic Multilingual Plane (the design says one code point; no
+  test feeds one), and the look of the new elements in `styles.css`.
+
+**Two existing tests to retire, with FXL-30.** The headless-line rule contradicts them on purpose (AC-073):
+
+- `test/acc-framing-rules.test.js > 8=FIX right after a digit never starts a message`: its input
+  `18=FIX.4.4|9=5|35=0|10=000|` still has no candidate that starts at the `8=FIX`, and is now one headless
+  candidate. `acc-headless` covers both halves.
+- `test/acc-framing.test.js > text with no 8=FIX gives an empty list`: its input holds the line
+  `35=0|10=000|`, now a headless candidate. `acc-headless` keeps the case of text with no message at all.
+
+No other existing hidden test changes or fails. `tradeSummary` keeps its two keys so that the 20 hidden
+tests that compare its whole result stay as they are; the count of left-out fills is a function of its own.
+
+**Visible tests that the tickets name as expected to change:** one case of `AC3: 8=FIX inside a field value`
+in `test/framing.test.js` (FXL-30); three tests of `test/summary.test.js` that feed `Infinity` or an
+exponent (FXL-31); `test_static_checks_render_uses_only_safe_element_writes` and two card tests of
+`test/render.test.js` (FXL-32).
+
+**Expected files** (to add to `[expected_hidden.fix-lens]` in the kit's `harness.host.toml`, D24): FXL-27
+`acc-structure`; FXL-28 `acc-values`; FXL-29 `acc-findings`; FXL-30 `acc-headless`; FXL-31 `acc-leftout`;
+FXL-32 `acc-findings-page`.
+
+**Order of operations.** After Ubay approves design sections 17 to 24, and with no card running: record the
+`retire_hidden` decision for the two tests above; refresh the host copy; deploy the kit commit that adds
+the six lines to the table; then load FXL-27 to FXL-32.
