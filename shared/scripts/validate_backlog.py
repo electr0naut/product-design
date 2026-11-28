@@ -3,8 +3,10 @@
 
 Errors (exit code 1): stories tracing to requirements that are not in the BRD,
 BRD requirements no story covers, unknown or circular dependencies, duplicate
-IDs. Warnings: stories missing acceptance criteria or tasks, XL estimates,
-stories out of sync with the PRD story map. The report, with a coverage matrix
+IDs, stories that use a component before the story that creates it, components
+created twice. Warnings: stories missing acceptance criteria, tasks or
+components, XL estimates, too large a share of Must stories, stories out of
+sync with the PRD story map. The report, with a coverage matrix
 and a dependency-ordered build plan, goes to `<backlog>/traceability.md`.
 """
 
