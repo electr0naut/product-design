@@ -1,6 +1,13 @@
 # FIX Lens - Technical Design
 
-**Version:** 1.4, for PRD v1.4. **The v1.4 changes (in sections 2, 3, 7, 8.2, 10, 11, 12, 13 and 15,
+**Version:** 2.0-E (proposal), for PRD v2.0. **Sections 17 to 22 are new and are NOT APPROVED yet.** They
+cover the first theme of phase 2, field-level validation (US-011, US-012, US-013), and were written on
+2026-11-28 after Ubay Gonzalez approved PRD v2.0 ("v2.0 approved, start phase 2"). Sessions (US-014 to
+US-016) and orders (US-017, US-018) get their sections later, each before its tickets. No ticket of phase 2 is
+loaded before Ubay approves these sections. Sections 1 to 16 are version 1.4 and describe the page as built;
+where a section from 17 on says it changes one of them, the new section applies once its ticket is built.
+
+**Version 1.4**, for PRD v1.4. **The v1.4 changes (in sections 2, 3, 7, 8.2, 10, 11, 12, 13 and 15,
 each marked "v1.4") were approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved").** Their scope, seven
 findings of the validation of 2026-11-27, he had approved the same day ("as recommended").
 **The v1.3 changes (sections 4, 9, 10, 15 and the new section 16, each marked
@@ -618,3 +625,268 @@ colour rules of section 8.3 hold. A disabled button is shown in `var(--muted)`.
 
 **Security:** the page line is set with `textContent`, and holds only numbers the code computed. No element
 property is set from pasted text (section 8.2).
+
+## 17. Message structure in the dictionary (TR-001) (v2.0, not approved)
+
+The dictionary of each version gains what a message may carry. It changes section 5 in three ways.
+
+**The generated object** is now
+
+```
+{ "fields":   { "<tag>": { "name", "type", "base"?, "enumValues"? } },
+  "header":   { "fields": [tag, ...], "required": [tag, ...], "groups": { "<count tag>": "<group id>" } },
+  "trailer":  { the same three keys },
+  "messages": { "<MsgType>": { "name", "fields", "required", "groups" } },
+  "groups":   { "<group id>": { "count", "first", "fields", "required", "groups" } },
+  "commit":   "<pinned commit>" }
+```
+
+- **`base`** is present only on a field whose `type` is a code set, and is the `type` attribute of that
+  `codeSet` element (for ExecInst 18: `"type": "ExecInstCodeSet", "base": "MultipleValueString"`).
+- **`header` and `trailer`** come from the components named `StandardHeader` and `StandardTrailer`. A
+  message's own entry leaves those two components out; every other component is flattened into the place
+  where it is referenced, at any depth. The dictionary has no component entries.
+- **`fields`** lists, in document order, the tags that may stand at that level: every `fieldRef`, and for
+  every `groupRef` the group's count tag (the `id` of its `numInGroup` element). The members of a group are
+  listed in the group, not in the message.
+- **`required`** lists the tags of `fields` that are required: a `fieldRef` or `groupRef` with
+  `presence="required"`, and, for one that stands inside a component, only when every `componentRef` on the
+  way to it is required as well. So Symbol 55 is required in a FIX 4.2 NewOrderSingle and is **not** required
+  in a FIX 4.4 one: the Orchestra file marks the Instrument component as required but not the Symbol inside
+  it. The page follows the file (AC-064: "required as marked in the dictionary").
+- **`groups`** maps each count tag of that level to a group id. The same count tag opens different groups in
+  different messages (NoAllocs 78 has five definitions in FIX 4.4), which is why a message names its own.
+- **A group entry:** `count` is its count tag, `first` is the first tag of its definition after the count
+  (through a component when the definition starts with one), `fields`, `required` and `groups` are as for a
+  message and describe one entry. Only groups that a message, the header or another listed group refers to
+  are written.
+- Measured from the pinned files: FIX 4.2 has 46 messages and 29 groups, FIX 4.4 has 93 messages and 91
+  groups. In neither version does a tag belong to two groups of one message, or to a group and to the top
+  level of the same message. Sections 18 and 19 rely on that, and a build test checks it.
+
+**The file format.** Each file is still `export default `, one JSON object and `;`, then a line end. The
+object is now written without indentation (`JSON.stringify(object)`), with the keys in the order above,
+`fields` and `messages` and `groups` sorted as today (numerically by tag or id, MsgTypes by plain string
+comparison), and the tag lists in document order. Measured: `fix42.js` goes from 54,701 to about 48,600
+bytes and `fix44.js` from 157,597 to about 156,300, so the page does not grow (TR-001, TR-005).
+
+**Lookups** in `src/dictionary.js`. `lookup` and `enumName` do not change. Three are new; each returns `null`
+for an unsupported BeginString, and none is fooled by a name of `Object.prototype`:
+
+- `baseType(beginString, tag)`: the field's `base` when it has one, otherwise its `type`; `null` for a tag
+  the dictionary does not have.
+- `messageDef(beginString, msgType)`: `{ name, fields, required, groups }` for the whole message: the
+  header's lists, then the message's own, then the trailer's, and the three `groups` maps merged. `null` for
+  a MsgType the version does not define.
+- `groupDef(beginString, id)`: the group's entry, or `null`.
+
+Callers do not change what these return.
+
+## 18. Validation findings (US-011) (v2.0, not approved)
+
+`src/validate.js` is pure. `validate(message)` takes a Message of section 2 (as `timeline` does) and returns
+its findings. `analyse()` puts them on each DecodedMessage as `findings`; `decode()` itself returns what it
+returns today. A message of an unsupported version has no findings. Findings never change `errors`,
+`timeline`, the order groups or any count of valid and malformed messages (AC-063).
+
+**Finding:** `{ rule, tag, index, text }`. `index` is the position in the message's `fields` of the field
+the finding is about, or `null` when the finding is about a field that is not there.
+
+**The checks on a value** (`checkValue(beginString, tag, value)`, exported, returns a rule or `null`):
+
+1. An empty value is `empty_value`, for every tag, known or not. Nothing else is checked on it.
+2. A tag the dictionary does not have: nothing more.
+3. With `kind = baseType(beginString, tag)`:
+   - `MultipleValueString`: the value is split at every single space. An empty part (a leading, trailing or
+     double space) is `bad_format`. Otherwise, when the field has a code set, a part that is not in it is
+     `not_in_code_set`.
+   - any other field with a code set: a value that is not in it is `not_in_code_set`. Its form is not
+     checked as well.
+   - no code set: the form of `kind`, and `bad_format` when it fails:
+
+| `kind` | Form |
+|---|---|
+| `int` | `-?[0-9]+` |
+| `Length`, `SeqNum`, `NumInGroup` | `[0-9]+` |
+| `Qty`, `Price`, `PriceOffset`, `Amt`, `float` | `-?([0-9]+(\.[0-9]*)?|\.[0-9]+)`: at least one digit; no exponent, `0x`, space, separator or `+` |
+| `char` | exactly one character |
+| `Boolean` | `Y` or `N` |
+| `UTCTimestamp` | `YYYYMMDD-HH:MM:SS` or `YYYYMMDD-HH:MM:SS.sss`, a real date and time |
+| `UTCTimeOnly` | `HH:MM:SS` or `HH:MM:SS.sss`, a real time |
+| `UTCDateOnly`, `UTCDate`, `LocalMktDate` | `YYYYMMDD`, a real date |
+| anything else (`String`, `data`, `Currency`, `Exchange`, `Country`, `MonthYear`, `DayOfMonth`, `Percentage`) | anything |
+
+   A real date: month 01 to 12 and a day that month has in that year, with leap years by the Gregorian rule
+   (2024 and 2000 have a 29 February; 2100 does not). A real time: hour 00 to 23, minute 00 to 59, second 00
+   to 60. `UTCDate` is the name FIX 4.2 uses for `UTCDateOnly`.
+
+`isDecimal(value)` is exported too: true when the value has the form of the `Qty` row. Section 21 uses it.
+
+**The checks on a message**, with `def = messageDef(beginString, first value of 35)`:
+
+- **`required_missing`**, one per tag of `def.required` that does not appear in the message. `index` is
+  `null`. A tag that is there with an empty value is not missing.
+- **`duplicate_tag`**, on the second and each later appearance of a tag of `def.fields`.
+- **`not_in_message`**, on a tag that is not in `def.fields`.
+- **Never findings of the last two kinds:** a user-defined tag (5000 to 9999, and above 20000), and, until
+  section 19 is built, a tag that is a member of a group of the message at any depth. Such tags repeat by
+  design.
+- When `def` is `null` (a MsgType the version does not define) the three checks use the header and the
+  trailer alone: their required tags are checked, and no tag is `duplicate_tag` or `not_in_message`.
+- Every field gets `checkValue`.
+
+**Order.** Findings with `index` `null` come first, in the order of `def.required`. The others follow by
+`index`; on one field, `duplicate_tag` or `not_in_message` comes before the finding of its value.
+
+**Texts.** `label(tag)` is `<name> (<tag>)`, or `Unknown tag <tag>` for a tag the dictionary does not have.
+`<message>` is `def.name`.
+
+| Rule | Text |
+|---|---|
+| `required_missing` | `<label> is required in <message> and is missing` |
+| `duplicate_tag` | `<label> appears more than once` |
+| `not_in_message` | `<label> is not defined for <message> in <BeginString>` |
+| `empty_value` | `<label> has no value` |
+| `not_in_code_set` | `<label> has a value that is not in its code set` |
+| `bad_format` | `<label> does not have the form of <kind>` |
+
+When `def` is `null`, `<message>` is `MsgType <value of 35>`. The texts never quote the value: it is in the
+row, which is marked (section 22).
+
+**Multiple values in the decode (AC-067).** In `decode()`, the `enumName` of a field whose `baseType` is
+`MultipleValueString` and that has a code set is the meaning of each part, joined by `, ` (a comma and a
+space); a part that is not in the code set reads `unknown value`. `18=1 6` reads
+`NotHeld, ParticipateDontInitiate`.
+
+**Speed (TR-005).** `validate` over the 10,000 messages of the performance test finishes in under 0.5
+seconds, and a test checks it.
+
+## 19. Repeating groups (US-012) (v2.0, not approved)
+
+`src/groups.js` is pure. `readGroups(message)` returns one entry per field of the message, in the same
+order: `{ depth, entry, starts }`. `depth` is 0 outside every group, 1 in an entry of a group, 2 in an entry
+of a group inside it, and so on. `entry` is the number of the entry the field is in, from 1, or `null` at
+depth 0. `starts` is true on the first field of each entry. It also returns the group findings. A message of
+an unsupported version, or whose MsgType the version does not define, is all depth 0.
+
+**Reading.** The fields are taken in order, with a stack of what is open: the message at the bottom, then
+an entry of a group for each level. A level **accepts** a tag when the tag is in its `fields`. For each
+field, find the innermost open level that accepts its tag.
+
+- **Found:** close every level above it. Then:
+  - in the message: the field is at depth 0. A count tag (a key of `groups` at that level) opens its group,
+    with no entry yet.
+  - in a group, and the tag is the group's `first`: a new entry starts here.
+  - in a group, any other member: when the group has no entry yet, or the current entry already holds this
+    tag, a new entry starts here with the finding `group_first`. Otherwise the field joins the current
+    entry. A count tag opens its group inside the entry.
+- **Not found:** nothing is closed and the field joins the innermost open level. (A venue's own tag inside
+  an entry must not end the group.) Its finding is `group_outside` when the tag is a member of a group of
+  this message at any depth; nothing when it is user-defined; `not_in_message` otherwise.
+
+A group closes when a level under it accepts a field, and at the end of the message. On closing, when the
+count field's value is digits and is not the number of entries found, the count field gets `group_count`.
+
+**What this changes in section 18:** the exemption for group members ends. `duplicate_tag` applies to the
+tags at depth 0; a member that repeats inside one entry starts a new entry instead (above).
+`required_missing` is also checked in every entry against the group's `required`; its `index` is that of the
+entry's first field.
+
+| Rule | Text |
+|---|---|
+| `group_count` | `<label of the count tag> says <value>, <n> entries found` (`1 entry found`) |
+| `group_first` | `A <name of the count tag> entry must start with <label of first>` |
+| `group_outside` | `<label> belongs to the <name of the count tag> group and appears outside it` |
+| `required_missing` in an entry | `<label> is required in each <name of the count tag> entry and is missing from entry <n>` |
+
+On one field the order of rules is `duplicate_tag`, `not_in_message`, `group_outside`, `group_first`,
+`group_count`, then the finding of its value.
+
+**A group the dictionary does not define for the message (AC-072)** is never opened: its fields are at
+depth 0, as today. User-defined tags get no finding; other tags get the findings of section 18.
+
+**On the card (AC-070).** The rows stay in message order, which already puts each entry under its count
+field. A row at depth `d` above 0 has the class `depth-<d>` (from a fixed list up to `depth-4`; deeper rows
+use `depth-4`), and the first row of each entry has `entry-start` and a `span.entry-num` with the text
+`<n>` before the tag number. `styles.css` indents by depth.
+
+## 20. A line with no BeginString (US-013) (v2.0, not approved)
+
+It changes section 3. After the candidates of a line are found as today, a line in which **no** candidate
+starts is one candidate, the whole line, when both hold:
+
+- `35=` stands at the start of the line or right after one of the four delimiter forms;
+- the line, without trailing spaces and tabs and without one delimiter form at its very end, ends in `10=`
+  and exactly three digits, and that `10=` comes right after a delimiter form.
+
+Its Message is `{ number, start, end, fields: [] }`, numbered in its place among the candidates of the log,
+and it counts towards the limit of section 4. `checkMessage` gives it, before every other rule, the
+ParseError rule `no_begin_string`, with `position` the 1-based position of the line's first character and
+the text `Message <N>: no BeginString at position <P>`. A candidate with no fields can come from nowhere
+else. A line that holds a candidate and also a headless message is read as today.
+
+## 21. Numbers in the trading summary (AC-068) (v2.0, not approved)
+
+It changes section 13. Where section 13 reads LastQty 32, LastPx 31 or OrderQty 38 "as a number", the value
+is a number only when `isDecimal` (section 18) holds; then it is converted as today.
+
+- A Fill or a TradeCorrect whose 32 or 31 is present, not empty and not a number in that sense is treated
+  as section 13 treats one whose LastQty is not a finite number above zero, and is **left out**.
+- `tradeSummary` returns `{ rows, unmatched, leftOut }`: `leftOut` counts the left-out reports whose number
+  is in `shown`, each message once.
+- An OrderQty that is not a number adds nothing to `orderedQty`, as today, and is not counted in `leftOut`.
+- An empty or missing value, a zero and a negative quantity are handled as today and are not left out in
+  this sense.
+- On the page, after the note of AC-048 and the unmatched note: `p.note.left-out` with
+  `N fills were left out because their quantity or price is not a number.` (singular: `1 fill was left out
+  because its quantity or price is not a number.`), when `leftOut` is above zero. It is shown with or
+  without rows.
+
+Exact decimal sums (AC-097) come with the order theme.
+
+## 22. Findings on the page (AC-065) (v2.0, not approved)
+
+It changes section 8.2 and section 14.
+
+- **Card.** A message with findings has, between `header.card-head` and `table.fields`, a `ul.findings` of
+  one `li.finding` per finding, its text set with `textContent`. The `tr` of each field that a finding
+  points to (`index`) has the class `flagged`.
+- **Summary strip.** `div.stats` ends with one `span.findings-stat`: `N with findings` (singular and plural
+  alike), the number of messages shown that have at least one finding. It is not a `span.stat`.
+- **Filter.** `view.filters` gains `findings`, `true` or `null`. `applyFilters` keeps, after the five
+  filters, only the messages that have a finding when it is `true`; it does not add the rest of their
+  orders. `div.filters` gains, after the five `label.filter`, a `label.findings-filter` holding an `input`
+  of `type` `checkbox` and a `span` with the text `Only messages with findings`. Changing it calls
+  `handlers.setFilter("findings", true)` or `handlers.setFilter("findings", null)`. The log is narrowed
+  while it is set, `Clear filters` clears it with the others, and so does Decode.
+- `render.js` may set one more property: `checked`.
+
+## 23. Tickets for step 1 (v2.0, not approved)
+
+| Ticket | What | After |
+|---|---|---|
+| FXL-27 | The dictionary carries the message structure; `baseType`, `messageDef`, `groupDef` (section 17) |  |
+| FXL-28 | `checkValue` and `isDecimal` in `src/validate.js` (section 18, values) | 27 |
+| FXL-29 | `validate`, findings on each decoded message, multiple values in the decode (section 18) | 28 |
+| FXL-30 | A line with no BeginString (section 20) |  |
+| FXL-31 | Numbers in the trading summary, `leftOut` (section 21) | 28 |
+| FXL-32 | Findings on the page: cards, strip, filter, the left-out note (section 22) | 29, 31 |
+
+Section 19 (groups) is step 2 and gets its tickets after step 1 has landed.
+
+## 24. Decisions the PRD left open in theme E (v2.0, not approved)
+
+| Topic | Decision |
+|---|---|
+| Symbol in FIX 4.4 | Not required: the Orchestra file does not mark it (section 17) |
+| Percentage, MonthYear, DayOfMonth, Currency, Exchange, Country | Any value that is not empty (AC-066, "every other type") |
+| A decimal with no digit before the point (`.5`) or none after (`5.`) | Has the form of a number |
+| Fractions of a second | Exactly three digits, or none |
+| A field with a code set | Checked against the code set only, not against the form of its base type as well |
+| A multiple-value field with one bad value | One finding for the field; the decode shows which value |
+| User-defined tags | 5000 to 9999 and above 20000: never `not_in_message` or `duplicate_tag`; an empty value is still a finding |
+| A MsgType the version does not define | Header and trailer checks and value checks only |
+| Whether a finding quotes the value | No. The row is marked |
+| A venue's own tag inside a group entry | Stays in the entry and does not end the group |
+| A fill with a price that is not a number | Left out whole, and counted in the left-out note |
+| Where the count of findings stands | In the summary strip, as its own element, so the five existing figures keep their places |

@@ -1,10 +1,12 @@
 # Product Requirements Document: FIX Lens
 
 **Product:** FIX Lens
-**Version:** 1.4 (Proof of Concept)
-**Status:** v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
+**Version:** 2.0 (phase 2)
+**Status:** v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 is built; v2.0 is built theme by theme (see the delivery plan), and until a theme's tickets land the page behaves as v1.4 for it. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
 **BRD Status:** Approved by Risk Committee (2026-11-24). Refreshed on 2026-11-27 for the phased plan and the limits of v1.3; that refresh was approved by Ubay Gonzalez.
 
+> **Changes in v2.0 (phase 2):** three themes are added inside the same frame (FIX 4.2 and 4.4, one pasted log within the present limits, a page that runs entirely in the browser). Field-level validation (US-011 to US-013): a message that frames correctly but breaks the specification says where, and repeating groups are shown as groups. Session analysis in depth (US-014 to US-016): sessions told apart correctly, sequence numbers that are too low, resends matched to what came back, heartbeats, disconnects and restarts. Order and execution reconstruction (US-017 and US-018): a state for every order, checked against the quantities of its reports. Two checks are added to the validation: privacy (AC-098) and markup (AC-099). The nine findings of the validation that v1.4 left open (FL-06 to FL-12, FL-14, FL-16) are covered. TR-001, TR-003, TR-005 and TR-006 change.
+>
 > **Changes in v1.4:** seven findings of the independent validation of 2026-11-27 are fixed. Order ids are read within the parties they belong to, so two clients that reuse a ClOrdID, or two venues that reuse an OrderID and ExecID, are no longer merged (AC-035, AC-041). An id button opens the order of the message it is on (AC-036). A trade cancel or correction finds its execution wherever it stands in the log (AC-042, AC-043). Averages round a half up (AC-045). A session that starts again at 1 is followed from 1 (TR-003). A message with accented single-byte text is no longer called malformed (TR-002). The other nine findings are phase 2.
 >
 > **Changes in v1.3:** the largest log the tool accepts goes from 1,000 messages and 1,048,576 bytes to 10,000 messages and 10,485,760 bytes. So that a log of that size stays readable and quick, the timeline and the message cards are shown 200 messages at a time (US-010). Nothing else changes: every result is still computed on the whole log.
@@ -20,9 +22,9 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 ### Scope (Proof of Concept)
 
 - **FIX versions:** 4.2 and 4.4, selected by BeginString (tag 8). Any other BeginString is reported as an unsupported version for that message.
-- **Message structure:** top-level fields only. Repeated tags (for example, repeating-group members) are listed in order of appearance, without grouping, and are not errors.
+- **Message structure:** repeating groups that the dictionary defines for the message type are read and shown as groups, nested groups included (US-012). Any other repeated tag is listed in order of appearance (AC-072).
 - **Input:** raw FIX logs pasted into a textarea. Fields may be separated by SOH, by `|`, or by the text `^A` or `<SOH>`, as terminals and log viewers show the SOH byte.
-- **Output:** a field-by-field decode, a session behaviour timeline, a summary of the log, a trading summary per symbol, filters, and a view of a single order, all viewable in the browser. The timeline and the decode are shown a page of messages at a time.
+- **Output:** a field-by-field decode with the findings of field-level validation, the sessions of the log, a session behaviour timeline, a summary of the log, a trading summary per symbol, filters, and a view of a single order, all viewable in the browser. The timeline and the decode are shown a page of messages at a time.
 - **Max log size:** 10,485,760 bytes (UTF-8) or 10,000 messages.
 - **Error handling:** malformed messages are rejected gracefully, with clear error messages.
 - **Data handling:** in-memory processing only. No retention, no logging, no caching.
@@ -32,12 +34,13 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 
 - FIX 5.0 support.
 - Reading log files, and logs larger than the limits above. Later phases are outlined in the BRD (refresh of 2026-11-27).
-- Grouping repeating groups and nested structures (their fields are still shown, flat).
 - Export functionality (PDF, CSV).
-- Field-level validation against the FIX specification: required fields per message type, field formats and value ranges. Framing checks (TR-002) are in scope.
+- Conditional field rules of the specification ("required when OrdType is Limit"). They are prose in the specification, not data. Required fields, data types, code sets and repeating groups are in scope (US-011, US-012).
+- Repair or resending of anything: the page only reads.
+- Matching one execution seen on several feeds across different executing parties' ids (a drop copy that renumbers ExecIDs). v2.0 tells apart what the ids allow (AC-096) and says when it cannot.
+- JSON, TCP and PCAP input, venue dictionaries, time zones and latency, market data (phases 3 and 4).
 - Network connectivity or FIX engine functionality.
 - Data persistence or storage, including remembering the theme, the filters or the selected order between visits.
-- The findings of the validation of 2026-11-27 that v1.4 does not fix (FL-06 to FL-12, FL-14 and FL-16 in `validation/reports/defects.md`), among them sessions told apart only by SubIDs, sequence numbers that are too low, and number formats. They are phase 2.
 - Length-prefixed data fields (for example RawData 95/96 and XmlData 212/213) whose content contains a delimiter. Pasted text cannot carry binary content reliably. Such a field is read like any other value.
 
 ## User Stories
@@ -213,14 +216,187 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 - AC-061: Decoding again, changing or clearing a filter, selecting an order and returning to all messages each go back to the first page.
 - AC-062: Paging never changes a result. The summary strip, the trading summary, the filter lists, the order banner, message numbers, sequence gaps and order grouping are those of the whole log, or of the whole filtered log where AC-053 says so. They are never those of the page.
 
+## Phase 2 (v2.0)
+
+Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recommended in the draft):
+
+1. SubID and LocationID separate sessions when the log shows that they do, per CompID pair, with a control to override (AC-075).
+2. Heartbeat timeouts are measured on SendingTime (52) only, within one sender. Several clocks, time zones and latency stay in phase 3.
+3. Field validation covers required fields, data types, code sets and repeating groups, from the Orchestra files. No conditional rules.
+4. A validation finding does not make a message malformed. Malformed stays what TR-002 says; a message with findings is valid and takes part in every other result.
+5. Quantities and prices are exact decimals (AC-097).
+6. Delivery order: field-level validation first, then sessions, then orders.
+
+### US-011: Tell me where a message breaks the specification
+
+**As a** client onboarding technician
+**I want to** see which fields of a message break the FIX specification of its version
+**So that** I can tell a counterparty exactly what to correct during certification
+
+- AC-063: Each valid message (TR-002) is checked against the message definition of its BeginString and
+  MsgType in the Orchestra dictionary. The checks produce findings; a message with findings is still valid
+  and still takes part in every other result.
+- AC-064: A finding is one of:
+    - a required field of the message type is absent (required as marked in the dictionary, header and
+      trailer included);
+    - a field has no value;
+    - a value does not have the form of its data type (AC-066);
+    - a value of a field with a code set is not in it (a multiple-value field is checked value by value,
+      AC-067);
+    - a tag appears twice outside a repeating group;
+    - a tag is not defined for this message type in this version. Tags 5000 to 9999 and above 20000 are
+      user-defined and are never findings.
+- AC-065: A message card lists its findings at the top, each with the tag, the field name and the rule, and
+  the field row is marked. The summary strip shows the number of messages with findings, and the log can be
+  filtered to them.
+- AC-066: The forms of the data types:
+    - int, Length, SeqNum, NumInGroup: digits, with an optional leading minus for int only;
+    - Qty, Price, PriceOffset, Amt, float: digits with an optional decimal point and an optional leading
+      minus; no exponent, no `0x`, no spaces, no thousands separator, no leading `+` (FL-10);
+    - char: one character; Boolean: `Y` or `N`;
+    - UTCTimestamp: `YYYYMMDD-HH:MM:SS` or with `.sss`; UTCDateOnly and LocalMktDate: `YYYYMMDD`;
+      UTCTimeOnly: `HH:MM:SS` or with `.sss`; each a real date or time (a leap second `60` is allowed);
+    - String, data and every other type: any value that is not empty.
+- AC-067: A field of type MultipleValueString (for example ExecInst 18) is read as values separated by one
+  space. Each value is decoded with its own meaning and checked on its own (FL-14).
+- AC-068: A quantity or price that fails AC-066 is not counted in the trading summary or the order state, and
+  the trading summary says how many fills were left out for that reason (FL-10).
+
+### US-012: Show repeating groups as groups
+
+**As a** FIX support technician
+**I want to** see the entries of a repeating group one under another
+**So that** I can read parties, legs and allocations without counting tags
+
+- AC-069: A field whose data type is NumInGroup opens a repeating group, as defined in the dictionary for
+  that message type. A new entry starts at each appearance of the group's first field. A group inside an
+  entry is read the same way.
+- AC-070: In the message card the group is shown under its count field, entry by entry, numbered, with nested
+  groups indented. Fields outside groups keep the order they have in the message.
+- AC-071: Findings for groups: the count is not the number of entries found; an entry does not start with the
+  group's first field; a group field appears outside its group.
+- AC-072: A group that the dictionary does not define for the message (an unknown or user-defined count
+  field) is shown flat, as today, without a finding.
+
+### US-013: Do not lose a line that looks like FIX
+
+- AC-073: A line that has a `35=` field and ends in a `10=nnn` field, but has no place where a message can
+  start (TR-002), is reported as a malformed message "no BeginString" and counted (FL-12).
+
+### US-014: The sessions in the log
+
+**As a** FIX support technician
+**I want to** see which sessions the log contains and follow each on its own
+**So that** numbers of one session are never read as another's
+
+- AC-074: A session is identified by BeginString, SenderCompID (49) and TargetCompID (56) taken as a pair in
+  either direction, and, when the log uses them to separate sessions, SenderSubID (50), TargetSubID (57),
+  SenderLocationID (142) and TargetLocationID (143).
+- AC-075: Whether SubID and LocationID separate sessions is decided per CompID pair: they do when two Logons
+  (35=A) of that pair carry different values of them. The page says which rule it used for each pair, and a
+  control lets the technician choose the other. In a log without Logons for a pair, they separate sessions when the sequence numbers
+  only make sense separately, and the page shows that reasoning. The technical design settles the exact test.
+- AC-076: A sessions panel lists each session with its ids, the number of messages each way, the first and
+  last SendingTime, and its counts of gaps, resends, rejects and restarts. Selecting a session filters the
+  log to it, like the present filters.
+- AC-077: Every sequence result is computed per session and direction.
+
+### US-015: Sequence numbers, completely
+
+- AC-078: A message whose MsgSeqNum (34) is lower than the expected number and that has no PossDupFlag (43)=Y
+  is a **SequenceTooLow** event, "expected N, received M". The expected number does not change (FL-07).
+- AC-079: A message with PossDupFlag=Y whose number is the expected one is processed and takes the number. A
+  PossDup message with a lower number is a **Resent** event and changes nothing (FL-09).
+- AC-080: A SequenceReset (35=4) whose NewSeqNo (36) is not above the expected number does not move it, and
+  its event says so (FL-09). A GapFill whose own MsgSeqNum is above the expected number is itself a gap.
+- AC-081: A ResendRequest (35=2) is matched to its answer: the messages with PossDupFlag=Y and the GapFills
+  that follow from the other side, by number, over BeginSeqNo (7) to EndSeqNo (16), where EndSeqNo `0` (and
+  `999999` in FIX 4.2) means "to the latest". The event shows the range asked, which numbers were resent,
+  which were gap-filled, and which were never answered in the log.
+- AC-082: A resent message (PossDupFlag=Y, with a number already seen on its session) is not a new business
+  event: it is not counted as an order (FL-08), not counted as a fill, and does not change an order's state
+  (FL-11). The same holds for the second copy of a message in a log merged from both sides of a connection,
+  when the two copies are identical. The card of such a message says which message it
+  repeats.
+
+### US-016: Heartbeats, disconnects and restarts
+
+- AC-083: The heartbeat interval of a session is HeartBtInt (108) of its Logon. For each sender, a silence
+  between two consecutive messages longer than the interval plus 20 percent, measured on SendingTime (52), is
+  a **HeartbeatLate** event with both times. Without a Logon in the log, or without SendingTime, no such
+  event is produced and the sessions panel says why.
+- AC-084: A TestRequest (35=1) is matched to the Heartbeat (35=0) that carries its TestReqID (112). A
+  TestRequest never answered in the log is marked.
+- AC-085: A session ends cleanly when both sides send Logout (35=5). A Logon on a session whose last message
+  was not a Logout is a **RestartWithoutLogout** event. A Logout with Text (58) shows the text in the event.
+- AC-086: A restart is a Logon after the first on a session. The event says whether the numbers continued or
+  went back to 1, and whether ResetSeqNumFlag (141)=Y was set. A restart at 1 on a later date than the last
+  message before it (by SendingTime) is labelled a daily reset.
+- AC-087: A SessionReject (35=3) is linked to the message it rejects, by RefSeqNum (45), with RefTagID (371)
+  and SessionRejectReason (373) decoded. A BusinessReject (35=j) is linked the same way.
+
+### US-017: The state of every order
+
+**As a** FIX support technician
+**I want to** see the state the reports give an order and the state the fills add up to
+**So that** I can see at once when a counterparty's numbers do not agree with themselves
+
+- AC-088: An order's identity is scoped to its session (US-014) as well as to its parties (AC-035), so two
+  desks of one client that reuse a ClOrdID have separate orders.
+- AC-089: Each order has a state from its latest ExecutionReport that is not a repeat (AC-082) and not an
+  OrderStatus answer to a request: OrdStatus (39) decoded, including PendingNew, PendingCancel,
+  PendingReplace, Rejected (with OrdRejReason 103 and Text), Expired, DoneForDay, Stopped and Suspended. The
+  banner says "as of message N".
+- AC-090: An order with TimeInForce (59) `3` (IOC) or `4` (FOK) says how it ended: filled in full, filled in
+  part and the rest cancelled, or cancelled without a fill. A FOK order with a partial fill is a finding.
+- AC-091: An order list shows every order of the log with its ids, session, terms, state, filled quantity
+  and average price, and its number of findings. It is paged like the rest (US-010) and follows the filters.
+- AC-092: An OrderStatusRequest (35=H) is a timeline event and is matched to the ExecutionReport that answers
+  it (ExecType `I` in 4.4, ExecTransType `3` in 4.2, by OrdStatusReqID 790 when present, otherwise by the
+  order's ids).
+
+### US-018: Cross-check the quantities
+
+- AC-093: For each ExecutionReport of an order, in order, after trade cancels and corrections:
+    - CumQty (14) equals the sum of LastShares/LastQty (32) of the order's fills so far;
+    - LeavesQty (151), when present, equals OrderQty (38) minus CumQty, or `0` when OrdStatus is Cancelled,
+      Rejected, Expired or DoneForDay;
+    - AvgPx (6) equals the quantity-weighted average of LastPx (31) of the fills so far, within the last
+      decimal place the report shows;
+    - CumQty never goes down except by a trade cancel or correction;
+    - OrdStatus agrees with the quantities: Filled only when LeavesQty is `0` and CumQty equals OrderQty,
+      PartiallyFilled only when CumQty is above zero.
+- AC-094: A check that fails is a finding on that report: what the report says, what the fills give, and the
+  messages the figure was computed from. Checks that cannot be made say why: the order's first messages are
+  not in the log (the first report already has CumQty above zero), or OrderQty changed by a replace.
+- AC-095: An order whose fills begin before the log does is treated as starting from its first report's
+  CumQty and AvgPx; the differences from there on are checked.
+- AC-096: The same execution on two feeds: reports with the same ExecID (17) from the same executing party to
+  different targets (for example the client session and a drop copy) are one execution, counted once, and the
+  card says where else it appears. Reports with the same ExecID from different executing parties are
+  different executions (as in v1.4).
+- AC-097: Quantities, prices and their sums are exact decimals, not binary floating point. Figures are shown
+  with the decimals they have, up to 8, and a value beyond that is rounded half away from zero and marked as
+  rounded (FL-16).
+
+### Checks added to the validation in phase 2
+
+- AC-098 (privacy): with the browser's network recording on, pasting and decoding any log makes no request
+  after the page and its own files have loaded, and writes nothing to cookies, localStorage, sessionStorage,
+  IndexedDB or the cache. Checked in a real browser as part of the acceptance suite.
+- AC-099 (markup): no pasted text can become markup, an attribute, a class name, a URL or script. Checked with
+  a corpus of hostile values in every field that is displayed, in a real browser, under a Content Security
+  Policy that forbids inline script and style.
+
 ## Technical Requirements
 
 ### TR-001: FIX Field Dictionary
 
-- **Coverage:** a dictionary for FIX 4.2 and FIX 4.4, mapping each tag number to its field name and data type, and each enumerated value to its symbolic name.
+- **Coverage:** a dictionary for FIX 4.2 and FIX 4.4, mapping each tag number to its field name and data type, and each enumerated value to its symbolic name. From v2.0 it also carries, per version and message type: the fields the message may carry, which of them are required, and its repeating groups (count field, first field, members, nesting).
 - **Source:** generated by a build script from the official FIX Trading Community Orchestra files, `OrchestraFIX42.xml` and `OrchestraFIX44.xml`. They live in the `FIX Standard` folder of github.com/FIXTradingCommunity/orchestrations, are licensed Apache-2.0, and were translated from the FIX Unified Repository 2010 Edition. The repository's licence and copyright notice are kept alongside the generated file.
-- **Content:** field names, types, and enum values with their symbolic names only. No specification prose or descriptions are copied (Legal brief).
+- **Content:** field names, types, enum values with their symbolic names, and the message structure above, only. No specification prose or descriptions are copied (Legal brief).
 - **Version:** the dictionary is chosen per message from BeginString (8): `FIX.4.2` or `FIX.4.4`.
+- **Size:** with the v2.0 content the page's size and load time stay within TR-005.
 - **Pinning:** the source files are pinned to a specific commit of that repository, recorded in the build script, so the dictionary is reproducible.
 
 ### TR-002: Message Parsing and Framing
@@ -243,6 +419,7 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 
 ### TR-003: Session Behaviour Detection
 
+- **v2.0:** sessions are identified as US-014 says, and sequence numbers, resends, heartbeats, restarts and rejects follow US-015 and US-016, per session and direction. Where a rule below differs from those stories, the stories apply once their tickets are built; until then the rules below describe the page.
 - **Message types:** session events and order events follow the MsgType mapping in AC-008 and AC-009.
 - **ExecutionReport mapping.** These are checked first:
     - **FIX 4.2**, by ExecTransType (20): `1` is TradeCancel, `2` is TradeCorrect, `3` is OrderStatus. `0`, or no tag 20, falls through to the mapping by ExecType.
@@ -272,6 +449,7 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 - **Views:** for a 10,000-message log, order grouping, the trading summary and applying the filters each take under 1 second, measured on the logic modules.
 - **The page:** in a current desktop browser, the first page of a 10,000-message log is on screen within 3 seconds of pressing Decode, and changing the page, a filter or the selected order redraws within 1 second. This is measured in a real browser at acceptance.
 - **Baseline (2026-11-27, v1.2 with the limit lifted):** analysing 10,000 messages took 0.3 to 0.6 seconds and each view under 0.03 seconds on the logic modules; drawing all 10,000 messages at once took 11 seconds, which is why the page shows 200 at a time.
+- **v2.0:** every result of v2.0 on a log of 10,000 messages stays within the limits above; field-level validation and the quantity cross-checks together add no more than half a second to Decode on the reference machine.
 - **Limits:** logs up to the limits in Scope are handled without crashing. Larger logs are refused, as AC-016 to AC-018 describe.
 
 ### TR-006: Security
@@ -281,6 +459,7 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 - **Output:** all output is rendered with text nodes or `textContent`, never `innerHTML` or `insertAdjacentHTML`, so pasted content can't inject markup. AC-023 also checks this.
 - **Page:** no inline script or style, and no HTML attribute is ever set from pasted text (AC-033). The automated checks of AC-023 also fail the build on an inline `<script>` or `style` attribute in the page, and on `setAttribute` with a value that comes from pasted text.
 - **Input:** input is framed and validated (TR-002) before decoding.
+- **v2.0:** the privacy check (AC-098) and the markup check (AC-099) run in a real browser as part of the acceptance suite.
 
 ## Success Metrics
 
@@ -332,7 +511,18 @@ The agent delivery harness builds FIX Lens as ordered tickets. Each one goes thr
 | 25 | Messages with single-byte text outside ASCII are valid (TR-002) |  |
 | 26 | On the page: an id button opens the order of its message; figures round a half up (AC-036, AC-045) | 21, 22 |
 
-Deployment to the internal web server follows after the user has tested with real FIX logs.
+Phase 2 (v2.0) is delivered in six steps, in this order. Each step gets its part of the technical design approved, its ground truth and hidden acceptance tests written, and then its tickets, numbered from 27 as they are written.
+
+| Step | Stories | Tickets (estimate) |
+| --- | --- | --- |
+| 1. Dictionary and validation | US-011, US-013 | 5 to 6 |
+| 2. Groups | US-012 | 2 to 3 |
+| 3. Sessions and sequence numbers | US-014, US-015 | 5 to 6 |
+| 4. Heartbeats and restarts | US-016 | 3 |
+| 5. Order state and cross-checks | US-017, US-018 | 6 to 8 |
+| 6. Privacy and markup checks | AC-098, AC-099 | 1 to 2 |
+
+The test of v1.4 with real FIX logs and a deployment have not happened. Ubay started phase 2 before them (2026-11-28, "v2.0 approved, start phase 2").
 
 ## Risks and Mitigations
 
@@ -361,10 +551,30 @@ Deployment to the internal web server follows after the user has tested with rea
 - **Risk:** the v1.1 acceptance tests describe the v1.1 page, so the presentation ticket would be reported as a regression.
 - **Mitigation:** the harness gains a way to retire named hidden tests on purpose (harness change D19) before ticket 14 is loaded.
 
-### Risk 6: Identifiers Are Scoped by CompID Only
+### Risk 6: Identifiers Are Scoped by CompID Only (until the v2.0 session tickets are built)
 
 - **Risk:** v1.4 tells parties apart by SenderCompID and TargetCompID. A drop-copy session that carries the orders of two clients who reuse a ClOrdID still merges them, and sessions that differ only by SubID are still one.
 - **Mitigation:** phase 2 (session identity and order identity in depth). The validation found every result right on logs where the identifiers of different parties do not collide.
+
+### Risk 7: The Session Rule Guesses Wrong (AC-075)
+
+- **Risk:** the page separates sessions by SubID where the counterparty does not, or the reverse, and invents or hides gaps.
+- **Mitigation:** the rule used is shown for each CompID pair and can be overridden.
+
+### Risk 8: Validation Noise
+
+- **Risk:** real venues break the specification in small ways every day; a page full of findings hides the one that matters.
+- **Mitigation:** findings never change validity, and they can be filtered and counted. The real-log test should be repeated on v2.0 for this.
+
+### Risk 9: The Dictionary Grows
+
+- **Risk:** required fields and groups for two versions add to the page's size and load time.
+- **Mitigation:** measured in the technical design, and held to TR-005.
+
+### Risk 10: Cross-checks on Partial Logs
+
+- **Risk:** most pasted logs start mid-session, so a check would report a difference that is only missing history.
+- **Mitigation:** AC-094 and AC-095 say what was not checked instead of inventing a finding.
 
 ## Dependencies
 
@@ -379,4 +589,5 @@ Deployment to the internal web server follows after the user has tested with rea
 - **Technical Design:** v1.2 approved by Ubay Gonzalez (2026-11-26) (see the child page FIX Lens - Technical Design). It replaces v1.1, which was approved under delegation on 2026-11-25. The v1.3 changes were approved by Ubay Gonzalez on 2026-11-27.
 - **PRD v1.3:** approved by Ubay Gonzalez on 2026-11-27 ("approved", in answer to the request to approve PRD v1.3 and technical design v1.3). He had set the change the same day: "10000 is the max for now", "v1.3 is fine".
 - **PRD v1.4:** approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"). Scope approved by Ubay Gonzalez on 2026-11-27 ("as recommended", in answer to the recommendation to fix FL-01, FL-02, FL-03, FL-04, FL-05, FL-13 and FL-15 in phase 1).
+- **PRD v2.0:** approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), in answer to the draft of the same day with its six decisions recommended. The phasing (themes C, D and E in phase 2) he had agreed on 2026-11-27.
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.
