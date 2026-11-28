@@ -1,0 +1,7 @@
+{
+  "id": "D-20261128-2",
+  "action": "refresh_copies",
+  "key": "FXL-27",
+  "commit": "0ba188e70a468100106464968feae39c16a5c796",
+  "reason": "FIX Lens v2.0 step 1: six tickets (FXL-27 to FXL-32) and their six hidden test files, from PRD v2.0 and design v2.0 sections 17 to 24, both approved by Ubay Gonzalez on 2026-11-28 ('v2.0 approved, start phase 2'; 'design E approved'). Two framing tests are retired for FXL-30 (D-20261128-1) and removed from their files in this commit. The board is idle: every loaded ticket is finished"
+}
