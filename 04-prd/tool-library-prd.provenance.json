@@ -1,0 +1,31 @@
+{
+  "assembled_prompt_sha256": "56ec6dcb1316e61f72751e31d482346338b59e438735b659745e2a2bde92b1cf",
+  "document_sha256": "86b24c06fe3e3c3be70a9bc7b89ef51c0562fa35ac270f5b558a31c4b18c4b9f",
+  "generated_at": "2026-11-28T20:24:04.808325+00:00",
+  "input_gate_readiness": null,
+  "inputs": [
+    {
+      "path": "03-brd/tool-library-brd.md",
+      "sha256": "28e91dcf36e16a003bf5783032fae807027efa2949e9b3023810911ce59a4424"
+    }
+  ],
+  "instruction": {
+    "path": "/home/ubay/tool-library-trial/shared/prompts/04-generate-prd.md",
+    "sha256": "887ab5aac0a908ea5e0e587fadea8b7281912a7792832d901fac5e91d8e6e019"
+  },
+  "model": null,
+  "output_review_status": {
+    "artifact": "04-prd/tool-library-prd.md",
+    "evaluated_at": "2026-11-28",
+    "manifest": null,
+    "scopes": [],
+    "status": "draft",
+    "warnings": []
+  },
+  "snapshot_semantics": "historical snapshot of the live review projection; recompute status from the manifest",
+  "snapshot_version": 1,
+  "template": {
+    "path": "/home/ubay/tool-library-trial/04-prd/templates/prd-template.md",
+    "sha256": "6783cff95a88a5764fd847ea8acf1e01990fa311f8d4030182d274811aaef094"
+  }
+}

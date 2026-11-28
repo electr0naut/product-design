@@ -1,0 +1,31 @@
+{
+  "assembled_prompt_sha256": "4190a3d9fcfbb4e9e6a85a0c44da48965de9fba3dec9ec21f5f45e0953c74b6d",
+  "document_sha256": "ff4a7c346f6d08169640fca47a9f095885c83bc06afcc5bbdeec8b238c8e3ba4",
+  "generated_at": "2026-11-28T20:13:04.164861+00:00",
+  "input_gate_readiness": null,
+  "inputs": [
+    {
+      "path": "01-ideation/tool-library.md",
+      "sha256": "2473e1cccae980d9b85594178754c972420fa52ec2011b380a46d507d5c340a3"
+    }
+  ],
+  "instruction": {
+    "path": "/home/ubay/tool-library-trial/shared/prompts/02-analysis-legal.md",
+    "sha256": "9c7b1e0d976f756684c2d923d7207f42e4b47033dd0c47003e0a431ebe3931c5"
+  },
+  "model": null,
+  "output_review_status": {
+    "artifact": "02-analysis/legal/tool-library-legal-analysis.md",
+    "evaluated_at": "2026-11-28",
+    "manifest": null,
+    "scopes": [],
+    "status": "draft",
+    "warnings": []
+  },
+  "snapshot_semantics": "historical snapshot of the live review projection; recompute status from the manifest",
+  "snapshot_version": 1,
+  "template": {
+    "path": "/home/ubay/tool-library-trial/02-analysis/templates/legal-template.md",
+    "sha256": "4fc9dc30e2430de265d1ecbf7a0426c2d4aecfaa7e5b33e5d875a7928feb330e"
+  }
+}

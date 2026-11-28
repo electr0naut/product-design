@@ -1,0 +1,31 @@
+{
+  "assembled_prompt_sha256": "524b18f96fadd975beb2239607d3839ccd7e52c3560d8c069b2bdb6fc0481d77",
+  "document_sha256": "f3c45c63520035630e028a23e4c5e7b903bbba5207fada9af3b129b12faa5e01",
+  "generated_at": "2026-11-28T20:14:23.032601+00:00",
+  "input_gate_readiness": null,
+  "inputs": [
+    {
+      "path": "01-ideation/tool-library.md",
+      "sha256": "2473e1cccae980d9b85594178754c972420fa52ec2011b380a46d507d5c340a3"
+    }
+  ],
+  "instruction": {
+    "path": "/home/ubay/tool-library-trial/shared/prompts/02-analysis-operations.md",
+    "sha256": "338260475cfe3bda9fc4b4de46c49691d29e8fe60edd73a4161bb8f650cf4843"
+  },
+  "model": null,
+  "output_review_status": {
+    "artifact": "02-analysis/operations/tool-library-operations-analysis.md",
+    "evaluated_at": "2026-11-28",
+    "manifest": null,
+    "scopes": [],
+    "status": "draft",
+    "warnings": []
+  },
+  "snapshot_semantics": "historical snapshot of the live review projection; recompute status from the manifest",
+  "snapshot_version": 1,
+  "template": {
+    "path": "/home/ubay/tool-library-trial/02-analysis/templates/operations-template.md",
+    "sha256": "f2dcc78a5c352cf723ce1a97cd5bc11297126aa4883678603b6307bd17f45522"
+  }
+}

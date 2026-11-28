@@ -1,0 +1,59 @@
+{
+  "assembled_prompt_sha256": "378e4d1c029f05a029d03bc53201438134b7108e723a0419ee356abb3d3b3f7e",
+  "document_sha256": "28e91dcf36e16a003bf5783032fae807027efa2949e9b3023810911ce59a4424",
+  "generated_at": "2026-11-28T20:20:28.878462+00:00",
+  "input_gate_readiness": null,
+  "inputs": [
+    {
+      "path": "01-ideation/tool-library.md",
+      "sha256": "2473e1cccae980d9b85594178754c972420fa52ec2011b380a46d507d5c340a3"
+    },
+    {
+      "path": "02-analysis/business-development/tool-library-bizdev-analysis.md",
+      "sha256": "90ea24eb6f858ad7567cc61e0a710bd25680d1b038ed5adb7146c52103401ff7"
+    },
+    {
+      "path": "02-analysis/compliance/tool-library-compliance-analysis.md",
+      "sha256": "bf31914e7d6c0833ca3f8fe65c44b0f2a1e09f9e8c22b1fdf75652d9826afb8e"
+    },
+    {
+      "path": "02-analysis/finance/tool-library-finance-analysis.md",
+      "sha256": "ed94c871f8a72915640b066ef05af7b325c01a3d6f4486ceedf99c4a1fb04ae7"
+    },
+    {
+      "path": "02-analysis/legal/tool-library-legal-analysis.md",
+      "sha256": "ff4a7c346f6d08169640fca47a9f095885c83bc06afcc5bbdeec8b238c8e3ba4"
+    },
+    {
+      "path": "02-analysis/operations/tool-library-operations-analysis.md",
+      "sha256": "f3c45c63520035630e028a23e4c5e7b903bbba5207fada9af3b129b12faa5e01"
+    },
+    {
+      "path": "02-analysis/product/tool-library-product-analysis.md",
+      "sha256": "e4a15f859724393815a9d4b86bc24889a22a17070ee7f6e41599cc7f7fce402c"
+    },
+    {
+      "path": "02-analysis/risk/tool-library-risk-analysis.md",
+      "sha256": "2ea02e900acc6f1c849a37e949b7cfa33078ba433318f96e7ee492bc83d0da25"
+    }
+  ],
+  "instruction": {
+    "path": "/home/ubay/tool-library-trial/shared/prompts/03-generate-brd.md",
+    "sha256": "90e168664929738fa58f172a760a304e259f2d35399085b71714c800ef296088"
+  },
+  "model": null,
+  "output_review_status": {
+    "artifact": "03-brd/tool-library-brd.md",
+    "evaluated_at": "2026-11-28",
+    "manifest": null,
+    "scopes": [],
+    "status": "draft",
+    "warnings": []
+  },
+  "snapshot_semantics": "historical snapshot of the live review projection; recompute status from the manifest",
+  "snapshot_version": 1,
+  "template": {
+    "path": "/home/ubay/tool-library-trial/03-brd/templates/brd-template.md",
+    "sha256": "98f086b8bdafac495d369b9045d1d3912925bd9285ad0647241413cfde78aebf"
+  }
+}

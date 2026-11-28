@@ -1,0 +1,31 @@
+{
+  "assembled_prompt_sha256": "5135fb40af9cc379db3540dd0cc9cfa18a09b9f292c4e58cc9cda93285064471",
+  "document_sha256": "ed94c871f8a72915640b066ef05af7b325c01a3d6f4486ceedf99c4a1fb04ae7",
+  "generated_at": "2026-11-28T20:09:57.183594+00:00",
+  "input_gate_readiness": null,
+  "inputs": [
+    {
+      "path": "01-ideation/tool-library.md",
+      "sha256": "2473e1cccae980d9b85594178754c972420fa52ec2011b380a46d507d5c340a3"
+    }
+  ],
+  "instruction": {
+    "path": "/home/ubay/tool-library-trial/shared/prompts/02-analysis-finance.md",
+    "sha256": "61ba901217043299b26716dd449f23424d334bde53eecdc5b53e253cd519572e"
+  },
+  "model": null,
+  "output_review_status": {
+    "artifact": "02-analysis/finance/tool-library-finance-analysis.md",
+    "evaluated_at": "2026-11-28",
+    "manifest": null,
+    "scopes": [],
+    "status": "draft",
+    "warnings": []
+  },
+  "snapshot_semantics": "historical snapshot of the live review projection; recompute status from the manifest",
+  "snapshot_version": 1,
+  "template": {
+    "path": "/home/ubay/tool-library-trial/02-analysis/templates/finance-template.md",
+    "sha256": "cf9a4a5437a6051bf74c9650ca4e18715c87747275d1a108c5e4007988e04810"
+  }
+}
