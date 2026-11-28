@@ -212,9 +212,9 @@ changes, in a throwaway container): all 147 pass.
 - **One ticket at a time.** On the product as landed, adding the reviewer's files of FXL-27, FXL-28, FXL-29,
   FXL-30, FXL-31 and FXL-32 in that order makes exactly that ticket's file pass at each step, and no other
   hidden test fails, apart from the two below at FXL-30.
-- **On the product as landed** 88 of the 147 fail or cannot load. The 59 that pass are checks that today's
-  behaviour stays (for example `lookup` and `enumName` are as before, and lines that are not messages stay
-  ordinary text).
+- **On the product as landed** 143 of the 147 fail: 88 fail, and the 55 of `acc-values` and `acc-findings`
+  cannot load because `src/validate.js` does not exist. The 4 that pass check that today's behaviour stays
+  (`lookup` and `enumName` are as before; lines that are not messages stay ordinary text).
 - **Deliberate breaks,** on `acc-leftout` and `acc-findings-page`: seven single changes to the reviewer's
   build (the count taken over the whole log instead of the messages shown, the flagged row one off, the
   findings filter not narrowing, the left-out count ignoring the filter, corrections not left out, a bad
