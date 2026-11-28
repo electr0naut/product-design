@@ -1,0 +1,8 @@
+{
+  "id": "D-20261128-3",
+  "action": "load_tickets",
+  "key": "FXL-27",
+  "tickets": ["FXL-27", "FXL-28", "FXL-29", "FXL-30", "FXL-31", "FXL-32"],
+  "commit": "0ba188e70a468100106464968feae39c16a5c796",
+  "reason": "FIX Lens v2.0 step 1, field-level validation (the message structure in the dictionary, the form of a value, findings per message, a line with no BeginString, plain decimals in the trading summary, findings on the page), from PRD v2.0 and design v2.0 sections 17 to 24, approved by Ubay Gonzalez on 2026-11-28 ('v2.0 approved, start phase 2'; 'design E approved'). The copies were refreshed from this commit (D-20261128-2), two hidden tests were retired for FXL-30 (D-20261128-1), and the kit with the expected hidden files of the six tickets is deployed (b03564a; STATE.md shows it; Ubay: 'don3', 2026-11-28, in answer to the request to deploy it). The board is idle: every loaded ticket is finished."
+}
