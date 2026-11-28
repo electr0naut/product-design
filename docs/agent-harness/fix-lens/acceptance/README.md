@@ -223,7 +223,8 @@ changes, in a throwaway container): all 147 pass.
 - **Not covered:** a `char` value outside the Basic Multilingual Plane (the design says one code point; no
   test feeds one), and the look of the new elements in `styles.css`.
 
-**Two existing tests to retire, with FXL-30.** The headless-line rule contradicts them on purpose (AC-073):
+**Two existing tests retired, for FXL-30** (decision D-20261128-1; both are removed from their files). The
+headless-line rule contradicts them on purpose (AC-073):
 
 - `test/acc-framing-rules.test.js > 8=FIX right after a digit never starts a message`: its input
   `18=FIX.4.4|9=5|35=0|10=000|` still has no candidate that starts at the `8=FIX`, and is now one headless
@@ -243,6 +244,7 @@ exponent (FXL-31); `test_static_checks_render_uses_only_safe_element_writes` and
 `acc-structure`; FXL-28 `acc-values`; FXL-29 `acc-findings`; FXL-30 `acc-headless`; FXL-31 `acc-leftout`;
 FXL-32 `acc-findings-page`.
 
-**Order of operations.** After Ubay approves design sections 17 to 24, and with no card running: record the
+**Order of operations.** Ubay approved design sections 17 to 24 on 2026-11-28 ("design E approved"). With
+no card running: record the
 `retire_hidden` decision for the two tests above; refresh the host copy; deploy the kit commit that adds
 the six lines to the table; then load FXL-27 to FXL-32.

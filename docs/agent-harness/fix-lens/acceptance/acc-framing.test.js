@@ -52,10 +52,6 @@ test("448=FIXCLIENT and 110=100 inside a message neither start nor end a message
   expect(ms[0].fields.map((f) => f.tag)).toEqual([8, 9, 35, 34, 49, 56, 448, 110, 10]);
 });
 
-test("text with no 8=FIX gives an empty list", () => {
-  expect(splitMessages("hello world\n35=0|10=000|")).toEqual([]);
-});
-
 test("a candidate without CheckSum is still returned, and the next message still found", () => {
   const ms = splitMessages("8=FIX.4.4|9=5|35=0|\n" + V1);
   expect(ms.length).toBe(2);

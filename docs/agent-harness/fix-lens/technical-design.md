@@ -1,10 +1,10 @@
 # FIX Lens - Technical Design
 
-**Version:** 2.0-E (proposal), for PRD v2.0. **Sections 17 to 24 are new and are NOT APPROVED yet.** They
-cover the first theme of phase 2, field-level validation (US-011, US-012, US-013), and were written on
-2026-11-28 after Ubay Gonzalez approved PRD v2.0 ("v2.0 approved, start phase 2"). Sessions (US-014 to
-US-016) and orders (US-017, US-018) get their sections later, each before its tickets. No ticket of phase 2 is
-loaded before Ubay approves these sections. Sections 1 to 16 are version 1.4 and describe the page as built;
+**Version:** 2.0-E, for PRD v2.0. **Sections 17 to 24 were approved by Ubay Gonzalez on 2026-11-28
+("design E approved").** They cover the first theme of phase 2, field-level validation (US-011, US-012,
+US-013), and were written on 2026-11-28 after he approved PRD v2.0 ("v2.0 approved, start phase 2"). Sessions
+(US-014 to US-016) and orders (US-017, US-018) get their sections later, each before its tickets, and each
+needs its own approval. Sections 1 to 16 are version 1.4 and describe the page as built;
 where a section from 17 on says it changes one of them, the new section applies once its ticket is built.
 
 **Version 1.4**, for PRD v1.4. **The v1.4 changes (in sections 2, 3, 7, 8.2, 10, 11, 12, 13 and 15,
@@ -626,7 +626,7 @@ colour rules of section 8.3 hold. A disabled button is shown in `var(--muted)`.
 **Security:** the page line is set with `textContent`, and holds only numbers the code computed. No element
 property is set from pasted text (section 8.2).
 
-## 17. Message structure in the dictionary (TR-001) (v2.0, not approved)
+## 17. Message structure in the dictionary (TR-001) (v2.0)
 
 The dictionary of each version gains what a message may carry. It changes section 5 in three ways.
 
@@ -683,7 +683,7 @@ for an unsupported BeginString, and none is fooled by a name of `Object.prototyp
 
 Callers do not change what these return.
 
-## 18. Validation findings (US-011) (v2.0, not approved)
+## 18. Validation findings (US-011) (v2.0)
 
 `src/validate.js` is pure. `validate(message)` takes a Message of section 2 (as `timeline` does) and returns
 its findings. `analyse()` puts them on each DecodedMessage as `findings`; `decode()` itself returns what it
@@ -762,7 +762,7 @@ space); a part that is not in the code set reads `unknown value`. `18=1 6` reads
 **Speed (TR-005).** `validate` over the 10,000 messages of the performance test finishes in under 0.5
 seconds, and a test checks it.
 
-## 19. Repeating groups (US-012) (v2.0, not approved)
+## 19. Repeating groups (US-012) (v2.0)
 
 `src/groups.js` is pure. `readGroups(message)` returns one entry per field of the message, in the same
 order: `{ depth, entry, starts }`. `depth` is 0 outside every group, 1 in an entry of a group, 2 in an entry
@@ -811,7 +811,7 @@ field. A row at depth `d` above 0 has the class `depth-<d>` (from a fixed list u
 use `depth-4`), and the first row of each entry has `entry-start` and a `span.entry-num` with the text
 `<n>` before the tag number. `styles.css` indents by depth.
 
-## 20. A line with no BeginString (US-013) (v2.0, not approved)
+## 20. A line with no BeginString (US-013) (v2.0)
 
 It changes section 3. After the candidates of a line are found as today, a line in which **no** candidate
 starts is one candidate, the whole line, when both hold:
@@ -826,7 +826,7 @@ ParseError rule `no_begin_string`, with `position` the 1-based position of the l
 the text `Message <N>: no BeginString at position <P>`. A candidate with no fields can come from nowhere
 else. A line that holds a candidate and also a headless message is read as today.
 
-## 21. Numbers in the trading summary (AC-068) (v2.0, not approved)
+## 21. Numbers in the trading summary (AC-068) (v2.0)
 
 It changes section 13. Where section 13 reads LastQty 32, LastPx 31 or OrderQty 38 "as a number", the value
 is a number only when `isDecimal` (section 18) holds; then it is converted as today.
@@ -851,7 +851,7 @@ is a number only when `isDecimal` (section 18) holds; then it is converted as to
 
 Exact decimal sums (AC-097) come with the order theme.
 
-## 22. Findings on the page (AC-065) (v2.0, not approved)
+## 22. Findings on the page (AC-065) (v2.0)
 
 It changes section 8.2 and section 14.
 
@@ -869,7 +869,7 @@ It changes section 8.2 and section 14.
   while it is set, `Clear filters` clears it with the others, and so does Decode.
 - `render.js` may set one more property: `checked`.
 
-## 23. Tickets for step 1 (v2.0, not approved)
+## 23. Tickets for step 1 (v2.0)
 
 | Ticket | What | After |
 |---|---|---|
@@ -882,7 +882,7 @@ It changes section 8.2 and section 14.
 
 Section 19 (groups) is step 2 and gets its tickets after step 1 has landed.
 
-## 24. Decisions the PRD left open in theme E (v2.0, not approved)
+## 24. Decisions the PRD left open in theme E (v2.0)
 
 | Topic | Decision |
 |---|---|

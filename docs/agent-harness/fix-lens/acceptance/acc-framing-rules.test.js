@@ -58,14 +58,6 @@ test("missing CheckSum is reported at the candidate's end, with or without a las
   }
 });
 
-test("8=FIX right after a digit never starts a message", () => {
-  for (const text of ["18=FIX.4.4|9=5|35=0|10=000|", "448=FIXCLIENT|35=0|", "log 98=FIX.4.4|9=5|35=0|"]) {
-    const r = analyse(text);
-    expect(r.messages.length).toBe(0);
-    expect(r.errors).toEqual([]);
-  }
-});
-
 test("a tag with a letter after its digits is a bad tag", () => {
   const e = error(`8=FIX.4.4${S}9=16${S}35=0${S}34=1${S}12x=1${S}10=245${S}`);
   expect(e.rule).toBe("bad_tag");
