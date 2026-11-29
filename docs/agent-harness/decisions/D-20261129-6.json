@@ -1,0 +1,6 @@
+{
+  "id": "D-20261129-6",
+  "action": "rerun_mutation",
+  "key": "FXL-30",
+  "reason": "FXL-30 still has no mutation result: its run hit the 300 second cap twice (D-20261129-3). The kit with the 900 second cap (a15aff803993bb39c97808751f5c1ada6610c3ed, branch j13-mutation-cap, job J-20261129-3) is deployed: Ubay Gonzalez, 2026-11-29, 'deployed', in answer to the request to run harness-deploy on that commit. The board is idle: every loaded ticket is finished. Report-only; it changes nothing on the trusted repository."
+}
