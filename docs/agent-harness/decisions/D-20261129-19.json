@@ -1,0 +1,7 @@
+{
+  "id": "D-20261129-19",
+  "action": "refresh_copies",
+  "key": "FXL-45",
+  "commit": "30a89a60d50c87b655f3618c79af1c792bb23154",
+  "reason": "One hidden test corrected, same name, no other file changed: 'the layers: orders, summary, filters, paging and the page look up no FIX field' in acc-reader-page.test.js. It failed FXL-45 on the line 'if (field.tag != null)' in src/render.js, which asks whether a field has a tag so that the tag cell stays empty (ticket FXL-45, AC7); that is not a lookup of a FIX field. The pattern now flags a tag compared with a value (tag === 11, tag != 35) and lets a comparison with null or undefined pass. Checked by the reviewer: both reference stages pass 20 of 20, the landed form passes 20 of 20, and a deliberate comparison with a number still fails this test. The design and PRD copies do not change. The queue is held (STATE.md: accept FXL-45), so no card is running."
+}
