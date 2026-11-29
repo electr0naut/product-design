@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T19:24:34+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T19:47:39+0100. Host-only copy: `state.json`.
 Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 
 ## What changed
-- decision applied D-20261129-18: released accept FXL-43 (t_dd2346d8), held after a hidden regression [commit 1873ec837578, 2026-11-29T18:23:03+00:00, signature: by a listed key]
-- holds now: none
+- finished: FXL-44
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -45,8 +44,8 @@ Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 - **FXL-41** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-42** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-43** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-44** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
-- **FXL-45** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-44** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-45** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 - **FXL-46** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
@@ -56,7 +55,7 @@ Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-43', 'enabled': True, 'passed': 563, 'total': 606, 'regressions': ['test/acc-filters.test.js > FILTERS is the five filters, in order', "test/acc-repeats.test.js > a repeat stays in its order's group, and a list without repeats keys is summed as before"], 'trusted_main': 'b1b4366149b760fa4f4909e4723fb09c4c231ebe'}
+{'ticket': 'FXL-44', 'enabled': True, 'passed': 577, 'total': 606, 'regressions': [], 'trusted_main': '0830ea0097ed97e1f225c0a0145a1b2a658084f4'}
 
 ## Profiles
 | profile | default | fallbacks |
