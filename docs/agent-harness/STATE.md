@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T19:20:29+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T19:23:26+0100. Host-only copy: `state.json`.
 Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 
 ## What changed
-- hold: hidden regression after FXL-43
-- finished: FXL-43
-- holds now: accept FXL-43 (hidden regression after FXL-43)
+- decision applied D-20261129-17: retired 2 hidden test(s) from the fix-lens history [commit 015edc49fc77, 2026-11-29T18:22:09+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
