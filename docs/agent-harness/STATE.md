@@ -1,12 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-11-29T01:57:41+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T02:00:45+0100. Host-only copy: `state.json`.
 Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 
 ## What changed
-- hold: expected hidden tests not passing: acc-values.test.js 13 of 15 after FXL-28
-- finished: FXL-28
-- holds now: accept FXL-28 (expected hidden tests not passing: acc-values.test.js 13 of 15 after FXL-28)
+- decision applied D-20261129-2: released accept FXL-28 (t_1a0260dc), held for: expected hidden tests not passing: acc-values.test.js 13 of 15 [commit 2b040f50b6ff, 2026-11-29T00:59:55+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -31,7 +30,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - **FXL-26** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-27** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-28** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-29** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-29** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 - **FXL-30** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-31** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-32** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -40,7 +39,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - none
 
 ## Holds
-- accept FXL-28 (expected hidden tests not passing: acc-values.test.js 13 of 15 after FXL-28)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-28', 'enabled': True, 'passed': 304, 'total': 357, 'regressions': [], 'trusted_main': '0c9eed9ac9f5c9d09e8a52b6aed6e8c47fc188b4'}
