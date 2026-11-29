@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T03:18:01+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T03:40:34+0100. Host-only copy: `state.json`.
 Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 
 ## What changed
-- finished: FXL-31
+- finished: FXL-32
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -33,7 +33,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - **FXL-30** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker hit the 300s cap before it wrote a report
 - **FXL-31** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-32** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-32** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -42,7 +42,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-31', 'enabled': True, 'passed': 400, 'total': 357, 'regressions': [], 'trusted_main': 'a31e0a78129270ea4c52cb425774079fd210eec9'}
+{'ticket': 'FXL-32', 'enabled': True, 'passed': 420, 'total': 357, 'regressions': [], 'trusted_main': '004c0e6482498381bd100c8791119b2714c10c33'}
 
 ## Profiles
 | profile | default | fallbacks |
