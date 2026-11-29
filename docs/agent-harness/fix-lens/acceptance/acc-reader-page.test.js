@@ -239,7 +239,8 @@ test("the layers: orders, summary, filters, paging and the page look up no FIX f
   for (const name of CORE) {
     const text = source(name);
     expect([name, /fields\s*\.\s*(find|filter|some)\s*\(/.test(text)]).toEqual([name, false]);
-    expect([name, /\btag\s*[!=]==?/.test(text)]).toEqual([name, false]);
+    // a tag compared with a value; asking whether a record has one at all is not a FIX lookup
+    expect([name, /\btag\s*[!=]==?(?!=)(?!\s*(null|undefined)\b)/.test(text)]).toEqual([name, false]);
     expect([name, /\.includes\(\s*\w+\.tag\s*\)/.test(text)]).toEqual([name, false]);
   }
 });
