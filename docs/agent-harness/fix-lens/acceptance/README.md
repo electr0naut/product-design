@@ -338,8 +338,8 @@ changes, in a throwaway container): all 543 hidden tests pass, in 40 files.
 ## v2.0, step 3b (reviewer, 2026-11-29, for tickets FXL-43 to FXL-46)
 
 Readers (PRD v2.0 US-019, AC-100 to AC-103 and AC-105; design v2.0 sections 33 to 40, approved by Ubay
-Gonzalez on 2026-11-29, "approved fhe readers draft"; the open points are in the draft of section 41, which
-waits for his approval). Four files, 63 tests:
+Gonzalez on 2026-11-29, "approved fhe readers draft"; the open points are in section 41, approved
+the same day, "1 agree"). Four files, 63 tests:
 
 | File | Ticket | Tests | What it pins |
 |---|---|---|---|
