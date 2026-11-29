@@ -5,6 +5,8 @@
 **Status:** v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 is built; v2.0 is built theme by theme (see the delivery plan), and until a theme's tickets land the page behaves as v1.4 for it. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
 **BRD Status:** Approved by Risk Committee (2026-11-24). Refreshed on 2026-11-27 for the phased plan and the limits of v1.3; that refresh was approved by Ubay Gonzalez.
 
+> **Added to v2.0 on 2026-11-29 (theme F, readers):** the page reads its input through a reader, FIX being one, so that the order story, the trading summary, the filters and the paging can be used for inputs that are not FIX (US-019). Asked for and approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"). It is delivered as step 3b, between steps 3 and 4. For a FIX log nothing the user sees changes except a line that names the reader.
+>
 > **Changes in v2.0 (phase 2):** three themes are added inside the same frame (FIX 4.2 and 4.4, one pasted log within the present limits, a page that runs entirely in the browser). Field-level validation (US-011 to US-013): a message that frames correctly but breaks the specification says where, and repeating groups are shown as groups. Session analysis in depth (US-014 to US-016): sessions told apart correctly, sequence numbers that are too low, resends matched to what came back, heartbeats, disconnects and restarts. Order and execution reconstruction (US-017 and US-018): a state for every order, checked against the quantities of its reports. Two checks are added to the validation: privacy (AC-098) and markup (AC-099). The nine findings of the validation that v1.4 left open (FL-06 to FL-12, FL-14, FL-16) are covered. TR-001, TR-003, TR-005 and TR-006 change.
 >
 > **Changes in v1.4:** seven findings of the independent validation of 2026-11-27 are fixed. Order ids are read within the parties they belong to, so two clients that reuse a ClOrdID, or two venues that reuse an OrderID and ExecID, are no longer merged (AC-035, AC-041). An id button opens the order of the message it is on (AC-036). A trade cancel or correction finds its execution wherever it stands in the log (AC-042, AC-043). Averages round a half up (AC-045). A session that starts again at 1 is followed from 1 (TR-003). A message with accented single-byte text is no longer called malformed (TR-002). The other nine findings are phase 2.
@@ -379,6 +381,24 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
   with the decimals they have, up to 8, and a value beyond that is rounded half away from zero and marked as
   rounded (FL-16).
 
+### US-019: Other inputs than FIX
+
+**As a** support technician
+**I want to** paste an order-history file that is not FIX and get the same order story and trading summary
+**So that** I can use one tool for every record of what happened to an order
+
+- AC-100: The page reads its input through a **reader**. A reader turns the pasted text into records, order
+  facts and, when its format has them, sessions and sequence events. FIX is one reader.
+- AC-101: The order story, the trading summary, the filters, the paging and the page use only what a reader
+  gives them. They read no FIX tag and work the same for every reader.
+- AC-102: The page chooses the reader from the pasted text and says which one it used. Text that no reader
+  recognises is read as FIX, as today.
+- AC-103: A part of the page that needs something the reader does not give (the sessions panel, sequence
+  events, the specification findings) is left out, without an error.
+- AC-104: A second reader, for a delimited order-history file with a header row, proves it: its rows are
+  shown as cards, grouped into orders, summed in the trading summary and can be filtered.
+- AC-105: For a FIX log nothing the user sees changes, except the line that names the reader.
+
 ### Checks added to the validation in phase 2
 
 - AC-098 (privacy): with the browser's network recording on, pasting and decoding any log makes no request
@@ -511,13 +531,14 @@ The agent delivery harness builds FIX Lens as ordered tickets. Each one goes thr
 | 25 | Messages with single-byte text outside ASCII are valid (TR-002) |  |
 | 26 | On the page: an id button opens the order of its message; figures round a half up (AC-036, AC-045) | 21, 22 |
 
-Phase 2 (v2.0) is delivered in six steps, in this order. Each step gets its part of the technical design approved, its ground truth and hidden acceptance tests written, and then its tickets, numbered from 27 as they are written.
+Phase 2 (v2.0) is delivered in six steps and step 3b (added 2026-11-29), in this order. Each step gets its part of the technical design approved, its ground truth and hidden acceptance tests written, and then its tickets, numbered from 27 as they are written.
 
 | Step | Stories | Tickets (estimate) |
 | --- | --- | --- |
 | 1. Dictionary and validation | US-011, US-013 | 5 to 6 |
 | 2. Groups | US-012 | 2 to 3 |
 | 3. Sessions and sequence numbers | US-014, US-015 | 5 to 6 |
+| 3b. Readers | US-019 | 5 |
 | 4. Heartbeats and restarts | US-016 | 3 |
 | 5. Order state and cross-checks | US-017, US-018 | 6 to 8 |
 | 6. Privacy and markup checks | AC-098, AC-099 | 1 to 2 |
@@ -590,4 +611,5 @@ The test of v1.4 with real FIX logs and a deployment have not happened. Ubay sta
 - **PRD v1.3:** approved by Ubay Gonzalez on 2026-11-27 ("approved", in answer to the request to approve PRD v1.3 and technical design v1.3). He had set the change the same day: "10000 is the max for now", "v1.3 is fine".
 - **PRD v1.4:** approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"). Scope approved by Ubay Gonzalez on 2026-11-27 ("as recommended", in answer to the recommendation to fix FL-01, FL-02, FL-03, FL-04, FL-05, FL-13 and FL-15 in phase 1).
 - **PRD v2.0:** approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), in answer to the draft of the same day with its six decisions recommended. The phasing (themes C, D and E in phase 2) he had agreed on 2026-11-27.
+- **PRD v2.0, theme F (US-019, step 3b):** approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"), in answer to the draft of the same day. He had asked for it the same day: "lets decouple the frontend from the backend from the best of our ability to plug other protocols formats of input and even stuff that isnt FIX so that we can reuse pieces for decoding and summarising orders history files".
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.
