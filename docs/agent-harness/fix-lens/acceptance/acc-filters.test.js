@@ -1,7 +1,7 @@
 // FXL-13: the five filters (PRD v1.2 US-009; design v1.2 section 14).
 import { test, expect } from "vitest";
 import { analyse } from "../src/analyse.js";
-import { FILTERS, filterOptions, applyFilters } from "../src/filters.js";
+import { filterOptions, applyFilters } from "../src/filters.js";
 
 const S = "\x01";
 function fixmsg(begin, fields) {
@@ -29,13 +29,13 @@ const LOG = () => log(
   ["8", "BRK", "CLI", [37, "O1"], [150, "F"], [17, "E1"]],
 );
 
-test("FILTERS is the five filters, in order", () => {
-  expect(FILTERS).toEqual([
-    { key: "account", tag: 1, label: "Account" },
-    { key: "senderCompId", tag: 49, label: "SenderCompID" },
-    { key: "senderSubId", tag: 50, label: "SenderSubID" },
-    { key: "targetCompId", tag: 56, label: "TargetCompID" },
-    { key: "targetSubId", tag: 57, label: "TargetSubID" },
+test("the FIX reader offers the five filters, in order", () => {
+  expect(analyse("").filters).toEqual([
+    { key: "account", label: "Account" },
+    { key: "senderCompId", label: "SenderCompID" },
+    { key: "senderSubId", label: "SenderSubID" },
+    { key: "targetCompId", label: "TargetCompID" },
+    { key: "targetSubId", label: "TargetSubID" },
   ]);
 });
 

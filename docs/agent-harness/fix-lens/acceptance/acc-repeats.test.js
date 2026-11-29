@@ -150,12 +150,10 @@ test("a repeated trade cancel or correction is not applied or counted twice", ()
   expect(s.unmatched).toBe(1);
 });
 
-test("a repeat stays in its order's group, and a list without repeats keys is summed as before", () => {
+test("a repeat stays in its order's group and is summed once", () => {
   const first = order(1, "C1");
   const r = run(first, first, fill(1, "C1", "E1", 100));
   expect(orderGroups(r.decoded).map((g) => g.numbers)).toEqual([[1, 2, 3]]);
-  const bare = r.decoded.map(({ repeats: _, ...rest }) => rest);
-  expect(tradeSummary(bare).rows.map((row) => [row.buy.orders, row.buy.orderedQty])).toEqual([[2, 200]]);
   expect(tradeSummary(r.decoded).rows.map((row) => [row.buy.orders, row.buy.orderedQty])).toEqual([[1, 100]]);
 });
 

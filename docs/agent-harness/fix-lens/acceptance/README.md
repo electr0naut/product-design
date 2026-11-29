@@ -334,3 +334,41 @@ changes, in a throwaway container): all 543 hidden tests pass, in 40 files.
 - **Not done yet:** deliberate breaks of the reviewer's build, as in step 2.
 - **Not covered:** the look of the panel; the Resent text when the number is in the log on a message of
   another MsgType (open with the owner).
+
+## v2.0, step 3b (reviewer, 2026-11-29, for tickets FXL-43 to FXL-46)
+
+Readers (PRD v2.0 US-019, AC-100 to AC-103 and AC-105; design v2.0 sections 33 to 40, approved by Ubay
+Gonzalez on 2026-11-29, "approved fhe readers draft"; the open points are in the draft of section 41, which
+waits for his approval). Four files, 63 tests:
+
+| File | Ticket | Tests | What it pins |
+|---|---|---|---|
+| `acc-facts.test.js` | FXL-43 | 18 | `reader`, `has` and `filters` on the result; `head`, `order` and `filterValues` on every record; `facts()` |
+| `acc-core-facts.test.js` | FXL-44 | 13 | `orderGroups`, `tradeSummary` and `leftOutFills` on records that have order facts and no fields |
+| `acc-reader-page.test.js` | FXL-45 | 20 | The filters and the page on a reading that is not FIX; the FIX page unchanged but for the reader's name; the layers |
+| `acc-readers.test.js` | FXL-46 | 12 | The reader interface, `READERS`, `readerFor`, detection, a second reader from paste to cards, the imports |
+
+**Where the expected values come from.** Each figure was worked by hand for the messages and records written
+in the files. The records of the three later files are written by hand as a reader that is not FIX would
+give them, without tags, so that a module that still looks for a tag finds nothing.
+
+**Changed, not retired** (they stay in their files):
+- `acc-sessions.test.js > analyse() keys`: the result's keys now include `filters`, `has` and `reader`.
+  Fails until FXL-43.
+- `acc-filters.test.js > FILTERS is the five filters, in order` is now `the FIX reader offers the five
+  filters, in order` and reads `analyse("").filters`. Fails until FXL-43.
+- `acc-repeats.test.js > a repeat stays in its order's group, and a list without repeats keys is summed as
+  before` is now `a repeat stays in its order's group and is summed once`: the half that took the `repeats`
+  key away is gone, because FXL-44 goes by `order.counts`.
+
+**Checked on the reviewer's build** (the reviewer's step 3 build plus the reviewer's own theme F changes, in
+a throwaway container): all 606 hidden tests pass, in 44 files.
+
+- **One ticket at a time.** With the changes added stage by stage, 563, 577, 594 and 606 tests pass after
+  FXL-43, 44, 45 and 46; each ticket's file fails before its stage and passes in full after it; no hidden
+  test that passed at one stage fails at a later one. On the build of step 3, 543 pass.
+- **Deliberate breaks:** 20 single-line breaks of the reviewer's build; 19 fail at least one test. The one
+  that does not (a tie between two readers goes to the later one) changes nothing while FIX is the only
+  reader that answers 1.
+- **Not covered:** the look of `span.reader`; the delimited reader (FXL-47, not written).
+

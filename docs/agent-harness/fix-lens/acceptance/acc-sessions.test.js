@@ -213,7 +213,7 @@ test("sessions(messages, chosen) returns the pairs, the sessions and the place o
 
 test("analyse() keys: the result gains pairs and sessions, each decoded message gains session and direction", () => {
   const r = analyse(log(m("0", "CLI", "BRK", 1), "8=FIX.4.4|9=5|35=0|10=000|"));
-  expect(Object.keys(r).sort()).toEqual(["decoded", "errors", "limit", "messages", "ok", "pairs", "sessions", "timeline"]);
+  expect(Object.keys(r).sort()).toEqual(["decoded", "errors", "filters", "has", "limit", "messages", "ok", "pairs", "reader", "sessions", "timeline"]);
   expect(Object.keys(r.decoded[0])).toEqual(expect.arrayContaining(["beginString", "direction", "fields", "findings", "groups", "label", "number", "session", "supported"]));
   expect(r.errors.length).toBe(1);
   expect(r.sessions[0].count).toEqual({ ab: 1, ba: 0 });
