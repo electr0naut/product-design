@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T15:38:24+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T15:39:18+0100. Host-only copy: `state.json`.
 Kit: `eafc47024eeebed89de86ad6d1a6d35c05447a3f`
 
 ## What changed
-- finished: FXL-40
+- decision applied D-20261129-13: refreshed the fix-lens copies from 8ad1e6e47530: design sha256 d3b13e1f5f06, 40 hidden test files [commit 6d5772b61f0a, 2026-11-29T14:38:46+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
