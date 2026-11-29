@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T01:25:29+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T01:35:04+0100. Host-only copy: `state.json`.
 Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 
 ## What changed
-- kit commit is now 89e8fda0b112f9e42a3fe7debc1c5ec737592599
+- decision applied D-20261129-1: unblocked t_18a11514 (FXL-27 · gatekeeper) [commit 1cd3f1ccab0f, 2026-11-29T00:25:38+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -27,7 +27,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - **FXL-24** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-25** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-26** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-27** (open): gatekeeper: blocked, implementer: done, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-27** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: ready, triage: done
 - **FXL-28** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-29** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-30** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -35,7 +35,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - **FXL-32** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
-- FXL-27 · gatekeeper (`t_18a11514`), head `None`: gates exited 1 without a usable report: ss/gates.py", line 412, in <module> raise SystemExit(main()) ~~~~^^ File "/srv/lab/agent-harness/src/harness/gates.py", line 397, in main acs = [c["id"] for c in readiness["acceptance_criteria"]] ~^^^^^^ TypeError: string indices must be integers, not 'str'
+- none
 
 ## Holds
 - none
