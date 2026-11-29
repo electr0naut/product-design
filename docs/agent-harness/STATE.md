@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-11-29T19:47:39+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T20:13:53+0100. Host-only copy: `state.json`.
 Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 
 ## What changed
-- finished: FXL-44
+- hold: expected hidden tests not passing: acc-reader-page.test.js 19 of 20 after FXL-45
+- finished: FXL-45
+- holds now: accept FXL-45 (expected hidden tests not passing: acc-reader-page.test.js 19 of 20 after FXL-45)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -45,17 +47,17 @@ Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 - **FXL-42** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-43** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-44** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-45** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-45** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-46** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-45 (expected hidden tests not passing: acc-reader-page.test.js 19 of 20 after FXL-45)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-44', 'enabled': True, 'passed': 577, 'total': 606, 'regressions': [], 'trusted_main': '0830ea0097ed97e1f225c0a0145a1b2a658084f4'}
+{'ticket': 'FXL-45', 'enabled': True, 'passed': 593, 'total': 606, 'regressions': [], 'trusted_main': 'a8dbe3f4d8a64828185fc94ea252f0e5db280b12'}
 
 ## Profiles
 | profile | default | fallbacks |
