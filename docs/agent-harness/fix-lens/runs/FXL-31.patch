@@ -1,0 +1,272 @@
+From a31e0a78129270ea4c52cb425774079fd210eec9 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 03:04:57 +0100
+Subject: [PATCH] FXL-31 Require plain decimals in trading summaries
+
+---
+ src/summary.js       |  27 +++++++-
+ test/summary.test.js | 155 ++++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 172 insertions(+), 10 deletions(-)
+
+diff --git a/src/summary.js b/src/summary.js
+index 0fd19d0..c9e8c91 100644
+--- a/src/summary.js
++++ b/src/summary.js
+@@ -1,15 +1,35 @@
+ import { executionKind } from './execution.js';
++import { isDecimal } from './validate.js';
+ 
+ function tag(message, number) {
+   return message.fields.find(field => field.tag === number)?.value;
+ }
+ 
+ function finiteNumber(value) {
+-  if (value === undefined || value.trim() === '') return null;
++  if (!isDecimal(value)) return null;
+   const number = Number(value);
+   return Number.isFinite(number) ? number : null;
+ }
+ 
++function isNonDecimal(value) {
++  return value !== undefined && value !== '' && !isDecimal(value);
++}
++
++function hasNonDecimalFillFields(message) {
++  return isNonDecimal(tag(message, 32)) || isNonDecimal(tag(message, 31));
++}
++
++/** Count visible fill and correction reports excluded for non-decimal syntax, including resends. */
++export function leftOutFills(decoded, shown) {
++  let count = 0;
++  for (const message of decoded) {
++    if (!message.supported || (shown !== undefined && !shown.has(message.number)) || tag(message, 35) !== '8') continue;
++    const kind = executionKind(message);
++    if ((kind === 'Fill' || kind === 'TradeCorrect') && hasNonDecimalFillFields(message)) count += 1;
++  }
++  return count;
++}
++
+ function tradeSide(side) {
+   if (side === '1' || side === '3') return 'buy';
+   if (side === '2' || side === '4' || side === '5' || side === '6') return 'sell';
+@@ -27,6 +47,8 @@ function replayExecutions(decoded) {
+       if (!message.supported || tag(message, 35) !== '8') continue;
+       const kind = executionKind(message);
+       if (fillPass ? kind !== 'Fill' : kind !== 'TradeCancel' && kind !== 'TradeCorrect') continue;
++      const leftOut = kind !== 'TradeCancel' && hasNonDecimalFillFields(message);
++      if (kind === 'Fill' && leftOut) continue;
+ 
+       const senderId = tag(message, 49) ?? '';
+       const orderId = tag(message, 37) ?? '';
+@@ -52,6 +74,7 @@ function replayExecutions(decoded) {
+         const refId = tag(message, 19);
+         const execution = refId ? reports?.get(refId) : undefined;
+         if (execution) {
++          if (leftOut) continue;
+           if (kind === 'TradeCancel') {
+             if (execution.active) {
+               execution.active = false;
+@@ -72,7 +95,7 @@ function replayExecutions(decoded) {
+         unmatchedNumbers.push(message.number);
+         // Reserve the key for resend detection, even if there is no execution to reference.
+         remember(null);
+-        if (kind === 'TradeCancel') continue;
++        if (kind === 'TradeCancel' || leftOut) continue;
+       }
+ 
+       const symbol = tag(message, 55);
+diff --git a/test/summary.test.js b/test/summary.test.js
+index 64d15eb..cadda5b 100644
+--- a/test/summary.test.js
++++ b/test/summary.test.js
+@@ -1,6 +1,6 @@
+ import { expect, test } from 'vitest';
+ import { analyse } from '../src/analyse.js';
+-import { tradeSummary } from '../src/summary.js';
++import { leftOutFills, tradeSummary } from '../src/summary.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+ const logA = [
+@@ -213,10 +213,11 @@ test('test_tradeSummary_matched_correct_with_invalid_last_qty_preserves_executio
+ });
+ 
+ test('test_tradeSummary_nonfinite_numeric_inputs_do_not_poison_totals', () => {
++  const tooLarge = `1${'0'.repeat(309)}`;
+   const decoded = decodeLog([
+-    '35=D 55=IBM 54=1', '35=D 55=IBM 54=1 38=Infinity', '35=D 55=IBM 54=1 38=bogus',
+-    '35=D 55=IBM 54=1 38=7', noIdFill, '35=8 150=F 55=IBM 54=1 32=4 31=bogus',
+-    '35=8 150=F 55=IBM 54=1 32=5 31=Infinity',
++    '35=D 55=IBM 54=1', `35=D 55=IBM 54=1 38=${tooLarge}`, '35=D 55=IBM 54=1 38=',
++    '35=D 55=IBM 54=1 38=7', noIdFill, '35=8 150=F 55=IBM 54=1 32=4',
++    `35=8 150=F 55=IBM 54=1 32=5 31=${tooLarge}`,
+   ]);
+   expect(tradeSummary(decoded)).toEqual({ rows: [row('IBM', metrics(4, 7, 3, 12, 6, 3))], unmatched: 0 });
+ });
+@@ -268,9 +269,10 @@ test('test_tradeSummary_one_thousand_valid_orders_summarize_under_one_second', (
+ });
+ 
+ test('test_tradeSummary_opposing_overflowing_notionals_do_not_produce_nan', () => {
++  const large = `1${'0'.repeat(308)}`;
+   const decoded = decodeLog([
+-    '35=8 150=F 55=IBM 54=1 32=1e308 31=10',
+-    '35=8 150=F 55=IBM 54=1 32=1e308 31=-10',
++    `35=8 150=F 55=IBM 54=1 32=${large} 31=10`,
++    `35=8 150=F 55=IBM 54=1 32=${large} 31=-10`,
+   ]);
+   const { rows } = tradeSummary(decoded);
+   expect(rows[0].buy.fills).toBe(2);
+@@ -357,8 +359,8 @@ test('test_tradeSummary_adjustment_with_later_fill_key_loses_to_fill', () => {
+ });
+ 
+ test('test_tradeSummary_unmatched_correction_between_fills_preserves_accumulation_order', () => {
+-  const first = { ...brokerFill, 32: '1', 31: '1e16' };
+-  const correction = { ...brokerCorrect, 19: 'UNKNOWN', 32: '1', 31: '-1e16' };
++  const first = { ...brokerFill, 32: '1', 31: '10000000000000000' };
++  const correction = { ...brokerCorrect, 19: 'UNKNOWN', 32: '1', 31: '-10000000000000000' };
+   const correctLaterFill = { ...brokerCorrect, 17: 'E4', 19: 'E3', 32: '1', 31: '1' };
+   const last = { ...brokerFill, 17: 'E3', 32: '1', 31: '2' };
+   expect(tradeSummary(decodedReports([first, correction, correctLaterFill, last]))).toEqual({
+@@ -431,3 +433,140 @@ test('test_tradeSummary_ten_thousand_reverse_order_reports_summarize_under_one_s
+     unmatched: 0,
+   });
+ });
++
++
++test('test_tradeSummary_public_exports_keep_result_shape', () => {
++  expect(leftOutFills([])).toBe(0);
++  expect(tradeSummary([])).toStrictEqual(empty);
++});
++
++const nonDecimalValues = ['0x10', '1e3', '0b11', '+100', 'Infinity', '1,000', 'abc', ' 100 '];
++const decimalOrder = { 35: 'D', 38: '100' };
++const goodFill = { ...brokerFill, 17: 'E2', 32: '50' };
++const orderWithGoodFill = { rows: [row('ABC', metrics(1, 100, 1, 50, 500, 50))], unmatched: 0 };
++
++test('test_tradeSummary_bad_last_qty_excludes_entire_fill', () => {
++  for (const value of nonDecimalValues) {
++    const decoded = decodedReports([decimalOrder, { ...brokerFill, 32: value }, goodFill]);
++    expect(tradeSummary(decoded), `LastQty=${JSON.stringify(value)}`).toEqual(orderWithGoodFill);
++    expect(leftOutFills(decoded)).toBe(1);
++  }
++});
++
++test('test_tradeSummary_bad_last_px_excludes_entire_fill', () => {
++  for (const value of nonDecimalValues) {
++    const decoded = decodedReports([decimalOrder, { ...brokerFill, 31: value }, goodFill]);
++    expect(tradeSummary(decoded), `LastPx=${JSON.stringify(value)}`).toEqual(orderWithGoodFill);
++    expect(leftOutFills(decoded)).toBe(1);
++  }
++});
++
++test('test_tradeSummary_plain_decimal_forms_contribute_to_totals', () => {
++  for (const [qty, price, expectedQty, notional] of [
++    ['100.', '007', 100, 700], ['.5', '1.50', 0.5, 0.75], ['2', '-3.25', 2, -6.5],
++  ]) {
++    const decoded = decodedReports([{ ...brokerFill, 32: qty, 31: price }]);
++    expect(tradeSummary(decoded)).toEqual({ rows: [row('ABC', fill(expectedQty, notional))], unmatched: 0 });
++    expect(leftOutFills(decoded)).toBe(0);
++  }
++});
++
++test('test_tradeSummary_missing_empty_or_nonpositive_last_qty_does_not_count', () => {
++  const { 32: qty, ...withoutQty } = brokerFill;
++  for (const tags of [withoutQty, ...['', '0', '-5', '0.0'].map(value => ({ ...withoutQty, 32: value }))]) {
++    const decoded = decodedReports([tags]);
++    expect(tradeSummary(decoded)).toEqual(empty);
++    expect(leftOutFills(decoded)).toBe(0);
++  }
++});
++
++test('test_tradeSummary_missing_or_empty_last_px_keeps_unpriced_fill', () => {
++  const { 31: price, ...withoutPrice } = brokerFill;
++  for (const tags of [withoutPrice, { ...withoutPrice, 31: '' }]) {
++    const decoded = decodedReports([tags]);
++    expect(tradeSummary(decoded)).toEqual({ rows: [row('ABC', fill(100, 0, 0))], unmatched: 0 });
++    expect(leftOutFills(decoded)).toBe(0);
++  }
++});
++
++test('test_tradeSummary_bad_order_qty_counts_order_without_quantity', () => {
++  const decoded = decodedReports([{ ...decimalOrder, 38: '1e3' }]);
++  expect(tradeSummary(decoded)).toEqual({ rows: [row('ABC', metrics(1))], unmatched: 0 });
++  expect(leftOutFills(decoded)).toBe(0);
++});
++
++test('test_tradeSummary_cancel_with_bad_numbers_removes_fill', () => {
++  const decoded = decodedReports([brokerFill, { ...brokerCancel, 32: 'abc', 31: '0x10' }]);
++  expect(tradeSummary(decoded)).toEqual(empty);
++  expect(leftOutFills(decoded)).toBe(0);
++});
++
++test('test_tradeSummary_bad_correction_with_matching_ref_preserves_fill', () => {
++  const decoded = decodedReports([brokerFill, { ...brokerCorrect, 31: 'abc' }]);
++  expect(tradeSummary(decoded)).toEqual({ rows: [row('ABC', fill(100, 1000))], unmatched: 0 });
++  expect(leftOutFills(decoded)).toBe(1);
++});
++
++test('test_tradeSummary_bad_correction_with_unknown_ref_creates_no_fill', () => {
++  const decoded = decodedReports([{ ...brokerCorrect, 19: 'UNKNOWN', 31: 'abc' }]);
++  expect(tradeSummary(decoded)).toEqual({ rows: [], unmatched: 1 });
++  expect(leftOutFills(decoded)).toBe(1);
++});
++
++test('test_tradeSummary_cancel_referencing_left_out_fill_is_unmatched', () => {
++  const decoded = decodedReports([{ ...brokerFill, 31: 'abc' }, brokerCancel]);
++  expect(tradeSummary(decoded)).toEqual({ rows: [], unmatched: 1 });
++  expect(leftOutFills(decoded)).toBe(1);
++});
++
++test('test_leftOutFills_resent_bad_report_counts_each_copy', () => {
++  const report = { ...brokerFill, 32: 'abc', 31: '0x10' };
++  expect(leftOutFills(decodedReports([report, report, report]))).toBe(3);
++});
++
++test('test_leftOutFills_ineligible_messages_do_not_count', () => {
++  const report = { ...brokerFill, 32: 'abc', 31: '0x10' };
++  const decoded = decodedReports([{ ...report, 150: 'I' }, { ...report, 150: '0' }, { ...report, 35: 'D' }]);
++  const [unsupported] = decodedReports([report], 'FIX.4.3');
++  decoded.push({ ...unsupported, number: 4, supported: false });
++  expect(leftOutFills(decoded)).toBe(0);
++});
++
++test('test_leftOutFills_shown_set_counts_only_selected_message_numbers', () => {
++  const report = { ...brokerFill, 31: 'abc' };
++  const decoded = decodedReports([report, goodFill, report]).map((message, i) => ({
++    ...message, number: [14, 27, 39][i],
++  }));
++  expect(leftOutFills(decoded)).toBe(2);
++  expect(leftOutFills(decoded, new Set([27, 39]))).toBe(1);
++  expect(leftOutFills(decoded, new Set())).toBe(0);
++});
++
++test('test_tradeSummary_fix42_exec_trans_type_applies_decimal_rules', () => {
++  const decoded = decodedReports([
++    { ...brokerFill, 150: '2', 20: '0' },
++    { ...brokerFill, 17: 'BAD', 150: '2', 20: '0', 32: '0x10' },
++    { ...brokerCorrect, 150: '2', 20: '2', 31: 'abc' },
++    { ...brokerCorrect, 17: 'E3', 19: 'UNKNOWN', 150: '2', 20: '2', 31: 'abc' },
++    { ...brokerFill, 17: 'STATUS', 150: '2', 20: '3', 31: 'abc' },
++  ], 'FIX.4.2');
++  expect(tradeSummary(decoded)).toEqual({ rows: [row('ABC', fill(100, 1000))], unmatched: 1 });
++  expect(leftOutFills(decoded)).toBe(3);
++});
++
++test('test_tradeSummary_ten_thousand_mixed_reports_finish_under_one_second', () => {
++  const decoded = decodedReports(Array.from({ length: 2000 }, (_, i) => [
++    { ...brokerFill, 17: `F${i}` },
++    { ...brokerCancel, 17: `C${i}`, 19: `F${i}` },
++    { ...brokerFill, 17: `S${i}` },
++    { ...brokerFill, 17: `B${i}`, 32: '1e3' },
++    { ...brokerCorrect, 17: `R${i}`, 19: `S${i}`, 31: 'abc' },
++  ]).flat());
++  expect(decoded).toHaveLength(10000);
++  const start = performance.now();
++  const summary = tradeSummary(decoded);
++  const leftOut = leftOutFills(decoded);
++  expect(performance.now() - start).toBeLessThan(1000);
++  expect(summary).toEqual({ rows: [row('ABC', metrics(0, 0, 2000, 200000, 2000000, 200000))], unmatched: 0 });
++  expect(leftOut).toBe(4000);
++});
+-- 
+2.43.0
+
