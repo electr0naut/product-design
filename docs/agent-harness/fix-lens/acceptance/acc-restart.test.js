@@ -21,27 +21,9 @@ const LOGON = [[98, "0"], [108, "30"]];
 // A to B: numbers 1 to 8, ending in a Logout (messages 1 to 8).
 const FIRST_SESSION = [["A", "A", "B", 1, ...LOGON], ...[2, 3, 4, 5, 6, 7].map((n) => ["0", "A", "B", n]), ["5", "A", "B", 8]];
 
-test("a gap after a Logon numbered 1 without ResetSeqNumFlag is found", () => {
-  const t = timelineOf([...FIRST_SESSION, ["A", "A", "B", 1, ...LOGON], ["0", "A", "B", 2], ["0", "A", "B", 5]]);
-  expect(gaps(t)).toEqual([[11, "expected 3, received 5"]]);
-  // the restart itself adds no event: eleven messages and one gap
-  expect(t.map((e) => e.name)).toEqual(["Logon", "Heartbeat", "Heartbeat", "Heartbeat", "Heartbeat", "Heartbeat", "Heartbeat", "Logout",
-    "Logon", "Heartbeat", "SequenceGap", "Heartbeat"]);
-});
-
-test("the same on FIX 4.2", () => {
-  const t = timelineOf([...FIRST_SESSION, ["A", "A", "B", 1, ...LOGON], ["0", "A", "B", 2], ["0", "A", "B", 5]], "FIX.4.2");
-  expect(gaps(t)).toEqual([[11, "expected 3, received 5"]]);
-});
-
 test("after the restart the numbers are followed from 1: no gap when they run on", () => {
   const t = timelineOf([...FIRST_SESSION, ["A", "A", "B", 1, ...LOGON], ["0", "A", "B", 2], ["0", "A", "B", 3], ["0", "A", "B", 4]]);
   expect(gaps(t)).toEqual([]);
-});
-
-test("a second restart is followed too", () => {
-  const t = timelineOf([...FIRST_SESSION, ["A", "A", "B", 1, ...LOGON], ["0", "A", "B", 2], ["A", "A", "B", 1, ...LOGON], ["0", "A", "B", 3]]);
-  expect(gaps(t)).toEqual([[12, "expected 2, received 3"]]);
 });
 
 test("only the direction of the Logon restarts", () => {
@@ -55,16 +37,6 @@ test("only the direction of the Logon restarts", () => {
   ]);
   // B to A was not restarted: 4 runs on, and 6 is a gap against 5. A to B runs on from 1 to 2.
   expect(gaps(t)).toEqual([[9, "expected 5, received 6"]]);
-});
-
-test("when the other side answers with its own Logon numbered 1, both directions restart", () => {
-  const t = timelineOf([
-    ["A", "A", "B", 1, ...LOGON], ["A", "B", "A", 1, ...LOGON], ["0", "A", "B", 2], ["0", "B", "A", 2], ["0", "B", "A", 3],
-    ["A", "A", "B", 1, ...LOGON], ["A", "B", "A", 1, ...LOGON],
-    ["0", "B", "A", 3],
-    ["0", "A", "B", 4],
-  ]);
-  expect(gaps(t)).toEqual([[8, "expected 2, received 3"], [9, "expected 2, received 4"]]);
 });
 
 test("a Logon numbered 1 with PossDupFlag restarts nothing", () => {
@@ -93,10 +65,3 @@ test("a Logon numbered 1 as the first message of its direction makes no gap and 
   expect(gaps(t)).toEqual([[3, "expected 2, received 3"]]);
 });
 
-test("ResetSeqNumFlag still restarts, with or without the number 1", () => {
-  const withOne = timelineOf([...FIRST_SESSION, ["A", "A", "B", 1, [141, "Y"], ...LOGON], ["0", "A", "B", 3]]);
-  expect(gaps(withOne)).toEqual([[10, "expected 2, received 3"]]);
-  // 141=Y on a Logon numbered 4: expected becomes 1, so 4 is itself a gap against 1, and 5 runs on
-  const withFour = timelineOf([...FIRST_SESSION, ["A", "A", "B", 4, [141, "Y"], ...LOGON], ["0", "A", "B", 5]]);
-  expect(gaps(withFour)).toEqual([[9, "expected 1, received 4"]]);
-});

@@ -286,3 +286,51 @@ in a throwaway container): all 476 hidden tests pass.
   in both pinned dictionaries no tag is both a top-level field and a group member of the same message.
 - **Not covered:** the name `group_outside` gives when a tag is a member of two groups of one message, and
   the look of the indentation.
+
+## v2.0, step 3 (reviewer, 2026-11-29, for tickets FXL-38 to FXL-42)
+
+Sessions (PRD v2.0 US-014 and US-015, AC-075 to AC-082; design v2.0 sections 25 to 28 and 30, approved by
+Ubay Gonzalez on 2026-11-29, "approved"). Five files, 76 tests:
+
+| File | Ticket | Tests | What it pins |
+|---|---|---|---|
+| `acc-sessions.test.js` | FXL-38 | 16 | Pairs, the rule of a pair and its basis and text, sessions and directions, `analyse(text, chosen)`, `reanalyse` |
+| `acc-sequence.test.js` | FXL-39 | 15 | Numbers per session and direction, SequenceTooLow, Resent, the NewSeqNo rule, the event keys, the session counts |
+| `acc-repeats.test.js` | FXL-40 | 16 | Identical copies, `repeats` on decoded messages, the trading summary without repeats, the restart cases again |
+| `acc-resend.test.js` | FXL-41 | 13 | The range, "to the latest", resent, gap-filled and not answered as runs, the detail text |
+| `acc-sessions-page.test.js` | FXL-42 | 16 | The panel, the session filter, the rule switch, repeats on cards and events, the banner, `main.js` |
+
+**Where the expected values come from.** Each figure was worked by hand from the design sections for the
+logs written in the files. The helper `m()` gives every message a different SendingTime, so that no two
+lines are identical copies unless a test repeats a line on purpose.
+
+**What the tickets pin that the design leaves open:** a count of 1 is written `1 time`; the text of a
+`single` pair is the empty string; with a pager the order in `#summary` is filters, pager, sessions; the
+pair's text sits in a `span.pair-text` inside `p.pair-rule`; FXL-39 already marks a resent message on its
+events, FXL-40 adds identical copies and `repeats` on decoded messages; the banner changes with FXL-42.
+
+**Open with the owner:** `acc-resend.test.js` reads "to the latest" as the highest number the other side
+had sent before the request. Design section 28 says "anywhere in the log", which would call normal traffic
+after the request "not answered". FXL-41 and FXL-42 are not loaded until Ubay decides.
+
+**Retired** (decision D-20261129-10), each replaced:
+- `acc-analyse.test.js > result keys` and `acc-group-findings.test.js > analyse() adds groups to each
+  decoded message: the rows of readGroups, one per field`: FXL-38 adds keys. In `acc-sessions.test.js`.
+- `acc-events.test.js > event keys include origClOrdId and execRefId` and `acc-timeline.test.js > PossDup
+  does not gap or advance`: FXL-39 adds two keys and changes the PossDup rule. In `acc-sequence.test.js`.
+- Five tests of `acc-restart.test.js` whose logs had no SendingTime, so that FXL-40 reads the second Logon
+  as an identical copy. Rewritten with SendingTimes in `acc-repeats.test.js` (names start with `restart:`).
+- Two tests of `acc-pager.test.js` and one of `acc-trades.test.js` that pinned the last element of
+  `#summary`. They stay in their files under new names, with the sessions panel last; they fail until
+  FXL-42.
+
+**Checked on the reviewer's build** (the product as landed with FXL-37 plus the reviewer's own step 3
+changes, in a throwaway container): all 543 hidden tests pass, in 40 files.
+
+- **One ticket at a time.** With the reviewer's changes added stage by stage, each ticket's file fails
+  before its stage and passes in full after it, and no hidden test that passed at one stage fails at a
+  later one.
+- **On the product as landed** 465 pass and 47 fail, all in the five new files and the three renamed tests.
+- **Not done yet:** deliberate breaks of the reviewer's build, as in step 2.
+- **Not covered:** the look of the panel; the Resent text when the number is in the log on a message of
+  another MsgType (open with the owner).

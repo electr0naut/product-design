@@ -43,10 +43,6 @@ test("lower number: no event and expected unchanged", () => {
   expect(names(run(m(8, "0"), m(9, "0"), m(5, "0"), m(10, "0")))).not.toContain("SequenceGap");
 });
 
-test("PossDup does not gap or advance", () => {
-  expect(names(run(m(1, "0"), m(9, "0", [[43, "Y"]]), m(2, "0")))).not.toContain("SequenceGap");
-});
-
 test("GapFill and Reset, NewSeqNo sets the expected number", () => {
   const evs = run(m(1, "0"), m(2, "4", [[123, "Y"], [36, "10"]]), m(10, "0"));
   expect(names(evs)).toEqual(["Heartbeat", "GapFill", "Heartbeat"]);

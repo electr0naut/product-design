@@ -5,10 +5,6 @@ const V1 = "8=FIX.4.4|9=20|35=0|34=1|49=A|56=B|10=125|";
 const V2 = "8=FIX.4.4|9=20|35=0|34=2|49=A|56=B|10=126|";
 const BAD = "8=FIX.4.4|9=21|35=0|34=9|49=A|56=B|10=125|";
 
-test("result keys", () => {
-  expect(Object.keys(analyse(V1)).sort()).toEqual(["decoded", "errors", "limit", "messages", "ok", "timeline"]);
-});
-
 test("a malformed message between two valid ones", () => {
   const r = analyse([V1, BAD, V2].join("\n"));
   expect(r.ok).toBe(true);

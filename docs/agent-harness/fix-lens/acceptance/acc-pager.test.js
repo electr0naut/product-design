@@ -64,11 +64,12 @@ test("a log of 201 messages has two pages: 200 cards, then one", () => {
   expect(labels()).toEqual(["Messages 201 to 201 of 201", "Messages 201 to 201 of 201"]);
 });
 
-test("the two pagers: last in #summary after the filters, last in #decode after the cards", () => {
+test("the two pagers: in #summary after the filters and before the sessions panel, last in #decode after the cards", () => {
   draw(R450, view(2));
   const pagers = all("nav.pager");
   expect(pagers.length).toBe(2);
-  const top = q("#summary").lastElementChild;
+  const top = q("#summary").lastElementChild.previousElementSibling;
+  expect(q("#summary").lastElementChild.matches("div.sessions")).toBe(true);
   expect(top).toBe(pagers[0]);
   expect(top.parentElement.id).toBe("summary");
   expect(top.previousElementSibling.matches("div.filters")).toBe(true);
@@ -277,7 +278,7 @@ function orderLog() {
 const ORDER_TEXT = orderLog();
 const ORDER = analyse(ORDER_TEXT);
 
-test("with an order selected the pages run over its messages, and the banner is the same on every page", () => {
+test("with an order selected the pages run over its messages; the banner and the sessions panel are the same on every page", () => {
   expect([ORDER.decoded.length, ORDER.errors.length]).toEqual([450, 0]);
   draw(ORDER, view(1, {}, "C1"));
   expect(labels()).toEqual(["Messages 1 to 200 of 250 shown", "Messages 1 to 200 of 250 shown"]);
@@ -287,12 +288,15 @@ test("with an order selected the pages run over its messages, and the banner is 
   expect(stats[0]).toBe("250 of 450 messages");
   expect(banner).toContain("C1");
   expect(q("#summary").firstElementChild.matches("div.order-story")).toBe(true);
-  expect(q("#summary").lastElementChild.matches("nav.pager")).toBe(true);
+  expect(q("#summary").lastElementChild.matches("div.sessions")).toBe(true);
+  expect(q("#summary").lastElementChild.previousElementSibling.matches("nav.pager")).toBe(true);
+  const panel = q("#summary div.sessions").textContent;
   draw(ORDER, view(2, {}, "C1"));
   expect(labels()).toEqual(["Messages 201 to 250 of 250 shown", "Messages 201 to 250 of 250 shown"]);
   expect(cardNums()).toEqual(numbersOfA.slice(200));
   expect(rowNums()).toEqual(numbersOfA.slice(200));
   expect(q("#summary .order-story").textContent).toBe(banner);
+  expect(q("#summary div.sessions").textContent).toBe(panel);
   expect(texts("#summary .stat")).toEqual(stats);
 });
 

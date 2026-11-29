@@ -123,26 +123,6 @@ test("a MsgType the version does not define, and an unsupported version, get no 
   expect(findings("D", "453=2 448=P1 448=P2", "FIX.4.1")).toEqual([]);
 });
 
-test("analyse() adds groups to each decoded message: the rows of readGroups, one per field", () => {
-  const log = [text("D", `11=C1 453=2 448=P1 447=D 448=P2 ${TAIL}`), text("0", ""), text("D", "453=1 448=P", "FIX.4.1"), "8=FIX.4.4|9=5|35=0|10=000|"].join("\n");
-  const r = analyse(log);
-  expect(Object.keys(r).sort()).toEqual(["decoded", "errors", "limit", "messages", "ok", "timeline"]);
-  expect(r.errors.length).toBe(1);
-  expect(r.decoded.length).toBe(3);
-  const messages = splitMessages(log);
-  for (const [i, d] of r.decoded.entries()) {
-    expect(Object.keys(d).sort()).toEqual(["beginString", "fields", "findings", "groups", "label", "number", "supported"]);
-    expect(d.groups.length).toBe(d.fields.length);
-    expect(d.groups).toEqual(readGroups(messages[i]).rows);
-    expect(d.findings).toEqual(validate(messages[i]));
-  }
-  const at = (d) => d.groups.map((g) => (g.depth === 0 ? "-" : `${g.depth}/${g.entry}${g.starts ? "*" : ""}`)).join(" ");
-  expect(at(r.decoded[0])).toBe("- - - - - - - - - 1/1* 1/1 1/2* - - - - - -");
-  expect(at(r.decoded[1])).toBe("- - - - - - - -");
-  expect(at(r.decoded[2])).toBe("- - - - - - - - - -");
-  expect(r.decoded[0].findings).toEqual([]);
-});
-
 test("decode() keeps its keys", () => {
   const log = text("0", "");
   expect(Object.keys(decode(splitMessages(log)[0], log)).sort()).toEqual(["beginString", "fields", "label", "number", "supported"]);

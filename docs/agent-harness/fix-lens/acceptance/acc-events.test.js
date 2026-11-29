@@ -19,13 +19,6 @@ const er = (extra, v = "FIX.4.4") => m("8", [[37, "O1"], [11, "C1"], [17, "E1"],
 const kindOf = (text) => executionKind(splitMessages(text)[0]);
 const events = (...msgs) => { const r = analyse(msgs.join("\n")); expect(r.errors).toEqual([]); return r.timeline; };
 
-test("event keys include origClOrdId and execRefId", () => {
-  const [e] = events(m("0"));
-  expect(Object.keys(e).sort()).toEqual(["clOrdId", "detail", "execRefId", "kind", "name", "number", "orderId",
-    "origClOrdId", "sendingTime", "sender", "seqNum", "target"].sort());
-  expect([e.origClOrdId, e.execRefId, e.kind]).toEqual([null, null, "session"]);
-});
-
 test("CancelRequest, ReplaceRequest and CancelReject are order events with their ids", () => {
   const evs = events(m("F", [[11, "C2"], [41, "C1"], [37, "O1"]]), m("G", [[11, "C3"], [41, "C2"]]), m("9", [[11, "C3"], [41, "C2"], [37, "NONE"]]));
   expect(evs.map((e) => [e.name, e.kind])).toEqual([["CancelRequest", "order"], ["ReplaceRequest", "order"], ["CancelReject", "order"]]);
