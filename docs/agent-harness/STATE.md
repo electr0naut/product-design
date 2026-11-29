@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T20:13:53+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T20:15:53+0100. Host-only copy: `state.json`.
 Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 
 ## What changed
-- hold: expected hidden tests not passing: acc-reader-page.test.js 19 of 20 after FXL-45
-- finished: FXL-45
-- holds now: accept FXL-45 (expected hidden tests not passing: acc-reader-page.test.js 19 of 20 after FXL-45)
+- decision applied D-20261129-19: refreshed the fix-lens copies from 30a89a60d50c: design sha256 0d9f20caec72, 45 hidden test files [commit 202cd0f95578, 2026-11-29T19:15:17+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
