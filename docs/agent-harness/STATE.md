@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-11-29T18:45:13+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T19:20:29+0100. Host-only copy: `state.json`.
 Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 
 ## What changed
-- decision applied D-20261129-16: loaded 4 ticket(s) from c4acccb64d23. FXL-43: triage t_fede91e1, gate t_dd2346d8, triage waits on accept FXL-42. FXL-44: triage t_13e35dd5, gate t_dc176ef0, triage waits on accept FXL-43. FXL-45: triage t_2b22c385, gate t_d3866e95, triage waits on accept FXL-44. FXL-46: triage t_cee6f23b, gate t_9e1883fc, triage waits on accept FXL-45 [commit 45ade6416daa, 2026-11-29T17:42:31+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-43
+- finished: FXL-43
+- holds now: accept FXL-43 (hidden regression after FXL-43)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -43,7 +45,7 @@ Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 - **FXL-40** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-41** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-42** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-43** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-43** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-44** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-45** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-46** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -52,10 +54,10 @@ Kit: `fb5f0b5a42907100b5e690c10cbf6a40a444de5b`
 - none
 
 ## Holds
-- none
+- accept FXL-43 (hidden regression after FXL-43)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-42', 'enabled': True, 'passed': 543, 'total': 543, 'regressions': [], 'trusted_main': '39255c49a537bb18759f9880745d22278ee3cdcc'}
+{'ticket': 'FXL-43', 'enabled': True, 'passed': 563, 'total': 606, 'regressions': ['test/acc-filters.test.js > FILTERS is the five filters, in order', "test/acc-repeats.test.js > a repeat stays in its order's group, and a list without repeats keys is summed as before"], 'trusted_main': 'b1b4366149b760fa4f4909e4723fb09c4c231ebe'}
 
 ## Profiles
 | profile | default | fallbacks |
