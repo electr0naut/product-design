@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T15:06:09+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T15:38:24+0100. Host-only copy: `state.json`.
 Kit: `eafc47024eeebed89de86ad6d1a6d35c05447a3f`
 
 ## What changed
-- finished: FXL-39
+- finished: FXL-40
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -40,7 +40,7 @@ Kit: `eafc47024eeebed89de86ad6d1a6d35c05447a3f`
 - **FXL-37** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-38** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-39** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-40** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-40** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -49,7 +49,7 @@ Kit: `eafc47024eeebed89de86ad6d1a6d35c05447a3f`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-39', 'enabled': True, 'passed': 496, 'total': 543, 'regressions': [], 'trusted_main': '6bfb1c4328ab18b055d18576ab50e8b55c433791'}
+{'ticket': 'FXL-40', 'enabled': True, 'passed': 513, 'total': 543, 'regressions': [], 'trusted_main': '972bfc7ce4afa69b72d2fecd58973dab4af9546d'}
 
 ## Profiles
 | profile | default | fallbacks |
