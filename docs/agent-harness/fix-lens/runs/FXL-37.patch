@@ -1,0 +1,228 @@
+From cb0e293c70ba052e315f59207f12b30856ef6fe6 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 07:37:53 +0100
+Subject: [PATCH] FXL-37 Render repeating groups on message cards
+
+---
+ src/render.js       |  13 ++++-
+ styles.css          |  13 +++++
+ test/render.test.js | 120 ++++++++++++++++++++++++++++++++++++++++++++
+ test/styles.test.js |  22 ++++++++
+ 4 files changed, 167 insertions(+), 1 deletion(-)
+
+diff --git a/src/render.js b/src/render.js
+index c6ae1ff..d996b11 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -219,6 +219,8 @@ function renderTimeline(section, events, handlers) {
+   }
+ }
+ 
++const GROUP_DEPTH_CLASSES = ['depth-1', 'depth-2', 'depth-3', 'depth-4'];
++
+ function renderCard(section, message, handlers) {
+   const card = add(section, 'article', 'card');
+   const head = add(card, 'header', 'card-head');
+@@ -244,7 +246,16 @@ function renderCard(section, message, handlers) {
+   const body = add(fields, 'tbody');
+   for (const [index, field] of message.fields.entries()) {
+     const row = flagged.has(index) ? add(body, 'tr', 'flagged') : add(body, 'tr');
+-    add(row, 'td', null, field.tag);
++    const group = message.groups?.[index];
++    const tagCell = add(row, 'td');
++    if (group?.depth > 0) {
++      const depthIndex = Math.min(group.depth, GROUP_DEPTH_CLASSES.length) - 1;
++      const starts = group.starts === true;
++      row.classList.toggle(GROUP_DEPTH_CLASSES[depthIndex], true);
++      row.classList.toggle('entry-start', starts);
++      if (starts) add(tagCell, 'span', 'entry-num', group.entry);
++    }
++    tagCell.append(document.createTextNode(field.tag));
+     add(row, 'td', null, message.supported === false ? '' : field.name);
+     if ([11, 37, 41].includes(field.tag) && canPickOrder(field.tag, field.value)) {
+       const cell = add(row, 'td');
+diff --git a/styles.css b/styles.css
+index 52b6618..5c3bfbc 100644
+--- a/styles.css
++++ b/styles.css
+@@ -173,6 +173,19 @@ button {
+ .fields tr.flagged { background: var(--warn-bg); color: var(--warn); }
+ .fields { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: .7rem; font-size: .875rem; }
+ .fields th, .fields td { padding: .4rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
++.fields tr.depth-1 > td:first-child { padding-left: .75rem; }
++.fields tr.depth-2 > td:first-child { padding-left: 1.1rem; }
++.fields tr.depth-3 > td:first-child { padding-left: 1.45rem; }
++.fields tr.depth-4 > td:first-child { padding-left: 1.8rem; }
++.entry-num {
++  display: inline-block;
++  margin-inline-end: .3rem;
++  padding: 0 .25rem;
++  border-radius: .25rem;
++  background: var(--accent);
++  color: var(--accent-ink);
++  font-size: .75rem;
++}
+ .fields th { background: var(--soft); }
+ .fields th:first-child { width: 12%; }
+ .fields th:nth-child(3) { width: 35%; }
+diff --git a/test/render.test.js b/test/render.test.js
+index 2e2b755..951373c 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -1238,3 +1238,123 @@ test('test_render_findings_filter_with_clean_log_shows_no_matches', () => {
+   expect(all('#decode .warning, #decode .error-text')).toEqual([]);
+   expect(findingsStat()).toBe('0 with findings');
+ });
++
++const partyFields = [[453, 2], [448, 'P1'], [447, 'D'], [448, 'P2'], [447, 'D']];
++const decodedRows = () => all('#decode table.fields tbody tr');
++const groupClasses = row => [...row.classList].filter(name => name.startsWith('depth-') || name === 'entry-start').sort();
++
++function expectTagPrefix(cell, tag, entry) {
++  expect(cell.children).toHaveLength(entry == null ? 0 : 1);
++  expect(cell.childNodes).toHaveLength(entry == null ? 1 : 2);
++  if (entry != null) {
++    expect(cell.firstChild.matches('span.entry-num')).toBe(true);
++    expect(cell.firstChild.textContent).toBe(String(entry));
++  }
++  expect(cell.lastChild.nodeType).toBe(Node.TEXT_NODE);
++  expect(cell.lastChild.textContent).toBe(String(tag));
++}
++
++test('test_render_supplied_group_metadata_drives_field_classes', () => {
++  const result = analyse(fix('0', [112, 'PING']));
++  const message = result.decoded[0];
++  message.groups = message.fields.map(({ tag }) => tag === 112
++    ? { depth: 3, entry: 4, starts: true }
++    : { depth: 0, entry: null, starts: false });
++  render(result, {}, {});
++  const row = decodedRows()[message.fields.findIndex(field => field.tag === 112)];
++  expect(groupClasses(row)).toEqual(['depth-3', 'entry-start']);
++  expectTagPrefix(row.cells[0], 112, 4);
++});
++
++test('test_render_two_party_entries_preserve_rows_and_mark_group_depth', () => {
++  const result = analyse(order('D', 'GROUP', ...partyFields, [55, 'XYZ']));
++  render(result);
++  const { fields } = result.decoded[0];
++  const rendered = decodedRows();
++  expect(rendered).toHaveLength(fields.length);
++  expect(rendered.map(row => row.cells.length)).toEqual(fields.map(() => 4));
++  expect(rendered.map(row => [...row.cells].slice(1).map(cell => cell.textContent)))
++    .toEqual(fields.map(field => [field.name ?? '', field.value, field.enumName ?? '']));
++  expect(rendered.map(row => row.cells[0].lastChild.textContent)).toEqual(fields.map(field => String(field.tag)));
++  expect(rendered.map(groupClasses)).toEqual(fields.map(({ tag }) => {
++    if (tag === 448) return ['depth-1', 'entry-start'];
++    if (tag === 447) return ['depth-1'];
++    return [];
++  }));
++});
++
++test('test_render_party_entry_start_prefixes_tag_with_one_number_span', () => {
++  const result = analyse(order('D', 'GROUP', ...partyFields));
++  render(result);
++  let entry = 0;
++  decodedRows().forEach((row, index) => {
++    const { tag } = result.decoded[0].fields[index];
++    expectTagPrefix(row.cells[0], tag, tag === 448 ? ++entry : null);
++  });
++  expect(entry).toBe(2);
++});
++
++test('test_render_nested_party_entries_use_second_depth_and_local_numbers', () => {
++  // The literal ticket sequence has three nested fields; 803=2 supplies a fourth.
++  for (const tail of [[], [[803, 2]]]) {
++    const result = analyse(order('D', 'GROUP', [453, 2], [448, 'P1'], [447, 'D'],
++      [802, 2], [523, 'S1'], [803, 1], [523, 'S2'], ...tail, [448, 'P2'], [447, 'D']));
++    render(result);
++    const root = result.decoded[0].fields.findIndex(field => field.tag === 802);
++    const expected = [
++      [802, ['depth-1'], null],
++      [523, ['depth-2', 'entry-start'], 1],
++      [803, ['depth-2'], null],
++      [523, ['depth-2', 'entry-start'], 2],
++      ...tail.map(() => [803, ['depth-2'], null]),
++      [448, ['depth-1', 'entry-start'], 2],
++    ];
++    const rendered = decodedRows();
++    expected.forEach(([tag, classes, entry], offset) => {
++      const row = rendered[root + offset];
++      expect(groupClasses(row)).toEqual(classes);
++      expectTagPrefix(row.cells[0], tag, entry);
++    });
++  }
++});
++
++test('test_render_depths_above_four_use_only_depth_four', () => {
++  const result = analyse(fix('0', [112, 'PING']));
++  const message = result.decoded[0];
++  expect(message.fields.length).toBeGreaterThanOrEqual(7);
++  message.groups = message.fields.map((_, index) => ({
++    depth: index <= 6 ? index : 0, entry: 1, starts: index === 0,
++  }));
++  render(result);
++  const expected = [[], ['depth-1'], ['depth-2'], ['depth-3'], ['depth-4'], ['depth-4'], ['depth-4']];
++  expect(decodedRows().map(groupClasses)).toEqual(message.fields.map((_, index) => expected[index] ?? []));
++  expectTagPrefix(decodedRows()[0].cells[0], message.fields[0].tag, null);
++});
++
++test('test_render_finding_inside_group_keeps_depth_and_flagged', () => {
++  const result = analyse(order('D', 'GROUP', [453, 1], [448, 'P1'], [447, '?']));
++  const message = result.decoded[0];
++  const index = message.fields.findIndex(field => field.tag === 447);
++  expect(message.findings.some(finding => finding.index === index)).toBe(true);
++  render(result);
++  const row = decodedRows()[index];
++  expect(row.classList.contains('flagged')).toBe(true);
++  expect(groupClasses(row)).toEqual(['depth-1']);
++});
++
++test('test_render_messages_without_group_layout_have_plain_rows', () => {
++  const grouped = analyse(order('D', 'GROUP', ...partyFields));
++  render(grouped);
++  const withLayout = all('#decode .entry-num').map(node => node.textContent);
++  delete grouped.decoded[0].groups;
++  const heartbeat = analyse(fix('0'));
++  const legacy = analyse(buildMessage([[8, 'FIX.4.1'], [35, 'D'], [49, 'A'], [56, 'B'], ...partyFields]));
++  for (const result of [grouped, heartbeat, legacy]) {
++    render(result);
++    const { fields } = result.decoded[0];
++    expect(decodedRows().map(groupClasses)).toEqual(fields.map(() => []));
++    expect(all('#decode .entry-num')).toHaveLength(0);
++    expect(decodedRows().map(row => row.cells[0].textContent)).toEqual(fields.map(field => String(field.tag)));
++  }
++  expect(withLayout).toEqual(['1', '2']);
++});
+diff --git a/test/styles.test.js b/test/styles.test.js
+index f8bf510..aeb8359 100644
+--- a/test/styles.test.js
++++ b/test/styles.test.js
+@@ -141,3 +141,25 @@ test('test_styles_pager_controls_wrap_and_use_existing_theme_tokens', () => {
+     }
+   }
+ });
++
++test('test_styles_group_depths_indent_only_first_cells_progressively', () => {
++  let previous = Number.parseFloat(styleFor('.fields td').get('padding'));
++  for (const depth of [1, 2, 3, 4]) {
++    const selector = `.fields tr.depth-${depth} > td:first-child`;
++    const padding = styleFor(selector).get('padding-left');
++    expect(padding ?? '', selector).toMatch(/^(?:\d*\.)?\d+rem$/);
++    const indent = Number.parseFloat(padding);
++    expect(indent, selector).toBeGreaterThan(previous);
++    previous = indent;
++  }
++});
++
++test('test_styles_entry_numbers_use_existing_theme_colours', () => {
++  const badge = styleFor('.entry-num');
++  expect(badge.get('background')).toBe('var(--accent)');
++  expect(badge.get('color')).toBe('var(--accent-ink)');
++  for (const theme of [':root', ':root:not(.theme-light)', ':root.theme-dark']) {
++    expect(styleFor(theme).has('--accent'), theme).toBe(true);
++    expect(styleFor(theme).has('--accent-ink'), theme).toBe(true);
++  }
++});
+-- 
+2.43.0
+
