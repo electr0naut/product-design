@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T02:00:45+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T02:25:33+0100. Host-only copy: `state.json`.
 Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 
 ## What changed
-- decision applied D-20261129-2: released accept FXL-28 (t_1a0260dc), held for: expected hidden tests not passing: acc-values.test.js 13 of 15 [commit 2b040f50b6ff, 2026-11-29T00:59:55+00:00, signature: by a listed key]
-- holds now: none
+- finished: FXL-29
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -30,8 +29,8 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - **FXL-26** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-27** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-28** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-29** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
-- **FXL-30** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-29** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-30** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 - **FXL-31** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-32** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
@@ -42,7 +41,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-28', 'enabled': True, 'passed': 304, 'total': 357, 'regressions': [], 'trusted_main': '0c9eed9ac9f5c9d09e8a52b6aed6e8c47fc188b4'}
+{'ticket': 'FXL-29', 'enabled': True, 'passed': 343, 'total': 357, 'regressions': [], 'trusted_main': '334dbc9e8ba1094195a50eac1b8123e0411d0bef'}
 
 ## Profiles
 | profile | default | fallbacks |
