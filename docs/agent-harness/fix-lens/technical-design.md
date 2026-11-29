@@ -1025,8 +1025,11 @@ For each ResendRequest (35=2) that is not a repeat, on session S in direction d:
   not an integer of 0 or more, or 16 is above 0 and below 7, the event's detail is `the range asked cannot be
   read` and nothing is matched.
 - **To the latest.** `end` 0, and `end` 999999 when BeginString is `FIX.4.2`, mean "to the latest". Then `to`
-  is the highest number the other direction carries anywhere in the log on a message without 43=Y, since its
-  last return to 1 before the request; or `begin` when that is lower. Otherwise `to = end`.
+  is the highest number the other direction carried before the request on a message without 43=Y, since its
+  last return to 1 before the request; or `begin` when that is lower. Otherwise `to = end`. (Corrected on
+  2026-11-29 from "anywhere in the log", which called the normal traffic after a request "not answered". A
+  FIX engine answers such a request up to the last number it had sent when the request arrived. Ubay
+  Gonzalez, 2026-11-29: "the pending questions, research the answer to the best of your ability".)
 - **Answers:** the messages of the other direction of S that stand after the request in the log, up to that
   direction's next return to 1:
   - one with 43=Y, not a SequenceReset, whose number is in `begin..to`: that number was **resent**;

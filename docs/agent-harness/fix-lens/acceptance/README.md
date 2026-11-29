@@ -309,9 +309,9 @@ lines are identical copies unless a test repeats a line on purpose.
 pair's text sits in a `span.pair-text` inside `p.pair-rule`; FXL-39 already marks a resent message on its
 events, FXL-40 adds identical copies and `repeats` on decoded messages; the banner changes with FXL-42.
 
-**Open with the owner:** `acc-resend.test.js` reads "to the latest" as the highest number the other side
-had sent before the request. Design section 28 says "anywhere in the log", which would call normal traffic
-after the request "not answered". FXL-41 and FXL-42 are not loaded until Ubay decides.
+**"To the latest":** `acc-resend.test.js` reads it as the highest number the other side had sent before the
+request. Design section 28 said "anywhere in the log" and was corrected on 2026-11-29, on Ubay's instruction
+to settle the question by research: a FIX engine answers an open-ended request up to its last sent number.
 
 **Retired** (decision D-20261129-10), each replaced:
 - `acc-analyse.test.js > result keys` and `acc-group-findings.test.js > analyse() adds groups to each
