@@ -1,5 +1,8 @@
 # FIX Lens - Technical Design
 
+**Sections 25 to 32 (theme C, sessions: US-014 to US-016) are a draft of 2026-11-29 and are NOT approved.**
+No ticket is written from them until Ubay Gonzalez approves them.
+
 **Version:** 2.0-E, for PRD v2.0. **Sections 17 to 24 were approved by Ubay Gonzalez on 2026-11-28
 ("design E approved").** They cover the first theme of phase 2, field-level validation (US-011, US-012,
 US-013), and were written on 2026-11-28 after he approved PRD v2.0 ("v2.0 approved, start phase 2"). Sessions
@@ -898,3 +901,277 @@ Section 19 (groups) is step 2 and gets its tickets after step 1 has landed.
 | A venue's own tag inside a group entry | Stays in the entry and does not end the group |
 | A fill with a price that is not a number | Left out whole, and counted in the left-out note |
 | Where the count of findings stands | In the summary strip, as its own element, so the five existing figures keep their places |
+
+## 25. Sessions (US-014) (v2.0, theme C; draft, not approved)
+
+`src/sessions.js` is pure. It runs on every valid message, whatever its version. A missing or empty 49, 50,
+56, 57, 142 or 143 is the empty string.
+
+**Words.**
+- The **pair** of a message is its BeginString and its two CompIDs (49 and 56) without regard to direction:
+  `A` to `B` and `B` to `A` are one pair; `FIX.4.2` and `FIX.4.4` between the same CompIDs are two.
+- An **end** is `{ compId, subId, locationId }`. The sender's end of a message is (49, 50, 142); the target's
+  end is (56, 57, 143).
+- The **full ends** of a message are its two ends without regard to direction.
+
+**The rule of a pair (AC-075)** is `comp` (one session for the pair) or `sub` (one session for each different
+full ends). It is settled per pair, in this order:
+
+1. **Chosen:** the technician chose a rule for this pair (section 30). Basis `chosen`.
+2. **One shape:** every message of the pair has the same full ends. Rule `comp`, basis `single`. There is
+   nothing to decide and the page shows no control.
+3. **Logons:** the pair has at least one Logon (35=A). Rule `sub` when two of its Logons have different full
+   ends, otherwise `comp`. Basis `logons`.
+4. **Sequence numbers:** the pair has no Logon. Count the **breaks** under each reading. A break is, within
+   one direction of one session, a message with a numeric 34 and without 43=Y whose number is not the number
+   of the one before it (of the same kind) plus one. Rule `sub` when reading by full ends gives fewer breaks
+   than reading by CompID alone, otherwise `comp`. Basis `sequence`, and the two counts are kept.
+
+**The text the page shows for a pair** (`text`):
+- `logons`, `sub`: `Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.`
+- `logons`, `comp`: `The Logons of this pair carry the same SubIDs and LocationIDs, so it is one session.`
+- `sequence`: `No Logon for this pair. Read as one session its sequence numbers break N times; read by SubID
+  and LocationID, M times.` then ` So each is its own session.` or ` So it is one session.`
+- `chosen`: `You chose to separate this pair by SubID and LocationID.` or `You chose to read this pair as one
+  session.`
+
+**Sessions.** A session is a pair under rule `comp`, or one full ends of a pair under rule `sub`. Sessions are
+numbered from 1 in order of first appearance. Each has two ends, `a` and `b`: `a` is the sender's end of its
+first message. Under `comp` the `subId` and `locationId` of both ends are empty strings. A message's
+**direction** is `ab` when its sender is `a`, otherwise `ba`. When both CompIDs are equal and the rule is
+`comp`, every message is `ab`.
+
+**Data.**
+- **PairRule:** `{ key, beginString, compIds: [x, y], rule, basis, breaks: { comp, sub } | null, text }`.
+  `compIds` is in order of first appearance. `key` is `JSON.stringify([beginString, ...the two CompIDs
+  sorted])`.
+- **Session:** `{ id, pair, beginString, a, b, count: { ab, ba }, first, last, gaps, tooLow, resends, rejects,
+  restarts, late, cleanEnd, heartbeat }`. `pair` is the PairRule's key. `first` and `last` are the first and
+  the last SendingTime (52) in log order, or null. The counts from `gaps` on are filled by sections 26 to 29
+  and are 0, false or null until their tickets are built.
+- **Analysis** gains `pairs` and `sessions`. Each **DecodedMessage** gains `session` (the id) and `direction`.
+- `sessions(messages, chosen)` returns `{ pairs, sessions, of }`, where `chosen` maps a pair key to `comp` or
+  `sub`, and `of` maps a message number to `{ session, direction }`.
+- `analyse(text, chosen)` takes the chosen rules as a second, optional argument. `reanalyse(result, chosen)`
+  in `src/analyse.js` gives the Analysis for other chosen rules from `result.messages`, without reading the
+  text again; everything from sections 25 to 30 is computed again, the rest is kept.
+
+## 26. Sequence numbers per session (US-015) (v2.0, theme C; draft, not approved)
+
+It changes section 7. `timeline(messages, sessions)` keeps `expected`, and whether a direction has been
+**seen**, per session and direction (AC-077) instead of per (49, 56). It also keeps, per session and
+direction, the **numbers carried**: a map from a MsgSeqNum to the first message that carried it. Step 1
+(a Logon with 141=Y or with number 1 and without 43=Y sets `expected` to 1) stays, and now also empties the
+numbers carried for that direction.
+
+Steps 2 and 3 of section 7 become, for a message with a numeric 34 (`seq`), after step 1:
+
+| Case | Event added before the message's own | What changes |
+|---|---|---|
+| The direction has not been seen | none | `expected = seq + 1`, or section 7's SequenceReset rule |
+| A SequenceReset in Reset mode (35=4 without 123=Y) | none; its `seq` is ignored | NewSeqNo rule below |
+| 43=Y and `seq < expected` | **Resent** (AC-079) | nothing |
+| No 43=Y and `seq < expected` | **SequenceTooLow**, `expected N, received M` (AC-078) | nothing |
+| `seq == expected` | none | the message takes the number, with or without 43=Y (AC-079) |
+| `seq > expected` | **SequenceGap**, `expected N, received M`, also for a GapFill (AC-080) and with 43=Y | the message takes the number |
+
+- **Takes the number:** `expected = seq + 1`; for a SequenceReset, the NewSeqNo rule.
+- **NewSeqNo rule (AC-080):** when 36 is a positive integer above `expected`, `expected = 36`. When it is a
+  positive integer not above it, `expected` does not move and the SequenceReset's own event has the detail
+  `NewSeqNo N is not above the expected M; the expected number does not move`. When 36 is missing or not a
+  positive integer, section 7 applies as before.
+- A SequenceReset that is Resent or SequenceTooLow changes nothing, whatever its 36.
+- **Resent detail:** `repeats #N` when the message is a repeat (section 27), otherwise `number M is not in
+  this log before it`.
+- Every message with a numeric 34 that is not an identical copy (section 27) is entered in the numbers
+  carried, unless its number is already there.
+- All three sequence events have kind `session`. The summary strip's `N sequence gaps` still counts
+  SequenceGap only.
+- **TimelineEvent** gains `session` (the id) and `repeats` (a message number or null, on the message's own
+  event only).
+
+What changes for a log that was read correctly before: nothing, except that a PossDup message whose number
+is the expected one, or above it, now takes the number (it was skipped), and that two sessions between the
+same CompIDs with different SubIDs are no longer read as one.
+
+## 27. Repeats (AC-082) (v2.0, theme C; draft, not approved)
+
+A message **repeats** an earlier message of its own session and direction in two cases, tried in this order:
+
+1. **Identical copy.** Its fields are the same as the earlier message's: the same tags and values in the same
+   order, 10 included. It repeats the first such message. An identical copy takes no part in section 26: it
+   adds no sequence event and changes no number. (A log merged from both sides of a connection holds every
+   message twice; without this rule every second copy would be a SequenceTooLow.)
+2. **Resent.** It has 43=Y, its number is among the numbers carried, and the message that carried it has the
+   same MsgType. It repeats that message.
+
+A PossDup message whose original is not in the log is not a repeat: it is the only copy the log has, so it
+counts as any other message.
+
+Each DecodedMessage gains `repeats`: the number of the message it repeats, or null. What a repeat changes:
+
+- **Orders (section 12):** a repeat stays in its order's group, so it is still shown with its order.
+- **Trading summary (section 13):** a repeat is left out of both steps. It is no order, no fill, no
+  correction and no cancel (FL-08).
+- **The order banner (section 8.2):** terms and state are read from the messages of the group that are not
+  repeats (FL-11).
+- **Timeline:** its own event is kept and carries `repeats`.
+
+## 28. Resend requests (AC-081) (v2.0, theme C; draft, not approved)
+
+For each ResendRequest (35=2) that is not a repeat, on session S in direction d:
+
+- **The range.** `begin` is BeginSeqNo 7 and `end` is EndSeqNo 16. When 7 is not a positive integer, or 16 is
+  not an integer of 0 or more, or 16 is above 0 and below 7, the event's detail is `the range asked cannot be
+  read` and nothing is matched.
+- **To the latest.** `end` 0, and `end` 999999 when BeginString is `FIX.4.2`, mean "to the latest". Then `to`
+  is the highest number the other direction carries anywhere in the log on a message without 43=Y, since its
+  last return to 1 before the request; or `begin` when that is lower. Otherwise `to = end`.
+- **Answers:** the messages of the other direction of S that stand after the request in the log, up to that
+  direction's next return to 1:
+  - one with 43=Y, not a SequenceReset, whose number is in `begin..to`: that number was **resent**;
+  - a GapFill (35=4, 123=Y) whose number `s` is in `begin..to`, with a positive integer 36 above `s`: the
+    numbers `s` to `min(36 - 1, to)` were **gap-filled**.
+  A number that is both counts as resent. Each ResendRequest is matched on its own, so one answer can count
+  for two requests that ask for the same number.
+- **Not answered:** the numbers of `begin..to` that are neither.
+- The event gains `resend: { begin, end, to, resent, gapFilled, unanswered }`. The last three are lists of
+  runs `[from, to]`, ascending and never per number, so a request for a million numbers costs nothing.
+- **Detail:** `asked 5 to 12` (or `asked 5 to the latest (12)`), then, each only when it has numbers,
+  `resent 5-7, 10`, `gap-filled 8-9`, `not answered 11-12`, joined by `; `. A run of one number is written as
+  that number.
+
+Known limit: "the latest" is the latest the log shows. What the other side had really sent by then cannot be
+known from one log.
+
+## 29. Heartbeats, test requests, logouts, restarts and rejects (US-016) (v2.0, theme C; draft, not approved)
+
+Repeats (section 27) take no part in anything in this section.
+
+**Times.** A SendingTime (52) is readable when it is `YYYYMMDD-HH:MM:SS` or `YYYYMMDD-HH:MM:SS.sss` and names
+a real date and time. It is read as UTC.
+
+**Late heartbeats (AC-083).** The interval that applies to a message is HeartBtInt (108) of the last Logon of
+its session, in either direction, at or before it in the log, when that is a positive integer. For two
+consecutive messages of one direction of a session, both with a readable SendingTime and with an interval that
+applies to the second: when the second is not a Logon and its time is more than `interval * 1.2` seconds
+after the first's, a **HeartbeatLate** event is added before the second's own event (after a sequence event,
+when there is one), with the detail `nothing from <sender> between HH:MM:SS and HH:MM:SS; the interval is N s`
+(the times as the page shows them elsewhere). A silence that ends with a Logon is a disconnect, not a late
+heartbeat.
+
+`session.heartbeat` is `{ interval, note }`. `interval` is that of the session's first Logon with a usable 108,
+or null. `note` is null, or the first of these that holds:
+- `No Logon in the log, so late heartbeats are not checked.`
+- `The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.`
+- `N messages have no readable SendingTime (52) and are not checked for late heartbeats.`
+
+**Test requests (AC-084).** A TestRequest (35=1) with a TestReqID 112 that is not empty is answered by the
+first Heartbeat (35=0) after it in the log, in the other direction of its session, with the same 112. The
+TestRequest's event has the detail `answered by #N`, or `not answered in this log`; the Heartbeat's has
+`answers #N`. A TestRequest without 112 has `no TestReqID (112)`.
+
+**Logouts (AC-085).** A Logout's event has its Text 58 as detail when 58 is present. `session.cleanEnd` is
+true when both directions have messages and the last message of each is a Logout.
+
+**Restarts (AC-086).** A Logon is a **reply** when the message before it on its session is a Logon of the
+other direction. A **restart** is a Logon that is not the first message of its session and not a reply. Its
+event has the detail `restart`, then:
+- `; numbers back to 1` when its number is 1 or it has 141=Y; `; numbers continued` when its number is the
+  expected one; otherwise `; numbers went to M, expected N`;
+- `; ResetSeqNumFlag set` when it has 141=Y;
+- `; daily reset` when the numbers went back to 1 and the date of its SendingTime is later than the date of
+  the SendingTime of the message before it on its session (both readable).
+
+When the message before a restart on its session is not a Logout, a **RestartWithoutLogout** event is added
+before the Logon's own event (AC-085), with the detail `the session's last message, #N, was not a Logout`.
+`session.restarts` counts restarts.
+
+**Rejects (AC-087).** A SessionReject (35=3) or BusinessReject (35=j) with a numeric RefSeqNum 45 names the
+message that carries that number in the other direction of its session (the numbers carried, as they stand
+when the reject is read). Its event gains `refNumber` (that message's number, or null) and the detail, joined
+by `; `, each part only when its tag is present:
+- `rejects #N (<the name of that message's own event, or its MsgType>)`, or `rejects number M, which is not
+  in this log`;
+- SessionReject: `tag <371> <the field's name>`, and `reason: <the meaning of 373>`;
+- BusinessReject: `message type <372>`, and `reason: <the meaning of 380>`;
+- the Text 58.
+
+Names and meanings come from the dictionary of the reject's own version, as in the decode. The link is the
+message number in the text; it is not a button (section 32).
+
+**Session counts.** `gaps` counts SequenceGap events, `tooLow` SequenceTooLow, `resends` ResendRequests,
+`rejects` SessionRejects and BusinessRejects, `late` HeartbeatLate events, all over the whole log.
+
+## 30. Sessions on the page (AC-075, AC-076, AC-082) (v2.0, theme C; draft, not approved)
+
+It changes sections 8.2 and 14. `index.html` does not change.
+
+- **The sessions panel** is `div.sessions`, the last element of `#summary`, drawn when the log has at least
+  one session. It does not depend on the filters or on the selected order: its figures are always those of
+  the whole log.
+  - `table.session-table` with the header cells `Session`, `Messages`, `First`, `Last`, `Gaps`, `Too low`,
+    `Resends`, `Rejects`, `Restarts`, `Late` and one row per session.
+  - The first cell holds a `button.session-pick` and a `span.session-version` with the BeginString. The
+    button's text is `<a> ↔ <b>`, an end written as its CompID, then `/<subId>` when not empty, then
+    `@<locationId>` when not empty.
+  - `Messages` is `<count.ab> → · <count.ba> ←`. `First` and `Last` are written as SendingTime is elsewhere,
+    or `–`.
+  - A session with a `heartbeat.note` has, after the table, a `p.note.session-note`: the button's text, `: `
+    and the note. A session whose `cleanEnd` is false gets no note; a clean end is shown by the word `clean`
+    in a `span.session-end` after the button.
+- **The session filter.** `view.filters` gains `session`, a session id or null. `applyFilters` keeps only the
+  messages of that session. Pressing a `button.session-pick` calls `handlers.setFilter("session", id)`, or
+  `handlers.setFilter("session", null)` on the session already chosen; its row has the class `selected`.
+  `Clear filters` and Decode clear it. The log is narrowed while it is set.
+- **The rule of each pair.** For each PairRule whose basis is not `single`: a `p.pair-rule` with the pair's
+  two CompIDs joined by ` ↔ `, `: `, the PairRule's text, and a `button.pair-switch` with the text `Separate
+  by SubID and LocationID` (rule `comp`) or `Read as one session` (rule `sub`). It calls
+  `handlers.setSessionRule(key, rule)` with the other rule. `main.js` keeps the chosen rules in memory, calls
+  `reanalyse`, clears the session filter, the selected order and the page number, and draws again. Decode
+  forgets the chosen rules.
+- **Timeline.** `li.event` gains the class `gap` for SequenceTooLow too, and `warn` for HeartbeatLate and
+  RestartWithoutLogout. An event with `repeats` has a `span.repeat` with the text `repeats #N` before
+  `span.detail`. A TestRequest that was not answered has the class `warn`.
+- **Card.** A message with `repeats` has, right after `header.card-head`, a `p.repeats`: `Repeats message
+  #N.`
+- `render.js` sets no new kind of property and still takes nothing from the log into a class.
+
+## 31. Tickets for theme C (v2.0; draft, not approved)
+
+| Ticket | What | After |
+|---|---|---|
+| FXL-38 | `src/sessions.js`: pairs, rules, sessions; `analyse` gains `pairs`, `sessions`, `session`, `direction`, the chosen rules and `reanalyse` (section 25) |  |
+| FXL-39 | Sequence numbers per session and direction; SequenceTooLow, Resent, the NewSeqNo rule (section 26) | 38 |
+| FXL-40 | Repeats: identical copies and resent messages; the summary and the banner leave them out (section 27) | 39 |
+| FXL-41 | ResendRequests matched to their answers (section 28) | 40 |
+| FXL-42 | The page: sessions panel, session filter, rule switch, repeats on cards and events (section 30) | 41 |
+| FXL-43 | Late heartbeats and test requests (section 29) | 40 |
+| FXL-44 | Logouts, clean end, restarts, RestartWithoutLogout (section 29) | 40 |
+| FXL-45 | Rejects linked to their message (section 29) | 40 |
+| FXL-46 | The page for step 4: `Late`, `Restarts`, notes, clean end, the `warn` class (section 30) | 42 to 45 |
+
+FXL-38 to FXL-42 are step 3 of the PRD; FXL-43 to FXL-46 are step 4. FXL-42 draws the columns of step 4 with
+the zeros section 25 gives them; FXL-46 adds the notes, the clean end and the `warn` class.
+
+## 32. Decisions the PRD left open in theme C (v2.0; draft, not approved)
+
+| Topic | Decision |
+|---|---|
+| The exact test of AC-075 with Logons | Two Logons of the pair with different SubIDs or LocationIDs (either end) separate; one Logon, or Logons that agree, do not |
+| A Logon reply that does not echo the SubIDs of the Logon | Reads as different, so the pair separates; the switch puts it back |
+| The exact test of AC-075 without Logons | Count the breaks in the numbering both ways; separate only when that gives strictly fewer |
+| A PossDup message with a number above the expected one | A SequenceGap, and it takes the number |
+| Is Resent, SequenceTooLow in place of the message's event | No. Like SequenceGap, it is added before the message's own event, which stays |
+| A resent message whose original has another MsgType | Resent, but not a repeat: it counts |
+| A PossDup message whose original is not in the log | Resent, not a repeat: it is the only copy, so it counts |
+| Identical copies in a merged log | The second is a repeat and is not checked for sequence at all |
+| "To the latest" in a ResendRequest | The highest number the log shows from the other side |
+| Two ResendRequests for the same numbers | Each is matched on its own |
+| The silence before a Logon | A disconnect, not a late heartbeat |
+| A Logon answered by a Logon | The reply is not a restart |
+| What the panel's `Resends` counts | ResendRequests, not resent messages |
+| What the panel's `Rejects` counts | SessionRejects and BusinessRejects; a CancelReject is an order event |
+| How a reject is "linked" | By the number of the message in the event's text; no jump, because the card may be on another page |
+| Where the sessions panel stands | At the end of `#summary`, so `index.html` keeps its three sections |
+| Sessions and unsupported versions | Every valid message has a session; only supported versions are in the trading summary, as before |
