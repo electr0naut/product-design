@@ -1,0 +1,7 @@
+{
+  "id": "D-20261129-8",
+  "action": "refresh_copies",
+  "key": "FXL-35",
+  "commit": "34cee85674412f6d822a2a7eb60d7928b3aa37a3",
+  "reason": "v2.0 step 2, repeating groups (PRD v2.0 US-012, approved by Ubay Gonzalez on 2026-11-28, 'v2.0 approved, start phase 2'; design section 19, 'design E approved', the same day; the step approved on 2026-11-29, 'yes to both', in answer to 'Step 2 (repeating groups, design section 19): it needs your approval before I write its tickets'). Three tickets, FXL-35 to FXL-37, and three new hidden files, acc-groups, acc-group-findings and acc-groups-page (48 tests); one hidden test retired by D-20261129-7. No approved document changes. The board is idle: every loaded ticket is finished."
+}
