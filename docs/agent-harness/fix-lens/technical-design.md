@@ -1,7 +1,7 @@
 # FIX Lens - Technical Design
 
-**Sections 25 to 32 (theme C, sessions: US-014 to US-016) are a draft of 2026-11-29 and are NOT approved.**
-No ticket is written from them until Ubay Gonzalez approves them.
+**Sections 25 to 32 (theme C, sessions: US-014 to US-016) were written on 2026-11-29 and approved by Ubay
+Gonzalez the same day ("approved").** Orders (US-017, US-018) still get their sections later.
 
 **Version:** 2.0-E, for PRD v2.0. **Sections 17 to 24 were approved by Ubay Gonzalez on 2026-11-28
 ("design E approved").** They cover the first theme of phase 2, field-level validation (US-011, US-012,
@@ -902,7 +902,7 @@ Section 19 (groups) is step 2 and gets its tickets after step 1 has landed.
 | A fill with a price that is not a number | Left out whole, and counted in the left-out note |
 | Where the count of findings stands | In the summary strip, as its own element, so the five existing figures keep their places |
 
-## 25. Sessions (US-014) (v2.0, theme C; draft, not approved)
+## 25. Sessions (US-014) (v2.0, theme C)
 
 `src/sessions.js` is pure. It runs on every valid message, whatever its version. A missing or empty 49, 50,
 56, 57, 142 or 143 is the empty string.
@@ -956,7 +956,7 @@ first message. Under `comp` the `subId` and `locationId` of both ends are empty 
   in `src/analyse.js` gives the Analysis for other chosen rules from `result.messages`, without reading the
   text again; everything from sections 25 to 30 is computed again, the rest is kept.
 
-## 26. Sequence numbers per session (US-015) (v2.0, theme C; draft, not approved)
+## 26. Sequence numbers per session (US-015) (v2.0, theme C)
 
 It changes section 7. `timeline(messages, sessions)` keeps `expected`, and whether a direction has been
 **seen**, per session and direction (AC-077) instead of per (49, 56). It also keeps, per session and
@@ -994,7 +994,7 @@ What changes for a log that was read correctly before: nothing, except that a Po
 is the expected one, or above it, now takes the number (it was skipped), and that two sessions between the
 same CompIDs with different SubIDs are no longer read as one.
 
-## 27. Repeats (AC-082) (v2.0, theme C; draft, not approved)
+## 27. Repeats (AC-082) (v2.0, theme C)
 
 A message **repeats** an earlier message of its own session and direction in two cases, tried in this order:
 
@@ -1017,7 +1017,7 @@ Each DecodedMessage gains `repeats`: the number of the message it repeats, or nu
   repeats (FL-11).
 - **Timeline:** its own event is kept and carries `repeats`.
 
-## 28. Resend requests (AC-081) (v2.0, theme C; draft, not approved)
+## 28. Resend requests (AC-081) (v2.0, theme C)
 
 For each ResendRequest (35=2) that is not a repeat, on session S in direction d:
 
@@ -1044,7 +1044,7 @@ For each ResendRequest (35=2) that is not a repeat, on session S in direction d:
 Known limit: "the latest" is the latest the log shows. What the other side had really sent by then cannot be
 known from one log.
 
-## 29. Heartbeats, test requests, logouts, restarts and rejects (US-016) (v2.0, theme C; draft, not approved)
+## 29. Heartbeats, test requests, logouts, restarts and rejects (US-016) (v2.0, theme C)
 
 Repeats (section 27) take no part in anything in this section.
 
@@ -1103,7 +1103,7 @@ message number in the text; it is not a button (section 32).
 **Session counts.** `gaps` counts SequenceGap events, `tooLow` SequenceTooLow, `resends` ResendRequests,
 `rejects` SessionRejects and BusinessRejects, `late` HeartbeatLate events, all over the whole log.
 
-## 30. Sessions on the page (AC-075, AC-076, AC-082) (v2.0, theme C; draft, not approved)
+## 30. Sessions on the page (AC-075, AC-076, AC-082) (v2.0, theme C)
 
 It changes sections 8.2 and 14. `index.html` does not change.
 
@@ -1137,7 +1137,7 @@ It changes sections 8.2 and 14. `index.html` does not change.
   #N.`
 - `render.js` sets no new kind of property and still takes nothing from the log into a class.
 
-## 31. Tickets for theme C (v2.0; draft, not approved)
+## 31. Tickets for theme C (v2.0)
 
 | Ticket | What | After |
 |---|---|---|
@@ -1154,7 +1154,7 @@ It changes sections 8.2 and 14. `index.html` does not change.
 FXL-38 to FXL-42 are step 3 of the PRD; FXL-43 to FXL-46 are step 4. FXL-42 draws the columns of step 4 with
 the zeros section 25 gives them; FXL-46 adds the notes, the clean end and the `warn` class.
 
-## 32. Decisions the PRD left open in theme C (v2.0; draft, not approved)
+## 32. Decisions the PRD left open in theme C (v2.0)
 
 | Topic | Decision |
 |---|---|
