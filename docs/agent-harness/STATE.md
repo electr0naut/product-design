@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T04:50:06+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T06:33:18+0100. Host-only copy: `state.json`.
 Kit: `a15aff803993bb39c97808751f5c1ada6610c3ed`
 
 ## What changed
-- decision applied D-20261129-6: mutation rerun of FXL-30 on 334dbc9e8ba1..2d57722377cd: killed 98, survived 30, timeout 7, no tests 0, unrun 0, static (not measured) 0. Raw report in the host records: 001795924185678-mutation-rerun-oaj87f.stryker-report [commit 3390511e6118, 2026-11-29T03:43:18+00:00, signature: by a listed key]
+- decision applied D-20261129-7: retired 1 hidden test(s) from the fix-lens history [commit 34cee8567441, 2026-11-29T05:32:13+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
