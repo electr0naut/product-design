@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-11-29T01:39:13+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T01:57:41+0100. Host-only copy: `state.json`.
 Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 
 ## What changed
-- finished: FXL-27
+- hold: expected hidden tests not passing: acc-values.test.js 13 of 15 after FXL-28
+- finished: FXL-28
+- holds now: accept FXL-28 (expected hidden tests not passing: acc-values.test.js 13 of 15 after FXL-28)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -28,7 +30,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - **FXL-25** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-26** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-27** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-28** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-28** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-29** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-30** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-31** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -38,10 +40,10 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - none
 
 ## Holds
-- none
+- accept FXL-28 (expected hidden tests not passing: acc-values.test.js 13 of 15 after FXL-28)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-27', 'enabled': True, 'passed': 289, 'total': 357, 'regressions': [], 'trusted_main': 'f4fdb2581b555240538b1d81b048a607f929d5b9'}
+{'ticket': 'FXL-28', 'enabled': True, 'passed': 304, 'total': 357, 'regressions': [], 'trusted_main': '0c9eed9ac9f5c9d09e8a52b6aed6e8c47fc188b4'}
 
 ## Profiles
 | profile | default | fallbacks |
