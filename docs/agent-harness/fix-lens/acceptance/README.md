@@ -248,3 +248,41 @@ FXL-32 `acc-findings-page`.
 no card running: record the
 `retire_hidden` decision for the two tests above; refresh the host copy; deploy the kit commit that adds
 the six lines to the table; then load FXL-27 to FXL-32.
+
+## v2.0, step 2 (reviewer, 2026-11-29, for tickets FXL-35 to FXL-37)
+
+Repeating groups (PRD v2.0 US-012, AC-069 to AC-072; design v2.0 section 19; step approved by Ubay Gonzalez
+on 2026-11-29, "yes to both"). Three files, 48 tests:
+
+| File | Ticket | Tests | What it pins |
+|---|---|---|---|
+| `acc-groups.test.js` | FXL-35 | 24 | `readGroups`: the place of every field and the group findings, nesting, header and FIX 4.2 groups, AC-072, speed |
+| `acc-group-findings.test.js` | FXL-36 | 14 | `validate` with groups, the order of rules on one field, `groups` on each decoded message |
+| `acc-groups-page.test.js` | FXL-37 | 10 | Depth classes capped at `depth-4`, `entry-start`, the entry number, flagged rows, `styles.css` |
+
+**Where the expected values come from.** Each place and finding was worked by hand from design section 19
+and the group definitions of the pinned dictionary.
+
+**What the tickets pin that the design leaves open:** `readGroups` returns `{ rows, findings }`; its findings
+include `not_in_message`; an entry's `required_missing` comes after `group_count` and before the value
+finding; a field no level accepts joins the innermost entry, and a group with no entry yet has none;
+`analyse()` puts the rows on each decoded message as `groups`.
+
+**Retired:** `acc-findings.test.js > decode() and analyse() keep their keys; findings are added to each
+decoded message by analyse()` pins the keys of a decoded message, which FXL-36 extends with `groups`. Its
+replacement is in `acc-group-findings.test.js`.
+
+**Checked on the reviewer's build** (the product as landed with FXL-34 plus the reviewer's own step 2 changes,
+in a throwaway container): all 476 hidden tests pass.
+
+- **One ticket at a time.** Adding the reviewer's `src/groups.js`, then `validate.js` and `analyse.js`, then
+  `render.js` and `styles.css` makes exactly that ticket's file pass at each step; no other hidden test fails.
+- **On the product as landed** the two files that import `src/groups.js` cannot load, and 7 of the 10 page
+  tests fail.
+- **Deliberate breaks,** eight single changes to the reviewer's build: a field joining a group that has no
+  entry yet, the count compared as text, no required check when the next entry starts, the depth class not
+  capped, the entry number after the tag, user-defined tags reported, `group_first` and `group_count`
+  swapped: each makes at least one test fail. The eighth, `duplicate_tag` at any depth, changes nothing:
+  in both pinned dictionaries no tag is both a top-level field and a group member of the same message.
+- **Not covered:** the name `group_outside` gives when a tag is a member of two groups of one message, and
+  the look of the indentation.

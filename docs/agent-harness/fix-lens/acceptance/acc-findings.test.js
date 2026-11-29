@@ -75,15 +75,6 @@ test("a finding is rule, tag, index and text, and nothing else", () => {
   expect(Object.keys(f[0]).sort()).toEqual(["index", "rule", "tag", "text"]);
 });
 
-test("decode() and analyse() keep their keys; findings are added to each decoded message by analyse()", () => {
-  const text = fixmsg("FIX.4.4", [[35, "0"], [49, "A"], [56, "B"], [34, "1"], [52, T]]);
-  expect(Object.keys(decode(splitMessages(text)[0], text)).sort()).toEqual(["beginString", "fields", "label", "number", "supported"]);
-  const r = analyse(text);
-  expect(Object.keys(r).sort()).toEqual(["decoded", "errors", "limit", "messages", "ok", "timeline"]);
-  expect(Object.keys(r.decoded[0]).sort()).toEqual(["beginString", "fields", "findings", "label", "number", "supported"]);
-  expect(r.decoded[0].findings).toEqual([]);
-});
-
 test("findings never change validity, the timeline, the orders or the trading summary (AC-063)", () => {
   const order = (extra) => [[35, "D"], [49, "CLI"], [56, "BRK"], [34, "2"], [52, T], [11, "A1"], [55, "ACME"], [54, "1"], [60, T], [38, "100"], [40, "2"], ...extra];
   const fill = (extra) => [[35, "8"], [49, "BRK"], [56, "CLI"], [34, "2"], [52, T], [37, "O1"], [11, "A1"], [17, "E1"], [150, "F"], [39, "2"], [55, "ACME"], [54, "1"],
