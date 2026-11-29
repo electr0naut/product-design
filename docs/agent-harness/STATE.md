@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T07:46:44+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T13:45:03+0100. Host-only copy: `state.json`.
 Kit: `f443f2623c8ba29aa59e4f3b414690476897c962`
 
 ## What changed
-- finished: FXL-37
+- decision applied D-20261129-10: retired 12 hidden test(s) from the fix-lens history [commit 3cacb3ffee6d, 2026-11-29T12:44:38+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
