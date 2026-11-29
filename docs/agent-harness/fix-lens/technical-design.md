@@ -1169,7 +1169,7 @@ the zeros section 25 gives them; FXL-46 adds the notes, the clean end and the `w
 | A resent message whose original has another MsgType | Resent, but not a repeat: it counts |
 | A PossDup message whose original is not in the log | Resent, not a repeat: it is the only copy, so it counts |
 | Identical copies in a merged log | The second is a repeat and is not checked for sequence at all |
-| "To the latest" in a ResendRequest | The highest number the log shows from the other side |
+| "To the latest" in a ResendRequest | The highest number the log shows from the other side before the request (corrected 2026-11-29, section 28) |
 | Two ResendRequests for the same numbers | Each is matched on its own |
 | The silence before a Logon | A disconnect, not a late heartbeat |
 | A Logon answered by a Logon | The reply is not a restart |
