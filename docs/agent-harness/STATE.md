@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T06:47:04+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T06:49:17+0100. Host-only copy: `state.json`.
 Kit: `f443f2623c8ba29aa59e4f3b414690476897c962`
 
 ## What changed
-- decision applied D-20261129-8: refreshed the fix-lens copies from 34cee8567441: design sha256 5a8b2a0fa2af, 35 hidden test files [commit eaa48543db82, 2026-11-29T05:46:28+00:00, signature: by a listed key]
-- kit commit is now f443f2623c8ba29aa59e4f3b414690476897c962
+- decision applied D-20261129-9: loaded 3 ticket(s) from 34cee8567441. FXL-35: triage t_20459cd7, gate t_37a7cb91, triage waits on accept FXL-34. FXL-36: triage t_c94b45d3, gate t_867e8863, triage waits on accept FXL-35. FXL-37: triage t_d1b641cc, gate t_18c66db3, triage waits on accept FXL-36 [commit 796cb2435163, 2026-11-29T05:47:42+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -36,6 +35,9 @@ Kit: `f443f2623c8ba29aa59e4f3b414690476897c962`
 - **FXL-32** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-33** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-34** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-35** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-36** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-37** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - none
