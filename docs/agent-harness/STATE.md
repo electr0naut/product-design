@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-29T03:48:29+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-29T03:58:29+0100. Host-only copy: `state.json`.
 Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 
 ## What changed
-- decision applied D-20261129-3: mutation rerun of FXL-30 on 334dbc9e8ba1..2d57722377cd: the mutation run errored: stryker hit the 300s cap before it wrote a report. Raw report in the host records: none [commit 388b3ed157c5, 2026-11-29T02:41:12+00:00, signature: by a listed key]
-- decision applied D-20261129-4: refreshed the fix-lens copies from bd2c9a7e28f4: design sha256 5a8b2a0fa2af, 32 hidden test files [commit 388b3ed157c5, 2026-11-29T02:41:12+00:00, signature: by a listed key]
-- decision applied D-20261129-5: loaded 2 ticket(s) from bd2c9a7e28f4. FXL-33: triage t_1cf010fd, gate t_a8a3f91f, triage waits on accept FXL-28. FXL-34: triage t_532234c7, gate t_088123b6, triage waits on accept FXL-31, accept FXL-33 [commit 388b3ed157c5, 2026-11-29T02:41:12+00:00, signature: by a listed key]
+- finished: FXL-33
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -36,8 +34,8 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
   - **mutation run errored** (report-only, no result): stryker hit the 300s cap before it wrote a report
 - **FXL-31** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-32** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-33** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
-- **FXL-34** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-33** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-34** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
@@ -46,7 +44,7 @@ Kit: `89e8fda0b112f9e42a3fe7debc1c5ec737592599`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-32', 'enabled': True, 'passed': 420, 'total': 357, 'regressions': [], 'trusted_main': '004c0e6482498381bd100c8791119b2714c10c33'}
+{'ticket': 'FXL-33', 'enabled': True, 'passed': 424, 'total': 361, 'regressions': [], 'trusted_main': '5aedeac27d1548d36be7fe2ca7af649f849fa408'}
 
 ## Profiles
 | profile | default | fallbacks |
