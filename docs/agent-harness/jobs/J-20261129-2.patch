@@ -1,0 +1,243 @@
+diff --git a/src/harness/gatekeeper.py b/src/harness/gatekeeper.py
+index 6b2725f..ba2d2ab 100644
+--- a/src/harness/gatekeeper.py
++++ b/src/harness/gatekeeper.py
+@@ -9,6 +9,7 @@ the report or block it.
+ from __future__ import annotations
+ 
+ import json
++import os
+ import subprocess
+ from pathlib import Path
+ 
+@@ -21,10 +22,13 @@ from .reviewer import (
+     attempts,
+     keep_record,
+     pick_card,
++    read_criteria,
+     read_run_files,
+     save_attempts,
+ )
+ 
++CRITERIA_FILE = "criteria.json"
++
+ 
+ def gates_command(
+     cfg: dict, repo: Path, base: str, head: str, run: Path, branch: str = "", overlay: str = ""
+@@ -39,11 +43,22 @@ def gates_command(
+         branch=branch,
+         overlay=overlay or repos.NO_OVERLAY,
+         implement=run / "implement.json",
+-        acs=run / "readiness.json",
++        acs=run / CRITERIA_FILE,
+         report=run / "gates.json",
+     )
+ 
+ 
++def write_criteria(run: Path, acs: list[dict]) -> None:
++    """The file the gates read their criteria from, written by the host just before they run. The
++    run folder is writable by a worker: a file or a link left under this name is removed, never
++    followed."""
++    path = run / CRITERIA_FILE
++    path.unlink(missing_ok=True)
++    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
++    with os.fdopen(fd, "w") as f:
++        f.write(json.dumps({"acceptance_criteria": acs}, indent=2) + "\n")
++
++
+ def check_ticket_file(run: Path, key: str, root: Path | None) -> None:
+     """The roles read the ticket from the run folder, which a worker can write. A file that is no
+     longer the host's ticket means the plan or the code may answer another text."""
+@@ -84,6 +99,7 @@ def run_gatekeeper_once(runner: Runner) -> str:
+         )
+         runner.attach(repo, head)
+         check_ticket_file(run, key, runner.trusted_root)
++        acs = read_criteria(run, key, runner.trusted_root)
+         if not trusted.has_commit(runner.tr, base):
+             raise RunFileError("base.txt names a commit that is not in the repository")
+         tmain = trusted.trusted_main(runner.tr)
+@@ -94,6 +110,7 @@ def run_gatekeeper_once(runner: Runner) -> str:
+             runner.cfg, repo, base, runner.sha, run, head,
+             str(overlay or runner.kit / repos.NO_OVERLAY),  # absolute: the container's cwd differs
+         )  # fmt: skip  # the validated commit, not the branch name
++        write_criteria(run, acs)
+     except RunFileError as exc:
+         runner.kanban(["block", cid, "--kind", "needs_input", f"gatekeeper runner: {exc}"])
+         return f"blocked {cid}"
+diff --git a/src/harness/gates.py b/src/harness/gates.py
+index 9e2f902..62a84b4 100644
+--- a/src/harness/gates.py
++++ b/src/harness/gates.py
+@@ -384,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
+     ap.add_argument("--head", default="HEAD")
+     ap.add_argument("--branch", help="the head's own branch name when --head is a sha")
+     ap.add_argument("--implement", required=True)
+-    ap.add_argument("--acs", required=True, help="readiness.json from triage (source of truth)")
++    ap.add_argument("--acs", required=True, help="a JSON file with acceptance_criteria: [{id}]")
+     ap.add_argument("--report")
+     ap.add_argument("--overlay", help="a per-repository TOML laid over --config (see repos.py)")
+     args = ap.parse_args(argv)
+@@ -396,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
+         readiness = json.loads(Path(args.acs).read_text())
+         acs = [c["id"] for c in readiness["acceptance_criteria"]]
+         report = run_gates(cfg, Path(args.repo), args.base, args.head, implement, acs, args.branch)
+-    except (HarnessError, OSError, KeyError, ValueError) as exc:
++    except (HarnessError, OSError, KeyError, TypeError, ValueError) as exc:
+         print(f"harness.gates error: {exc}", file=sys.stderr)
+         return 2
+     mutation.keep_output(report["mutation"], Path(args.report).parent if args.report else None)
+diff --git a/src/harness/reviewer.py b/src/harness/reviewer.py
+index b4b8655..bed4c08 100644
+--- a/src/harness/reviewer.py
++++ b/src/harness/reviewer.py
+@@ -402,6 +402,34 @@ def read_run_files(
+     return repo, head, base
+ 
+ 
++def read_criteria(run_dir: Path, key: str, root: Path | None) -> list[dict]:
++    """The acceptance criteria a gate or a review checks the work against, as {id, text} items.
++
++    From the host's own text of the ticket when it has `- ACn:` items: readiness.json is written by
++    triage, a model, in a folder a worker can write. Without them (a fixture run) from
++    readiness.json, whose shape is checked first.
++    """
++    try:
++        own = specs.ticket_criteria(specs.read_ticket(key, root))
++    except specs.SpecInputError:
++        own = []
++    if own:
++        return own
++    try:
++        data = json.loads((run_dir / "readiness.json").read_text())
++    except (OSError, ValueError) as exc:
++        raise RunFileError(f"readiness.json cannot be read: {exc}") from exc
++    acs = data.get("acceptance_criteria") if isinstance(data, dict) else None
++    if not isinstance(acs, list) or not all(
++        isinstance(a, dict) and isinstance(a.get("id"), str) and isinstance(a.get("text"), str)
++        for a in acs
++    ):
++        raise RunFileError(
++            "readiness.json does not give acceptance_criteria as a list of {id, text} objects"
++        )
++    return acs
++
++
+ def load_schema(name: str, code_root: Path = CODE_ROOT) -> dict:
+     return json.loads((code_root / "schemas" / f"{name}.json").read_text())
+ 
+@@ -918,7 +946,7 @@ class Runner:
+         self.attach(self.repo, self.head)
+         if not trusted.has_commit(self.tr, base):
+             raise RunFileError("base.txt names a commit that is not in the repository")
+-        acs = json.loads((run_dir / "readiness.json").read_text())["acceptance_criteria"]
++        acs = read_criteria(run_dir, key, self.trusted_root)
+         criteria = "\n".join(f"{a['id']}: {a['text']}" for a in acs)
+         plan = review_diff(self.tr, base, self.sha, self.cfg)  # raises DiffTooLarge: a block
+         spec_on = bool(self.cfg.get("review", {}).get("spec_pass", False))
+diff --git a/src/harness/specs.py b/src/harness/specs.py
+index 6432abc..59e7298 100644
+--- a/src/harness/specs.py
++++ b/src/harness/specs.py
+@@ -7,6 +7,7 @@ ticket's text next to `labels.json`; the spec documents are copied to host-only
+ from __future__ import annotations
+ 
+ import os
++import re
+ from pathlib import Path
+ 
+ from . import HarnessError, keys, risk
+@@ -52,6 +53,14 @@ def read_ticket(key: str, root: Path | None = None) -> str:
+     return text
+ 
+ 
++def ticket_criteria(text: str) -> list[dict]:
++    """The `- ACn: text` items of a ticket's text, each with its indented continuation lines."""
++    return [
++        {"id": m.group(1), "text": " ".join(m.group(2).split())}
++        for m in re.finditer(r"^- (AC\d+): (.*(?:\n[ \t]+\S.*)*)", text, re.M)
++    ]
++
++
+ def read_spec_docs(paths: list[str], kit: Path) -> list[tuple[str, str]]:
+     """[(path, text)] for each configured spec document. Each must be an absolute host-only path
+     (`~` allowed) outside the kit folder, which the container mounts. Missing or empty: block."""
+diff --git a/tests/test_reviewer.py b/tests/test_reviewer.py
+index 4159dd5..e8f21fe 100644
+--- a/tests/test_reviewer.py
++++ b/tests/test_reviewer.py
+@@ -8,8 +8,14 @@ from pathlib import Path
+ 
+ import pytest
+ 
+-from harness import HarnessError, reviewer, trusted
+-from harness.gatekeeper import failing_fields, gates_command, main_pass, run_gatekeeper_once
++from harness import HarnessError, gates, loader, reviewer, specs, trusted
++from harness.gatekeeper import (
++    failing_fields,
++    gates_command,
++    main_pass,
++    run_gatekeeper_once,
++    write_criteria,
++)
+ from harness.reviewer import (
+     Runner,
+     changed_lines,
+@@ -724,6 +730,58 @@ def test_invalid_run_files_never_claim_the_card(world):
+     assert "repo.txt" in [c for c in k.calls if c[0] == "block"][0][-1]
+ 
+ 
++def record_host_ticket(kit, body):
++    raw = f'+++\nkey = "PRC-1"\ntitle = "t"\nrank = 1\n+++\n{body}\n'
++    specs.record_tickets([loader.parse_ticket_text(raw, "test")], kit.parent / "trusted")
++
++
++def test_ticket_criteria_item_with_continuation_lines_gives_id_and_joined_text():
++    text = (
++        "Acceptance criteria\n- AC0: first line\n  second line\n- AC1: other\n\nAC2: not an item\n"
++    )
++    assert specs.ticket_criteria(text) == [
++        {"id": "AC0", "text": "first line second line"},
++        {"id": "AC1", "text": "other"},
++    ]
++
++
++def test_gatekeeper_malformed_readiness_with_host_ticket_uses_host_criteria(world):
++    kit, _, run, _ = world
++    (run / "readiness.json").write_text(json.dumps({"acceptance_criteria": ["AC0: a"]}))
++    record_host_ticket(kit, "- AC0: a\n  b\n- AC1: c")
++    r, k = gate_runner(world, 0)
++    assert run_gatekeeper_once(r) == "completed t_g"
++    given = json.loads((run / "criteria.json").read_text())["acceptance_criteria"]
++    assert [a["id"] for a in given] == ["AC0", "AC1"]
++
++
++def test_gatekeeper_malformed_readiness_without_host_ticket_blocks_unclaimed(world):
++    (world[2] / "readiness.json").write_text(json.dumps({"acceptance_criteria": ["AC0: a"]}))
++    r, k = gate_runner(world, 0)
++    assert run_gatekeeper_once(r) == "blocked t_g"
++    assert not [c for c in k.calls if c[0] == "claim"]
++    assert "readiness.json" in [c for c in k.calls if c[0] == "block"][0][-1]
++
++
++def test_write_criteria_link_left_in_run_folder_is_not_followed(tmp_path):
++    target = tmp_path / "target"
++    target.write_text("kept")
++    (tmp_path / "criteria.json").symlink_to(target)
++    write_criteria(tmp_path, [{"id": "AC0", "text": "a"}])
++    assert target.read_text() == "kept"
++    assert not (tmp_path / "criteria.json").is_symlink()
++
++
++def test_gates_main_criteria_not_objects_exits_2(tmp_path, capsys):
++    (tmp_path / "c.toml").write_text("")
++    (tmp_path / "i.json").write_text("{}")
++    (tmp_path / "a.json").write_text(json.dumps({"acceptance_criteria": ["AC0"]}))
++    argv = ["--config", "c.toml", "--repo", ".", "--base", "b", "--implement", "i.json"]
++    argv = [str(tmp_path / a) if a.endswith((".toml", ".json")) else a for a in argv]
++    assert gates.main([*argv, "--acs", str(tmp_path / "a.json")]) == 2
++    assert "harness.gates error" in capsys.readouterr().err
++
++
+ def test_stale_base_is_refused(world):
+     kit, repo, run, cfg = world
+     tr = kit.parent / "trusted" / "repo.git"
