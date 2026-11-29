@@ -1,0 +1,7 @@
+{
+  "id": "D-20261129-1",
+  "action": "unblock_once",
+  "key": "FXL-27",
+  "card": "t_18a11514",
+  "reason": "FXL-27-block-t_18a11514-1: the gates stopped on the readiness.json that triage wrote, before running any check. The kit that takes the criteria from the host's ticket is deployed (89e8fda; STATE.md shows it; Ubay: 'done', 2026-11-29, in answer to the request to deploy it); let the gatekeeper card run once on it"
+}
