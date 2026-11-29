@@ -1,0 +1,8 @@
+{
+  "id": "D-20261129-9",
+  "action": "load_tickets",
+  "key": "FXL-35",
+  "tickets": ["FXL-35", "FXL-36", "FXL-37"],
+  "commit": "34cee85674412f6d822a2a7eb60d7928b3aa37a3",
+  "reason": "v2.0 step 2, repeating groups (PRD v2.0 US-012 and design section 19, approved by Ubay Gonzalez on 2026-11-28: 'v2.0 approved, start phase 2'; 'design E approved'; the step approved on 2026-11-29, 'yes to both', in answer to 'Step 2 (repeating groups, design section 19): it needs your approval before I write its tickets'). FXL-35 adds readGroups, FXL-36 makes validate and analyse use it, FXL-37 shows the groups on the card. The copies are refreshed from this commit (D-20261129-8). Each ticket has its expected hidden file in the deployed kit (f443f26; STATE.md shows it; Ubay: 'deployed', 2026-11-29). The board is idle: every loaded ticket is finished."
+}
