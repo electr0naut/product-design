@@ -1,0 +1,7 @@
+{
+  "id": "D-20261129-15",
+  "action": "refresh_copies",
+  "key": "FXL-43",
+  "commit": "c4acccb64d231961ad4b9e7df5e33050d214a02a",
+  "reason": "v2.0 step 3b, readers: FXL-43 to FXL-46 (PRD US-019; design sections 33 to 40, approved by Ubay Gonzalez on 2026-11-29, 'approved fhe readers draft'; section 41, approved by him on 2026-11-29, '1 agree'). The design copy gains sections 33 to 41 and the PRD copy gains US-019. Hidden tests: four new files (acc-facts, acc-core-facts, acc-reader-page, acc-readers) and three changed (acc-sessions, acc-filters, acc-repeats), 44 files in all. The kit is fb5f0b5a42907100b5e690c10cbf6a40a444de5b (STATE.md), which expects these files. The board is idle: every loaded ticket is finished (STATE.md: FXL-42, 543 of 543)."
+}
