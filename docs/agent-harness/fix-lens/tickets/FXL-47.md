@@ -8,6 +8,8 @@ labels = []
 Fifth ticket of theme F, readers (PRD v2.0 US-019, AC-104; technical design v2.0 sections 34, 37 and 42).
 A second reader proves the layers: an order-history export with a header line is read into the same
 records as a FIX log, and the core and the page show it without a change. Nothing changes for a FIX log.
+Section 37 calls its column table a guess and asks for the owner's word before this ticket: Ubay Gonzalez
+said on 2026-11-29 that the guess will do for now ("2 yes for now").
 
 **New `src/readers/delimited.js`.** It exports `delimitedReader`, a reader as FXL-46 defines it:
 - `id` `delimited`, `name` `Order history (delimited)`, `noun` `['row', 'rows']`, `empty`
