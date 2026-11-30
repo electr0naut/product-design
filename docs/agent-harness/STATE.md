@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-30T13:42:56+0100. Host-only copy: `state.json`.
-Kit: `09c4c3f37b0c6fd34cea3203aa7621cb8ff04227`
+Written by the runner at 2026-11-30T15:04:28+0100. Host-only copy: `state.json`.
+Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
 
 ## What changed
-- FXL-47: the wait for Claude ended
-- block: FXL-47 · reviewer
+- kit commit is now e9bda0c3e660491013d305f330b72a94d8ac42a4
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
