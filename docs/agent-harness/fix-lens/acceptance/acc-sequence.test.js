@@ -133,12 +133,13 @@ test("the rule chosen for a pair changes how its numbers are read", () => {
 
 test("a Logon that returns the numbers to 1 also forgets the numbers carried", () => {
   const r = run(hb(1), hb(2), hb(3), m("A", "CLI", "BRK", 1, LOGON), hb(2), hb(3), hb(4), hb(3, DUP), hb(5));
-  expect(told(r)).toEqual([[8, "Resent", "repeats #6"], [8, "Heartbeat", null]]);
+  // the two events of message 4 came with FXL-49 (section 29): a restart with no Logout before it
+  expect(told(r)).toEqual([[4, "RestartWithoutLogout", "the session's last message, #3, was not a Logout"], [4, "Logon", "restart; numbers back to 1"], [8, "Resent", "repeats #6"], [8, "Heartbeat", null]]);
   expect(r.timeline.find((e) => e.number === 8 && e.name === "Heartbeat").repeats).toBe(6);
   // a PossDup Logon numbered 1 does not return them
   const d = run(hb(1), hb(2), hb(3), m("A", "CLI", "BRK", 1, [...LOGON, ...DUP]), hb(4));
-  expect(told(d)).toEqual([[4, "Resent", "number 1 is not in this log before it"]]);
-  expect(d.timeline.map((e) => e.name).join(" ")).toBe("Heartbeat Heartbeat Heartbeat Resent Logon Heartbeat");
+  expect(told(d)).toEqual([[4, "Resent", "number 1 is not in this log before it"], [4, "RestartWithoutLogout", "the session's last message, #3, was not a Logout"], [4, "Logon", "restart; numbers went to 1, expected 4"]]);
+  expect(d.timeline.map((e) => e.name).join(" ")).toBe("Heartbeat Heartbeat Heartbeat Resent RestartWithoutLogout Logon Heartbeat");
 });
 
 test("every event has the same keys, with the id of its session", () => {

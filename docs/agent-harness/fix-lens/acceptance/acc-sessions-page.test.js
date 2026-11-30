@@ -91,7 +91,8 @@ test("the log used here: three sessions, one pair with a rule to show", () => {
 test("the sessions panel is the last element of #summary: a table with one row per session", () => {
   draw(P);
   expect(kids(q("#summary"))).toEqual(["div.stats", "div.trades", "div.filters", "div.sessions"]);
-  expect(kids(q("div.sessions"))).toEqual(["table.session-table", "p.pair-rule"]);
+  // the note came with FXL-51 (section 30): session 3, OTH and BRK, has no Logon
+  expect(kids(q("div.sessions"))).toEqual(["table.session-table", "p.note.session-note", "p.pair-rule"]);
   expect(texts("table.session-table thead th")).toEqual(["Session", "Messages", "First", "Last", "Gaps", "Too low", "Resends", "Rejects", "Restarts", "Late"]);
   expect(sessionRows().length).toBe(3);
   expect(sessionRows().map((tr) => tr.cells.length)).toEqual([10, 10, 10]);

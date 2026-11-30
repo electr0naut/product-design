@@ -399,3 +399,13 @@ line longer than 4,096 characters. The ticket and the design disagreed on that c
 ("A") that the window limits where the header starts and its line is read to the end. The test now expects
 0.9 there and for a header that starts at character 4,095, and 0 for one that starts at 4,096. Same name, so
 nothing is retired. On the landed FXL-47 build all 625 pass.
+
+Step 4 (FXL-48 to FXL-51), written on 2026-11-30: `acc-heartbeats.test.js` (FXL-48),
+`acc-session-end.test.js` (FXL-49), `acc-rejects.test.js` (FXL-50) and `acc-sessions-step4-page.test.js`
+(FXL-51), 82 tests. Two builds made from the tickets alone were run against them: the reference passes
+707 of 707; the second passes 705, differing only on the rule for a Logon with 43=Y, which was added to
+FXL-49 after its brief. Fourteen deliberate breaks of the reference were each caught. Two older tests
+change with step 4 and were corrected here: in `acc-sequence.test.js` the Logon after three heartbeats is
+now a restart with a RestartWithoutLogout (FXL-49), and in `acc-sessions-page.test.js` the panel gains the
+note of the session without a Logon (FXL-51). They hold only once those tickets have landed, so the copies
+are refreshed ticket by ticket.
