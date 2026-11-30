@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T00:50:10+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T00:53:39+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- finished: FXL-55
+- decision applied D-20261130-22: refreshed the fix-lens copies from 9fee75576e5b: design sha256 6d807d5edc81, 53 hidden test files [commit 25afe3a7158a, 2026-11-30T23:51:55+00:00, signature: by a listed key]
+- decision applied D-20261130-23: loaded 1 ticket(s) from 9fee75576e5b. FXL-56: triage t_da288632, gate t_490f5a19, triage waits on accept FXL-55 [commit 25afe3a7158a, 2026-11-30T23:51:55+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -55,6 +56,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - **FXL-52** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-53** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-55** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
+- **FXL-56** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
