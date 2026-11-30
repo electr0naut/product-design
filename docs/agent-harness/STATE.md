@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T00:39:45+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T00:45:17+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- block: FXL-55 · gatekeeper (fix 1)
+- decision applied D-20261130-20: approved test/orders.test.js at 7574ce580931 for FXL-55 [commit d389fe58d6ed, 2026-11-30T23:40:47+00:00, signature: by a listed key]
+- decision applied D-20261130-21: unblocked t_7cdcbcd2 (FXL-55 · gatekeeper (fix 1)) [commit d389fe58d6ed, 2026-11-30T23:40:47+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -54,10 +55,10 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - **FXL-51** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-52** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-53** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-55** (open): gatekeeper: done, gatekeeper (fix 1): blocked, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
+- **FXL-55** (open): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: ready, triage: done
 
 ## Blocks
-- FXL-55 · gatekeeper (fix 1) (`t_7cdcbcd2`), head `7574ce5809311ccc557cc8776fe8c1ea808fc535`: FXL-55: the fix pass edited or deleted tests that exist on base (test/orders.test.js); a person must decide
+- none
 
 ## Holds
 - none
@@ -66,7 +67,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 {'ticket': 'FXL-53', 'enabled': True, 'passed': 717, 'total': 717, 'regressions': [], 'trusted_main': '137f3675a9c1534ca39d955eb2c53c802e5f57d6'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 00:40 +0100: 4 calls, $4.49 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-01 05:40 +0100: 1 calls, $0.96 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
