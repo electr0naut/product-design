@@ -409,3 +409,7 @@ change with step 4 and were corrected here: in `acc-sequence.test.js` the Logon 
 now a restart with a RestartWithoutLogout (FXL-49), and in `acc-sessions-page.test.js` the panel gains the
 note of the session without a Logon (FXL-51). They hold only once those tickets have landed, so the copies
 are refreshed ticket by ticket.
+
+FXL-52 (the 999999 correction of section 28), written on 2026-11-30: `acc-resend-early.test.js`, 3 tests.
+On the reference build of FXL-51 one of them fails (FIX.4.0 and FIX.4.1); with the one-line change it
+passes and all 710 hidden tests pass, in 50 files.

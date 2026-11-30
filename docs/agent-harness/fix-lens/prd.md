@@ -5,6 +5,8 @@
 **Status:** v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 is built; v2.0 is built theme by theme (see the delivery plan), and until a theme's tickets land the page behaves as v1.4 for it. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
 **BRD Status:** Approved by Risk Committee (2026-11-24). Refreshed on 2026-11-27 for the phased plan and the limits of v1.3; that refresh was approved by Ubay Gonzalez.
 
+> **Corrected in v2.0 on 2026-11-30 (AC-081):** EndSeqNo `999999` means "to the latest" in FIX 4.2 and the versions before it, not in FIX 4.2 alone. Approved by Ubay Gonzalez on 2026-11-30 ("approved on all suggestions").
+>
 > **Added to v2.0 on 2026-11-29 (theme F, readers):** the page reads its input through a reader, FIX being one, so that the order story, the trading summary, the filters and the paging can be used for inputs that are not FIX (US-019). Asked for and approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"). It is delivered as step 3b, between steps 3 and 4. For a FIX log nothing the user sees changes except a line that names the reader.
 >
 > **Changes in v2.0 (phase 2):** three themes are added inside the same frame (FIX 4.2 and 4.4, one pasted log within the present limits, a page that runs entirely in the browser). Field-level validation (US-011 to US-013): a message that frames correctly but breaks the specification says where, and repeating groups are shown as groups. Session analysis in depth (US-014 to US-016): sessions told apart correctly, sequence numbers that are too low, resends matched to what came back, heartbeats, disconnects and restarts. Order and execution reconstruction (US-017 and US-018): a state for every order, checked against the quantities of its reports. Two checks are added to the validation: privacy (AC-098) and markup (AC-099). The nine findings of the validation that v1.4 left open (FL-06 to FL-12, FL-14, FL-16) are covered. TR-001, TR-003, TR-005 and TR-006 change.
@@ -313,7 +315,7 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
   its event says so (FL-09). A GapFill whose own MsgSeqNum is above the expected number is itself a gap.
 - AC-081: A ResendRequest (35=2) is matched to its answer: the messages with PossDupFlag=Y and the GapFills
   that follow from the other side, by number, over BeginSeqNo (7) to EndSeqNo (16), where EndSeqNo `0` (and
-  `999999` in FIX 4.2) means "to the latest". The event shows the range asked, which numbers were resent,
+  `999999` in FIX 4.2 and the versions before it) means "to the latest". The event shows the range asked, which numbers were resent,
   which were gap-filled, and which were never answered in the log.
 - AC-082: A resent message (PossDupFlag=Y, with a number already seen on its session) is not a new business
   event: it is not counted as an order (FL-08), not counted as a fill, and does not change an order's state

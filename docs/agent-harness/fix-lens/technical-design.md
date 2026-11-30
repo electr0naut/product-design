@@ -14,6 +14,9 @@ options put to him after FXL-47).**
 written in the singular; a Logon is a reply only to a Logon that is not itself a reply; and a reject writes
 the tag number alone, and the reason as it came, when the dictionary does not know them. Approved by Ubay
 Gonzalez the same day ("approved", to the three readings put to him before FXL-48 to FXL-51).**
+**Two more corrections were approved by Ubay Gonzalez on 2026-11-30 ("approved on all suggestions"): in
+section 29, a restarting Logon marked 43=Y does not take the numbers back to 1, as in section 7; in section
+28, EndSeqNo 999999 means "to the latest" on FIX.4.2 and on the versions before it (built by FXL-52).**
 
 **Sections 25 to 32 (theme C, sessions: US-014 to US-016) were written on 2026-11-29 and approved by Ubay
 Gonzalez the same day ("approved").** Orders (US-017, US-018) still get their sections later.
@@ -1039,7 +1042,9 @@ For each ResendRequest (35=2) that is not a repeat, on session S in direction d:
 - **The range.** `begin` is BeginSeqNo 7 and `end` is EndSeqNo 16. When 7 is not a positive integer, or 16 is
   not an integer of 0 or more, or 16 is above 0 and below 7, the event's detail is `the range asked cannot be
   read` and nothing is matched.
-- **To the latest.** `end` 0, and `end` 999999 when BeginString is `FIX.4.2`, mean "to the latest". Then `to`
+- **To the latest.** `end` 0, and `end` 999999 when BeginString is `FIX.4.0`, `FIX.4.1` or `FIX.4.2`, mean "to the
+  latest" (corrected on 2026-11-30 from `FIX.4.2` alone: engines read 999999 as infinity on FIX.4.2 and
+  every version before it; FXL-52 builds it). Then `to`
   is the highest number the other direction carried before the request on a message without 43=Y, since its
   last return to 1 before the request; or `begin` when that is lower. Otherwise `to = end`. (Corrected on
   2026-11-29 from "anywhere in the log", which called the normal traffic after a request "not answered". A
@@ -1096,7 +1101,8 @@ true when both directions have messages and the last message of each is a Logout
 **Restarts (AC-086).** A Logon is a **reply** when the message before it on its session is a Logon of the
 other direction that is not itself a reply. A **restart** is a Logon that is not the first message of its session and not a reply. Its
 event has the detail `restart`, then:
-- `; numbers back to 1` when its number is 1 or it has 141=Y; `; numbers continued` when its number is the
+- `; numbers back to 1` when it has no 43=Y and its number is 1 or it has 141=Y (the Logons at which
+  section 7 returns the direction to 1); `; numbers continued` when its number is the
   expected one; otherwise `; numbers went to M, expected N`;
 - `; ResetSeqNumFlag set` when it has 141=Y;
 - `; daily reset` when the numbers went back to 1 and the date of its SendingTime is later than the date of
