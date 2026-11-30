@@ -1,12 +1,12 @@
 # FXL-47: BLOCKED for a human
 
-## FXL-47 · gatekeeper (t_e190f924) is blocked (needs_input)
+## FXL-47 · reviewer (t_9f482d3f) is blocked (transient)
 
-Reason: FXL-47: gate report too large for one argument; blocked so the fix 09c4c3f can be deployed
+Reason: reviewer runner failed: claude -p failed: subtype=error_max_budget_usd error=True
 
 Head the latest gates ran on (full sha): `e9848df7523a1b0af79ccad5fd4ff17855369bee`
 
-Host records for this load: gates x2, review x0, approval x0.
+Host records for this load: gates x3, review x0, approval x0.
 
 Fix passes: no fix pass
 
