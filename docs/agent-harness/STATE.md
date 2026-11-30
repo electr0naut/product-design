@@ -1,11 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-11-30T18:09:43+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T18:36:38+0100. Host-only copy: `state.json`.
 Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 
 ## What changed
-- decision applied D-20261130-8: refreshed the fix-lens copies from 1a1084a47d31: design sha256 383b28c67799, 49 hidden test files [commit e247a7dc760e, 2026-11-30T17:07:47+00:00, signature: by a listed key]
-- decision applied D-20261130-9: loaded 1 ticket(s) from 1a1084a47d31. FXL-48: triage t_88b6e603, gate t_fa17c234, triage waits on accept FXL-47 [commit e247a7dc760e, 2026-11-30T17:07:47+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-48
+- finished: FXL-48
+- holds now: accept FXL-48 (hidden regression after FXL-48)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -49,16 +50,16 @@ Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 - **FXL-45** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-46** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-47** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-48** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-48** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-48 (hidden regression after FXL-48)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-47', 'enabled': True, 'passed': 624, 'total': 625, 'regressions': [], 'trusted_main': '883d48d44f20d28d31fba131613752597377e0dd'}
+{'ticket': 'FXL-48', 'enabled': True, 'passed': 665, 'total': 707, 'regressions': ['test/acc-sequence.test.js > a Logon that returns the numbers to 1 also forgets the numbers carried', 'test/acc-sessions-page.test.js > the sessions panel is the last element of #summary: a table with one row per session'], 'trusted_main': '658ea3623d334044faf002c64537c2e22738877d'}
 
 ## Profiles
 | profile | default | fallbacks |
