@@ -1,12 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-11-30T18:36:38+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T18:38:35+0100. Host-only copy: `state.json`.
 Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 
 ## What changed
-- hold: hidden regression after FXL-48
-- finished: FXL-48
-- holds now: accept FXL-48 (hidden regression after FXL-48)
+- decision applied D-20261130-10: released accept FXL-48 (t_fa17c234), held after a hidden regression [commit 774f40db132f, 2026-11-30T17:37:29+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -56,7 +55,7 @@ Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 - none
 
 ## Holds
-- accept FXL-48 (hidden regression after FXL-48)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-48', 'enabled': True, 'passed': 665, 'total': 707, 'regressions': ['test/acc-sequence.test.js > a Logon that returns the numbers to 1 also forgets the numbers carried', 'test/acc-sessions-page.test.js > the sessions panel is the last element of #summary: a table with one row per session'], 'trusted_main': '658ea3623d334044faf002c64537c2e22738877d'}
