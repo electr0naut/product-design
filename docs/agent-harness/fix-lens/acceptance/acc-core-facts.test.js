@@ -25,14 +25,14 @@ test("orderGroups: records are grouped by the identifiers in their order facts",
     rec(4, { ...P, kind: "fill", orderId: "O1" }),
     rec(5, { ...P, kind: "new", clOrdId: "C9" }),
   ]);
-  expect(g).toEqual([{ clOrdIds: ["C1", "C2"], orderIds: ["O1"], numbers: [1, 2, 3, 4] }, { clOrdIds: ["C9"], orderIds: [], numbers: [5] }]);
+  expect(g).toEqual([{ clOrdIds: ["C1", "C2"], orderIds: ["O1"], numbers: [1, 2, 3, 4], sessions: [""] }, { clOrdIds: ["C9"], orderIds: [], numbers: [5], sessions: [""] }]);
   expect(findOrder(g, "O1")).toBe(g[0]);
   expect(findOrder(g, "C1", 5)).toBe(g[1]);
 });
 
 test("orderGroups: a record without order facts, or with no identifier, is in no group", () => {
   const g = orderGroups([rec(1, null), rec(2, { ...P, kind: "other" }), rec(3, { ...P, clOrdId: "" }), rec(4, { ...P, clOrdId: "C1" })]);
-  expect(g).toEqual([{ clOrdIds: ["C1"], orderIds: [], numbers: [4] }]);
+  expect(g).toEqual([{ clOrdIds: ["C1"], orderIds: [], numbers: [4], sessions: [""] }]);
 });
 
 test("orderGroups: a ClOrdID belongs to its client and an OrderID to its executor", () => {
@@ -53,7 +53,7 @@ test("orderGroups: fields are not read, whatever they say", () => {
     { ...rec(2, { ...P, clOrdId: "C2" }), fields },
     { ...rec(3, null), fields },
   ]);
-  expect(g).toEqual([{ clOrdIds: ["C1"], orderIds: [], numbers: [1] }, { clOrdIds: ["C2"], orderIds: [], numbers: [2] }]);
+  expect(g).toEqual([{ clOrdIds: ["C1"], orderIds: [], numbers: [1], sessions: [""] }, { clOrdIds: ["C2"], orderIds: [], numbers: [2], sessions: [""] }]);
 });
 
 const BOOK = [
@@ -158,9 +158,10 @@ test("a FIX log gives the same groups, summary and left-out count when every rec
   ].join("\n"));
   expect(r.errors).toEqual([]);
   const bare = r.decoded.map(({ fields: _, ...rest }) => rest);
+  // The FIX 4.2 messages are another session than the FIX 4.4 ones (design section 25), so C7 is in session 2.
   const groups = orderGroups(bare);
-  expect(groups).toEqual([{ clOrdIds: ["C1", "C2"], orderIds: ["O1"], numbers: [1, 2, 3, 4, 5] },
-    { clOrdIds: ["C7"], orderIds: ["O7"], numbers: [6, 7] }, { clOrdIds: ["C8"], orderIds: [], numbers: [8] }]);
+  expect(groups).toEqual([{ clOrdIds: ["C1", "C2"], orderIds: ["O1"], numbers: [1, 2, 3, 4, 5], sessions: [1] },
+    { clOrdIds: ["C7"], orderIds: ["O7"], numbers: [6, 7], sessions: [2] }, { clOrdIds: ["C8"], orderIds: [], numbers: [8], sessions: [1] }]);
   expect(orderGroups(r.decoded)).toEqual(groups);
   const summary = tradeSummary(bare);
   expect(summary).toEqual({ unmatched: 0, rows: [

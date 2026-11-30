@@ -10,9 +10,11 @@ function fixmsg(begin, fields) {
   const sum = [...new TextEncoder().encode(head + body)].reduce((a, b) => a + b, 0) % 256;
   return (head + body + `10=${String(sum).padStart(3, "0")}${S}`).replaceAll(S, "|");
 }
-// [type, sender, target, ...extra fields]
+// [type, sender, target, ...extra fields]. Each sender counts its own messages, as on a real session, so the pair
+// is read as one session and a report without SubIDs stays with its order (design section 45).
 const log = (...rows) => {
-  const text = rows.map(([type, from, to, ...extra], i) => fixmsg("FIX.4.4", [[35, type], [49, from], [56, to], [34, i + 1], ...extra])).join("\n");
+  const sent = {};
+  const text = rows.map(([type, from, to, ...extra]) => fixmsg("FIX.4.4", [[35, type], [49, from], [56, to], [34, sent[from] = (sent[from] ?? 0) + 1], ...extra])).join("\n");
   const r = analyse(text);
   expect(r.errors).toEqual([]);
   return r.decoded;

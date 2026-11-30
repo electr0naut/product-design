@@ -47,8 +47,8 @@ const SHARED_VALUE = [
 
 test("two clients that use the same ClOrdID have two orders", () => {
   expect(orderGroups(decode(...TWO_CLIENTS))).toEqual([
-    { clOrdIds: ["1"], orderIds: ["O-1"], numbers: [1, 3] },
-    { clOrdIds: ["1"], orderIds: ["O-2"], numbers: [2, 4] },
+    { clOrdIds: ["1"], orderIds: ["O-1"], numbers: [1, 3], sessions: [1] },
+    { clOrdIds: ["1"], orderIds: ["O-2"], numbers: [2, 4], sessions: [2] },
   ]);
 });
 
@@ -65,8 +65,8 @@ test("the Account filter keeps to its own client when ClOrdIDs collide", () => {
 
 test("two venues that use the same OrderID have two orders", () => {
   expect(orderGroups(decode(...TWO_VENUES))).toEqual([
-    { clOrdIds: ["A1"], orderIds: ["1"], numbers: [1, 3] },
-    { clOrdIds: ["B1"], orderIds: ["1"], numbers: [2, 4] },
+    { clOrdIds: ["A1"], orderIds: ["1"], numbers: [1, 3], sessions: [1] },
+    { clOrdIds: ["B1"], orderIds: ["1"], numbers: [2, 4], sessions: [2] },
   ]);
 });
 
@@ -78,7 +78,7 @@ test("an order, its reports, a cancel request and a cancel reject on one session
     m("9", "BRK", "CLI", [11, "C2"], [41, "C1"], [37, "O1"]),
     m("8", "BRK", "CLI", [37, "O1"], [150, "F"]),
   ));
-  expect(g).toEqual([{ clOrdIds: ["C1", "C2"], orderIds: ["O1"], numbers: [1, 2, 3, 4, 5] }]);
+  expect(g).toEqual([{ clOrdIds: ["C1", "C2"], orderIds: ["O1"], numbers: [1, 2, 3, 4, 5], sessions: [1] }]);
 });
 
 test("the client of a report is its TargetCompID, and of any other message its SenderCompID", () => {
@@ -90,8 +90,8 @@ test("the client of a report is its TargetCompID, and of any other message its S
     m("8", "BRK", "CLI", [11, "X"], [37, "R1"], [150, "0"]),
   ));
   expect(g).toEqual([
-    { clOrdIds: ["X"], orderIds: ["R1"], numbers: [1, 4] },
-    { clOrdIds: ["X"], orderIds: ["R1"], numbers: [2, 3] },
+    { clOrdIds: ["X"], orderIds: ["R1"], numbers: [1, 4], sessions: [1] },
+    { clOrdIds: ["X"], orderIds: ["R1"], numbers: [2, 3], sessions: [1] },
   ]);
 });
 
@@ -102,8 +102,8 @@ test("the executing party of a request is its TargetCompID: a cancel request joi
     m("F", "CLI", "OTHER", [11, "C6"], [37, "O1"]),
   ));
   expect(g).toEqual([
-    { clOrdIds: ["C5"], orderIds: ["O1"], numbers: [1, 2] },
-    { clOrdIds: ["C6"], orderIds: ["O1"], numbers: [3] },
+    { clOrdIds: ["C5"], orderIds: ["O1"], numbers: [1, 2], sessions: [1] },
+    { clOrdIds: ["C6"], orderIds: ["O1"], numbers: [3], sessions: [2] },
   ]);
 });
 
@@ -115,13 +115,14 @@ test("a copy of a report sent to a third CompID joins its order through the Orde
     m("8", "BRK2", "CLI", [11, "C7"], [37, "O1"], [17, "E1"], [150, "F"]),
   ));
   expect(g).toEqual([
-    { clOrdIds: ["C1"], orderIds: ["O1"], numbers: [1, 2, 3] },
-    { clOrdIds: ["C7"], orderIds: ["O1"], numbers: [4] },
+    { clOrdIds: ["C1"], orderIds: ["O1"], numbers: [1, 2, 3], sessions: [1, 2] },
+    { clOrdIds: ["C7"], orderIds: ["O1"], numbers: [4], sessions: [3] },
   ]);
 });
 
 test("a missing SenderCompID or TargetCompID is the empty party", () => {
-  // 1 and 2: client "" on both. 3: client A. 4: a report without 56 has client "", so it joins 1 and 2, not 3.
+  // 1 and 2: client "" on both, session 1. 3: client A, session 2. 4: a report without 56 has client "", so it does not
+  // join 3; and it is in session 2, so since FXL-55 it does not join 1 and 2 either.
   const g = orderGroups(decode(
     m("D", null, null, [11, "C1"]),
     m("8", null, null, [11, "C1"], [37, "O1"], [150, "0"]),
@@ -129,8 +130,9 @@ test("a missing SenderCompID or TargetCompID is the empty party", () => {
     m("8", "A", null, [11, "C1"], [37, "O2"], [150, "0"]),
   ));
   expect(g).toEqual([
-    { clOrdIds: ["C1"], orderIds: ["O1", "O2"], numbers: [1, 2, 4] },
-    { clOrdIds: ["C1"], orderIds: [], numbers: [3] },
+    { clOrdIds: ["C1"], orderIds: ["O1"], numbers: [1, 2], sessions: [1] },
+    { clOrdIds: ["C1"], orderIds: [], numbers: [3], sessions: [2] },
+    { clOrdIds: ["C1"], orderIds: ["O2"], numbers: [4], sessions: [2] },
   ]);
 });
 
@@ -211,6 +213,6 @@ test("10,000 messages of 50 clients that all count their orders from 0, in under
   const g = orderGroups(d);
   const ms = performance.now() - t0;
   expect(g.length).toBe(5000);
-  expect(g[4999]).toEqual({ clOrdIds: ["99"], orderIds: ["99"], numbers: [9999, 10000] });
+  expect(g[4999]).toEqual({ clOrdIds: ["99"], orderIds: ["99"], numbers: [9999, 10000], sessions: [50] });
   expect(ms).toBeLessThan(1000);
 });

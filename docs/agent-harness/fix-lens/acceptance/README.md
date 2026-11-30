@@ -417,3 +417,11 @@ passes and all 710 hidden tests pass, in 50 files.
 Theme D (orders, design sections 43 to 51), from 2026-11-30. FXL-53 (exact decimals):
 `acc-decimal.test.js`, 7 tests. All seven fail until FXL-53 lands (the module does not exist) and pass on
 the reference module; the other 710 are untouched, so the suite is 717 tests in 51 files.
+
+FXL-55 (an order belongs to its session, design section 45), written on 2026-11-30 and loaded before
+FXL-54, which it does not depend on: `acc-order-sessions.test.js`, 8 tests, is new. The groups gain
+`sessions`, so the expected groups of `acc-orders`, `acc-parties`, `acc-core-facts` and `acc-delimited`
+gain it too; in `acc-parties` the report without a TargetCompID no longer joins an order of another
+session, and the log of `acc-filters` now counts sequence numbers per sender so its pair is one session.
+On the landed FXL-53 build 25 tests fail; with the reference change all 725 pass, in 52 files. They hold
+only once FXL-55 has landed.

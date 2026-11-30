@@ -210,8 +210,8 @@ test("limits: 10,000 rows are read and 10,001 are refused, with a warning that n
 test("the core groups the rows into orders and sums them, as it does for FIX", () => {
   const r = analyse(FILE);
   expect(orderGroups(r.decoded)).toEqual([
-    { clOrdIds: ["K1", "K2"], orderIds: ["V9"], numbers: [1, 2, 3, 4, 5, 6] },
-    { clOrdIds: ["K7", "K8"], orderIds: ["P3"], numbers: [8, 9, 10, 11, 12] },
+    { clOrdIds: ["K1", "K2"], orderIds: ["V9"], numbers: [1, 2, 3, 4, 5, 6], sessions: [""] },
+    { clOrdIds: ["K7", "K8"], orderIds: ["P3"], numbers: [8, 9, 10, 11, 12], sessions: [""] },
   ]);
   const { rows, unmatched } = tradeSummary(r.decoded);
   expect(unmatched).toBe(0);

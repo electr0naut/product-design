@@ -24,25 +24,25 @@ const log = (...rows) => {
 test("group keys, and grouping by a shared ClOrdID or OrderID", () => {
   const g = orderGroups(log(["D", [11, "C1"]], ["8", [11, "C1"], [37, "O1"], [150, "0"]], ["8", [37, "O1"], [150, "F"]], ["0"]));
   expect(g.length).toBe(1);
-  expect(Object.keys(g[0]).sort()).toEqual(["clOrdIds", "numbers", "orderIds"]);
-  expect(g[0]).toEqual({ clOrdIds: ["C1"], orderIds: ["O1"], numbers: [1, 2, 3] });
+  expect(Object.keys(g[0]).sort()).toEqual(["clOrdIds", "numbers", "orderIds", "sessions"]);
+  expect(g[0]).toEqual({ clOrdIds: ["C1"], orderIds: ["O1"], numbers: [1, 2, 3], sessions: [1] });
 });
 
 test("a cancel/replace chain through OrigClOrdID is one order", () => {
   const g = orderGroups(log(["D", [11, "C1"]], ["G", [11, "C2"], [41, "C1"]], ["8", [11, "C2"], [37, "O1"], [150, "5"]], ["F", [11, "C3"], [41, "C2"]]));
-  expect(g).toEqual([{ clOrdIds: ["C1", "C2", "C3"], orderIds: ["O1"], numbers: [1, 2, 3, 4] }]);
+  expect(g).toEqual([{ clOrdIds: ["C1", "C2", "C3"], orderIds: ["O1"], numbers: [1, 2, 3, 4], sessions: [1] }]);
 });
 
 test("two orders joined by a later message become one group, in order of first appearance", () => {
   const g = orderGroups(log(["D", [11, "A"]], ["D", [11, "B"]], ["8", [11, "A"], [37, "X"], [150, "0"]], ["8", [11, "B"], [37, "X"], [150, "0"]], ["D", [11, "Z"]]));
-  expect(g).toEqual([{ clOrdIds: ["A", "B"], orderIds: ["X"], numbers: [1, 2, 3, 4] }, { clOrdIds: ["Z"], orderIds: [], numbers: [5] }]);
+  expect(g).toEqual([{ clOrdIds: ["A", "B"], orderIds: ["X"], numbers: [1, 2, 3, 4], sessions: [1] }, { clOrdIds: ["Z"], orderIds: [], numbers: [5], sessions: [1] }]);
 });
 
 test("37=NONE is not an identifier, and the comparison is exact", () => {
   const d = log(["9", [11, "K1"], [37, "NONE"]], ["9", [11, "K2"], [37, "NONE"]], ["9", [11, "K3"], [37, "None"]], ["9", [11, "K4"], [37, "None"]]);
   const g = orderGroups(d);
-  expect(g).toEqual([{ clOrdIds: ["K1"], orderIds: [], numbers: [1] }, { clOrdIds: ["K2"], orderIds: [], numbers: [2] },
-    { clOrdIds: ["K3", "K4"], orderIds: ["None"], numbers: [3, 4] }]);
+  expect(g).toEqual([{ clOrdIds: ["K1"], orderIds: [], numbers: [1], sessions: [1] }, { clOrdIds: ["K2"], orderIds: [], numbers: [2], sessions: [1] },
+    { clOrdIds: ["K3", "K4"], orderIds: ["None"], numbers: [3, 4], sessions: [1] }]);
   expect(findOrder(g, "NONE")).toBeNull();
 });
 
