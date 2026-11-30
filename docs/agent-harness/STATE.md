@@ -1,12 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-11-30T15:33:52+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T16:28:44+0100. Host-only copy: `state.json`.
 Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
 
 ## What changed
-- hold: expected hidden tests not passing: acc-delimited.test.js 18 of 19 after FXL-47
-- finished: FXL-47
-- holds now: accept FXL-47 (expected hidden tests not passing: acc-delimited.test.js 18 of 19 after FXL-47)
+- decision applied D-20261130-6: refreshed the fix-lens copies from 1ad578534270: design sha256 846951f6fdc3, 45 hidden test files [commit 81629f1ed8dd, 2026-11-30T15:27:31+00:00, signature: by a listed key]
+- decision applied D-20261130-7: released accept FXL-47 (t_1a47ca94), held for: expected hidden tests not passing: acc-delimited.test.js 18 of 19 [commit 81629f1ed8dd, 2026-11-30T15:27:31+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -55,7 +55,7 @@ Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
 - none
 
 ## Holds
-- accept FXL-47 (expected hidden tests not passing: acc-delimited.test.js 18 of 19 after FXL-47)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-47', 'enabled': True, 'passed': 624, 'total': 625, 'regressions': [], 'trusted_main': '883d48d44f20d28d31fba131613752597377e0dd'}
