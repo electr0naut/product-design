@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-11-30T15:12:04+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T15:33:52+0100. Host-only copy: `state.json`.
 Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
 
 ## What changed
-- decision applied D-20261130-5: unblocked t_9f482d3f (FXL-47 · reviewer) [commit 6f1669ae3bbc, 2026-11-30T14:04:06+00:00, signature: by a listed key]
+- hold: expected hidden tests not passing: acc-delimited.test.js 18 of 19 after FXL-47
+- finished: FXL-47
+- holds now: accept FXL-47 (expected hidden tests not passing: acc-delimited.test.js 18 of 19 after FXL-47)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -47,16 +49,16 @@ Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
 - **FXL-44** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-45** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-46** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-47** (open): gatekeeper: done, gatekeeper (fix 1): todo, implementer: done, implementer (fix 1): ready, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
+- **FXL-47** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-47 (expected hidden tests not passing: acc-delimited.test.js 18 of 19 after FXL-47)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-46', 'enabled': True, 'passed': 606, 'total': 625, 'regressions': [], 'trusted_main': '820386eaa1468de5964ea81458498173cc9845ea'}
+{'ticket': 'FXL-47', 'enabled': True, 'passed': 624, 'total': 625, 'regressions': [], 'trusted_main': '883d48d44f20d28d31fba131613752597377e0dd'}
 
 ## Profiles
 | profile | default | fallbacks |
