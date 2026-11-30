@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-30T11:55:54+0100. Host-only copy: `state.json`.
-Kit: `667848df74c9acb9b49e7c165da7a96272d1ac34`
+Written by the runner at 2026-11-30T13:05:18+0100. Host-only copy: `state.json`.
+Kit: `09c4c3f37b0c6fd34cea3203aa7621cb8ff04227`
 
 ## What changed
-- decision applied D-20261130-1: refreshed the fix-lens copies from f7cbb58eae96: design sha256 142af67c592a, 45 hidden test files [commit 1932d47ff62e, 2026-11-30T10:54:29+00:00, signature: by a listed key]
-- decision applied D-20261130-2: retired 1 hidden test(s) from the fix-lens history [commit 1932d47ff62e, 2026-11-30T10:54:29+00:00, signature: by a listed key]
-- decision applied D-20261130-3: loaded 1 ticket(s) from f7cbb58eae96. FXL-47: triage t_5f6690e8, gate t_1a47ca94, triage waits on accept FXL-46 [commit 1932d47ff62e, 2026-11-30T10:54:29+00:00, signature: by a listed key]
+- block: FXL-47 · gatekeeper
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -49,10 +47,10 @@ Kit: `667848df74c9acb9b49e7c165da7a96272d1ac34`
 - **FXL-44** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-45** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-46** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-47** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-47** (open): gatekeeper: blocked, implementer: done, planner: done, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-47 · gatekeeper (`t_e190f924`), head `e9848df7523a1b0af79ccad5fd4ff17855369bee`: FXL-47: gate report too large for one argument; blocked so the fix 09c4c3f can be deployed
 
 ## Holds
 - none
