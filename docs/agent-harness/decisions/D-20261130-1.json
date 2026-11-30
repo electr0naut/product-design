@@ -1,0 +1,7 @@
+{
+  "id": "D-20261130-1",
+  "action": "refresh_copies",
+  "key": "FXL-47",
+  "commit": "f7cbb58eae963d10c2a654b623e962993ffe4a5e",
+  "reason": "v2.0 step 3b, the delimited reader: FXL-47 (PRD US-019, AC-104; design sections 34, 37 and 42; section 42 approved by Ubay Gonzalez on 2026-11-30, 'approved'). The design copy gains section 42 (sha256 142af67c592a). Hidden tests: 45 files as now; acc-readers.test.js changes one test, renamed, which now expects readers/index to import the two readers. The kit is 667848df74c9acb9b49e7c165da7a96272d1ac34, deployed by Ubay Gonzalez on 2026-11-30 ('deployed'), which expects acc-delimited.test.js and acc-readers.test.js after FXL-47. The board is idle: every loaded ticket is finished (STATE.md: FXL-46, 606 of 625)."
+}
