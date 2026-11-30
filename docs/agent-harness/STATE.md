@@ -1,11 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-11-30T18:56:46+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T19:23:52+0100. Host-only copy: `state.json`.
 Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 
 ## What changed
-- decision applied D-20261130-11: refreshed the fix-lens copies from e2ea69fd6007: design sha256 9fefa3b81067, 50 hidden test files [commit 5ecd8196f417, 2026-11-30T17:54:19+00:00, signature: by a listed key]
-- decision applied D-20261130-12: loaded 3 ticket(s) from e2ea69fd6007. FXL-49: triage t_cda42c30, gate t_7710ff54, triage waits on accept FXL-48. FXL-50: triage t_21a079e6, gate t_3c03066c, triage waits on accept FXL-49. FXL-51: triage t_72034f17, gate t_98b8c88e, triage waits on accept FXL-50 [commit 5ecd8196f417, 2026-11-30T17:54:19+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-49
+- finished: FXL-49
+- holds now: accept FXL-49 (hidden regression after FXL-49)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -50,7 +51,7 @@ Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 - **FXL-46** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-47** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-48** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-49** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-49** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-50** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-51** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
@@ -58,10 +59,10 @@ Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 - none
 
 ## Holds
-- none
+- accept FXL-49 (hidden regression after FXL-49)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-48', 'enabled': True, 'passed': 665, 'total': 707, 'regressions': ['test/acc-sequence.test.js > a Logon that returns the numbers to 1 also forgets the numbers carried', 'test/acc-sessions-page.test.js > the sessions panel is the last element of #summary: a table with one row per session'], 'trusted_main': '658ea3623d334044faf002c64537c2e22738877d'}
+{'ticket': 'FXL-49', 'enabled': True, 'passed': 687, 'total': 710, 'regressions': ['test/acc-sessions-page.test.js > the sessions panel is the last element of #summary: a table with one row per session'], 'trusted_main': '002ea2de28dd24e263049ca32dff1de0bc958592'}
 
 ## Profiles
 | profile | default | fallbacks |
