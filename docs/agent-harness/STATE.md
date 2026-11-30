@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-30T15:04:28+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T15:12:04+0100. Host-only copy: `state.json`.
 Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
 
 ## What changed
-- kit commit is now e9bda0c3e660491013d305f330b72a94d8ac42a4
+- decision applied D-20261130-5: unblocked t_9f482d3f (FXL-47 · reviewer) [commit 6f1669ae3bbc, 2026-11-30T14:04:06+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -47,10 +47,10 @@ Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
 - **FXL-44** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-45** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-46** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-47** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
+- **FXL-47** (open): gatekeeper: done, gatekeeper (fix 1): todo, implementer: done, implementer (fix 1): ready, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
 
 ## Blocks
-- FXL-47 · reviewer (`t_9f482d3f`), head `e9848df7523a1b0af79ccad5fd4ff17855369bee`: reviewer runner failed: claude -p failed: subtype=error_max_budget_usd error=True
+- none
 
 ## Holds
 - none
