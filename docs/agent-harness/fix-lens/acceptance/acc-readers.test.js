@@ -174,9 +174,9 @@ test("the page, from paste to cards: the reader is chosen from the text and name
 const source = (name) => readFileSync(`src/${name}.js`, "utf8");
 const imports = (text) => [...text.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)].map((m) => m[1]);
 
-test("the layers: analyse reaches the readers through readers/index only", () => {
+test("the layers: analyse reaches the readers through readers/index, which imports the two readers", () => {
   expect(imports(source("analyse"))).toEqual(["./readers/index.js"]);
-  expect(imports(source("readers/index"))).toEqual(["./fix.js"]);
+  expect(imports(source("readers/index")).sort()).toEqual(["./delimited.js", "./fix.js"]);
 });
 
 test("the layers: the FIX reader imports the FIX modules and the limits, and nothing of the core or the page", () => {

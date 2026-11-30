@@ -372,3 +372,24 @@ a throwaway container): all 606 hidden tests pass, in 44 files.
   reader that answers 1.
 - **Not covered:** the look of `span.reader`; the delimited reader (FXL-47, not written).
 
+
+## v2.0, step 3b, the delimited reader (reviewer, 2026-11-30, for ticket FXL-47)
+
+The second reader (PRD v2.0 US-019, AC-104; design v2.0 sections 34, 37 and 42; section 42 was approved by
+Ubay Gonzalez on 2026-11-30, "approved"). One new file, 19 tests:
+
+| File | Ticket | Tests | What it pins |
+|---|---|---|---|
+| `acc-delimited.test.js` | FXL-47 | 19 | `delimitedReader`: its place in `READERS`, detection, lines, delimiters and quotes, columns, records, order facts, bad rows, limits, and a pasted export on the page |
+
+**Changed, and the old name retired:** `acc-readers.test.js > the layers: analyse reaches the readers through
+readers/index only` is now `the layers: analyse reaches the readers through readers/index, which imports the
+two readers`. Fails until FXL-47, so `acc-readers.test.js` is expected in full again after FXL-47.
+
+**Checked on the reviewer's build** (the step 3b build plus the reviewer's own delimited reader, in a
+throwaway container): all 625 hidden tests pass, in 45 files. On the build of FXL-46, 605 pass: the 19 of
+`acc-delimited.test.js` and the renamed layers test fail.
+
+- **Deliberate breaks:** 23 single-line breaks of the reviewer's reader; all 23 fail at least one test.
+- **Not covered:** number formats with a decimal comma, time zones, and exports with one line per order
+  (section 42 leaves them for a real file).
