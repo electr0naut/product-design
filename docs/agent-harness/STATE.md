@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-30T16:28:44+0100. Host-only copy: `state.json`.
-Kit: `e9bda0c3e660491013d305f330b72a94d8ac42a4`
+Written by the runner at 2026-11-30T18:08:05+0100. Host-only copy: `state.json`.
+Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 
 ## What changed
-- decision applied D-20261130-6: refreshed the fix-lens copies from 1ad578534270: design sha256 846951f6fdc3, 45 hidden test files [commit 81629f1ed8dd, 2026-11-30T15:27:31+00:00, signature: by a listed key]
-- decision applied D-20261130-7: released accept FXL-47 (t_1a47ca94), held for: expected hidden tests not passing: acc-delimited.test.js 18 of 19 [commit 81629f1ed8dd, 2026-11-30T15:27:31+00:00, signature: by a listed key]
-- holds now: none
+- kit commit is now ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
