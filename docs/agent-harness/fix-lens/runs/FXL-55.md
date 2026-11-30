@@ -1,333 +1,128 @@
-# FXL-55: BLOCKED for a human
+# FXL-55: evidence
 
-## FXL-55 · gatekeeper (fix 1) (t_7cdcbcd2) is blocked (needs_input)
+Patch: `FXL-55.patch` (`git format-patch 137f367..7574ce5` of the trusted repo).
+```
+7574ce5 FXL-55 Order group sessions by first appearance in the log
+a3fe98a FXL-55 Scope client order identifiers by session
+```
 
-Reason: FXL-55: the fix pass edited or deleted tests that exist on base (test/orders.test.js); a person must decide
+## Models and cost (sessions started while this ticket ran)
+| profile | model | provider | sessions | api calls | input tok | output tok | cost USD |
+|---|---|---|---|---|---|---|---|
+| implementer | gpt-6.2-sol | openai-codex | 2 | 36 | 313173 | 14094 | 0.0000 |
+| planner | gpt-6.2-sol | openai-codex | 1 | 15 | 140378 | 5777 | 0.0000 |
+| reviewer | deepseek-flash | deepseek | 2 | 11 | 130312 | 80233 | 0.0693 |
+| scribe | deepseek-flash | deepseek | 1 | 51 | 73314 | 28643 | 0.0399 |
+| triage | qwen3.7-plus | alibaba-token-plan | 1 | 6 | 27879 | 1818 | 0.0000 |
 
-Head the latest gates ran on (full sha): `7574ce5809311ccc557cc8776fe8c1ea808fc535`
+Claude on the review(s): **$4.5403**.
+Claude's usage windows these calls counted against:
+- `five_hour`, resets 2026-12-01 00:40 +0100: 4 calls, $4.49 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected); of that, this ticket: 3 calls, $3.58
+- `five_hour`, resets 2026-12-01 05:40 +0100: 1 calls, $0.96 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected); of that, this ticket: 1 calls, $0.96
 
-Host records for this load: gates x2, review x1, approval x0.
+## Times
+| step | ended (UTC) | took |
+|---|---|---|
+| the ticket could start | 23:20:34 |  |
+| gates run 1 | 23:29:13 | 27 s (mutation 17 s) |
+| review run 1 | 23:34:57 | 339 s |
+| gates run 2 | 23:39:18 | 32 s (mutation 21 s) |
+| gates run 3 | 23:41:40 | 32 s (mutation 21 s) |
+| review run 2 | 23:44:56 | 190 s |
+| approval | 23:44:56 |  |
+| scribe done | 23:49:10 |  |
 
-Fix passes: pass 1 (review)
+Before the first gates run (triage, plan, implementation): 492 s. Whole ticket: 1715 s.
 
-Latest gates: passed True; missing ACs []
+## Tier, gates, mutation
+- Tier: **high** (the diff edits or deletes the existing test test/analyse.test.js); refuter skipped: False
+- Gates: passed **True**; valid tests 5; lint True; pass_to_pass True
+- Mutation (stryker): killed 30, survived 0, timeout 0, no tests 0, unrun 0, static (not measured) 0; incomplete: False; error: None
+- Survivors (up to 12):
+none
+- Host copies the review read: commit `6f3203f60358`, design sha256 `6d807d5edc81`
 
-## Latest review (cost $3.5821, decision {'blocking': ['F1'], 'blocking_unproven': [], 'notes': []})
-- F1 [high, conf 68] src/orders.js:60 `orderGroups` orders each group's `sessions` by the order its messages are replayed (first time a session is seen *within the group*), not by the order the sessions first appear in the log, so a group whose earliest message is not in the lowest-numbered session lists its sessions in the wrong order.
+## Reviews that led to a fix pass
+### review 1 (cost $3.5821, decision {'blocking': ['F1'], 'blocking_unproven': [], 'notes': []})
+- F1 [high, conf 68] src/orders.js:60 `orderGroups` orders each group's `sessions` by the order its messages are replayed (first time a session is seen *within the group*), not by the order the sessions first appear in the log, so a group
 - F1: proven=True (AssertionError: assertion failed) test `test/orders-session-order.test.js > test_order_groups_sessions_follow_first_appearance_in_log`
 
-## To decide this block
 
-base `137f3675a9c1534ca39d955eb2c53c802e5f57d6`, first head `a3fe98ac4c2cbe54b1b3f9f9260c9aa82c97b6ce`, head now `7574ce5809311ccc557cc8776fe8c1ea808fc535`. Base test files the fix pass changed: `test/orders.test.js`.
+## Findings and proofs (final review)
+Findings:
+none
 
-### 1. Failing items of the first gates run
-- none recorded (the fix pass came from the review)
+Proofs:
+none
 
-### 2. The fix pass's diff of those files
-```diff
-diff --git a/test/orders.test.js b/test/orders.test.js
-index ee669c2..7111b6b 100644
---- a/test/orders.test.js
-+++ b/test/orders.test.js
-@@ -428,6 +428,6 @@ test('test_order_groups_drop_copy_orderid_join_preserves_session_appearance_orde
-     scopedMessage('8', 'BRK', 'DROP', [11, 'COPY1'], [37, 'O1']),
-     scopedMessage('8', 'BRK', 'CLI', [11, '1'], [37, 'O1']),
-   )).toStrictEqual([
--    { clOrdIds: ['1', 'COPY1'], orderIds: ['O1'], sessions: [2, 1], numbers: [2, 3, 4, 5] },
-+    { clOrdIds: ['1', 'COPY1'], orderIds: ['O1'], sessions: [1, 2], numbers: [2, 3, 4, 5] },
-   ]);
- });
-```
+Decision: {'blocking': [], 'blocking_unproven': [], 'notes': []}
 
-### 3. The whole ticket's diff of those files
-```diff
-diff --git a/test/orders.test.js b/test/orders.test.js
-index 96af9a6..7111b6b 100644
---- a/test/orders.test.js
-+++ b/test/orders.test.js
-@@ -1,5 +1,5 @@
- import { expect, test } from 'vitest';
--import { analyse } from '../src/analyse.js';
-+import { analyse, reanalyse } from '../src/analyse.js';
- import { findOrder, orderGroups } from '../src/orders.js';
- import { buildMessage } from './helpers/fix.js';
- 
-@@ -16,27 +16,27 @@ function groupsFor(...messages) {
- test('test_order_groups_decoded_log_returns_exact_keys', () => {
-   const text = log(['D', [11, 'A']], ['D', [11, 'B']]);
-   expect(orderGroups(analyse(text).decoded)).toStrictEqual([
--    { clOrdIds: ['A'], orderIds: [], numbers: [1] },
--    { clOrdIds: ['B'], orderIds: [], numbers: [2] },
-+    { clOrdIds: ['A'], orderIds: [], sessions: [1], numbers: [1] },
-+    { clOrdIds: ['B'], orderIds: [], sessions: [1], numbers: [2] },
-   ]);
- });
- 
- test('test_order_groups_shared_clordid_merges_messages', () => {
-   expect(groupsFor(['D', [11, 'A']], ['8', [11, 'A']])).toEqual([
--    { clOrdIds: ['A'], orderIds: [], numbers: [1, 2] },
-+    { clOrdIds: ['A'], orderIds: [], sessions: [1], numbers: [1, 2] },
-   ]);
- });
- 
- test('test_order_groups_shared_orderid_merges_messages', () => {
-   expect(groupsFor(['8', [11, 'A'], [37, 'X']], ['8', [11, 'B'], [37, 'X']])).toEqual([
--    { clOrdIds: ['A', 'B'], orderIds: ['X'], numbers: [1, 2] },
-+    { clOrdIds: ['A', 'B'], orderIds: ['X'], sessions: [1], numbers: [1, 2] },
-   ]);
- });
- 
- test('test_order_groups_same_text_in_distinct_namespaces_stays_separate', () => {
-   expect(groupsFor(['D', [11, 'S']], ['8', [37, 'S']])).toEqual([
--    { clOrdIds: ['S'], orderIds: [], numbers: [1] },
--    { clOrdIds: [], orderIds: ['S'], numbers: [2] },
-+    { clOrdIds: ['S'], orderIds: [], sessions: [1], numbers: [1] },
-+    { clOrdIds: [], orderIds: ['S'], sessions: [1], numbers: [2] },
-   ]);
- });
- 
-@@ -46,14 +46,14 @@ test('test_order_groups_replace_cancel_chain_returns_one_group', () => {
-     ['G', [11, 'C2'], [41, 'C1']],
-     ['8', [11, 'C2'], [37, 'O1']],
-     ['F', [11, 'C3'], [41, 'C2']],
--  )).toEqual([{ clOrdIds: ['C1', 'C2', 'C3'], orderIds: ['O1'], numbers: [1, 2, 3, 4] }]);
-+  )).toEqual([{ clOrdIds: ['C1', 'C2', 'C3'], orderIds: ['O1'], sessions: [1], numbers: [1, 2, 3, 4] }]);
- });
- 
- test('test_order_groups_late_execution_report_merges_earlier_groups', () => {
-   expect(groupsFor(
-     ['D', [11, 'A']], ['D', [11, 'B']],
-     ['8', [11, 'A'], [37, 'X']], ['8', [11, 'B'], [37, 'X']],
--  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], numbers: [1, 2, 3, 4] }]);
-+  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], sessions: [1], numbers: [1, 2, 3, 4] }]);
- });
- 
- function cancelRejectGroups(orderId) {
-@@ -62,20 +62,20 @@ function cancelRejectGroups(orderId) {
- 
- test('test_order_groups_uppercase_none_omits_order_id', () => {
-   expect(cancelRejectGroups('NONE')).toEqual([
--    { clOrdIds: ['K1'], orderIds: [], numbers: [1] },
--    { clOrdIds: ['K2'], orderIds: [], numbers: [2] },
-+    { clOrdIds: ['K1'], orderIds: [], sessions: [1], numbers: [1] },
-+    { clOrdIds: ['K2'], orderIds: [], sessions: [1], numbers: [2] },
-   ]);
- });
- 
- test('test_order_groups_mixed_case_none_retains_order_id', () => {
-   expect(cancelRejectGroups('None')).toEqual([
--    { clOrdIds: ['K1', 'K2'], orderIds: ['None'], numbers: [1, 2] },
-+    { clOrdIds: ['K1', 'K2'], orderIds: ['None'], sessions: [1], numbers: [1, 2] },
-   ]);
- });
- 
- test('test_order_groups_missing_or_empty_identifiers_omits_messages', () => {
-   expect(groupsFor(['0'], ['8', [11, ''], [41, ''], [37, '']], ['D', [11, 'A']])).toEqual([
--    { clOrdIds: ['A'], orderIds: [], numbers: [3] },
-+    { clOrdIds: ['A'], orderIds: [], sessions: [1], numbers: [3] },
-   ]);
- });
- 
-@@ -87,8 +87,8 @@ test('test_order_groups_interleaved_late_merge_preserves_first_appearance', () =
-     ['8', [11, 'A'], [41, 'C'], [37, 'X']],
-     ['8', [11, 'Z'], [37, 'Y']],
-   )).toEqual([
--    { clOrdIds: ['A', 'Z', 'C'], orderIds: ['Y', 'X'], numbers: [1, 3, 4, 5] },
--    { clOrdIds: ['B'], orderIds: [], numbers: [2] },
-+    { clOrdIds: ['A', 'Z', 'C'], orderIds: ['Y', 'X'], sessions: [1], numbers: [1, 3, 4, 5] },
-+    { clOrdIds: ['B'], orderIds: [], sessions: [1], numbers: [2] },
-   ]);
- });
- 
-@@ -107,7 +107,7 @@ test('test_order_groups_repeated_identifier_tags_use_first_values', () => {
-   expect(groupsFor(
-     ['8', [11, 'A'], [41, 'B'], [37, 'X'], [11, 'C'], [41, 'D'], [37, 'Y']],
-     ['9', [11, ''], [37, 'NONE'], [11, 'C'], [37, 'Y']],
--  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], numbers: [1] }]);
-+  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], sessions: [1], numbers: [1] }]);
- });
- 
- function deepFreeze(value) {
-@@ -122,7 +122,7 @@ test('test_order_groups_repeated_calls_preserve_input_and_output', () => {
-   const decoded = deepFreeze(analyse(log(['D', [11, 'A']], ['G', [11, 'B'], [41, 'A']])).decoded);
-   const before = structuredClone(decoded);
-   const first = orderGroups(decoded);
--  expect(first).toEqual([{ clOrdIds: ['A', 'B'], orderIds: [], numbers: [1, 2] }]);
-+  expect(first).toEqual([{ clOrdIds: ['A', 'B'], orderIds: [], sessions: [1], numbers: [1, 2] }]);
-   expect(orderGroups(decoded)).toEqual(first);
-   expect(decoded).toEqual(before);
- });
-@@ -167,8 +167,8 @@ test('test_order_groups_shared_clordid_across_clients_keeps_orders_separate', ()
-     const snapshot = structuredClone(decoded);
-     const groups = orderGroups(decoded);
-     expect(groups).toStrictEqual([
--      { clOrdIds: ['7', '8'], orderIds: ['X1'], numbers: [1, 3, 5, 6] },
--      { clOrdIds: ['7'], orderIds: ['X2'], numbers: [2, 4] },
-+      { clOrdIds: ['7', '8'], orderIds: ['X1'], sessions: [1], numbers: [1, 3, 5, 6] },
-+      { clOrdIds: ['7'], orderIds: ['X2'], sessions: [2], numbers: [2, 4] },
-     ]);
-     expect(orderGroups(decoded)).toStrictEqual(groups);
-     expect(decoded).toStrictEqual(snapshot);
-@@ -184,8 +184,8 @@ const venueLog = [
- 
- test('test_order_groups_shared_orderid_across_executors_keeps_orders_separate', () => {
-   expect(groupsFor(...venueLog)).toEqual([
--    { clOrdIds: ['N1'], orderIds: ['5'], numbers: [1, 3] },
--    { clOrdIds: ['S1'], orderIds: ['5'], numbers: [2, 4] },
-+    { clOrdIds: ['N1'], orderIds: ['5'], sessions: [1], numbers: [1, 3] },
-+    { clOrdIds: ['S1'], orderIds: ['5'], sessions: [2], numbers: [2, 4] },
-   ]);
- });
- 
-@@ -197,8 +197,8 @@ test('test_order_groups_third_party_report_copy_joins_by_orderid', () => {
- test('test_order_groups_cancel_without_origclordid_joins_target_executor', () => {
-   const cancel = scopedMessage('F', 'FUND', 'NORTH', [11, 'N2'], [37, '5']);
-   expect(groupsFor(...venueLog, cancel)).toEqual([
--    { clOrdIds: ['N1', 'N2'], orderIds: ['5'], numbers: [1, 3, 5] },
--    { clOrdIds: ['S1'], orderIds: ['5'], numbers: [2, 4] },
-+    { clOrdIds: ['N1', 'N2'], orderIds: ['5'], sessions: [1], numbers: [1, 3, 5] },
-+    { clOrdIds: ['S1'], orderIds: ['5'], sessions: [2], numbers: [2, 4] },
-   ]);
- });
- 
-@@ -254,9 +254,9 @@ test('test_order_groups_same_party_and_value_keep_identifier_namespaces_separate
-     scopedMessage('8', 'SELF', 'SELF', [37, '1']),
-     scopedMessage('8', 'BRK', 'SELF', [37, '1']),
-   )).toEqual([
--    { clOrdIds: ['1'], orderIds: [], numbers: [1] },
--    { clOrdIds: [], orderIds: ['1'], numbers: [2] },
--    { clOrdIds: [], orderIds: ['1'], numbers: [3] },
-+    { clOrdIds: ['1'], orderIds: [], sessions: [1], numbers: [1] },
-+    { clOrdIds: [], orderIds: ['1'], sessions: [1], numbers: [2] },
-+    { clOrdIds: [], orderIds: ['1'], sessions: [2], numbers: [3] },
-   ]);
- });
- 
-@@ -318,7 +318,7 @@ test('test_orderGroups_facts_only_order_chain_forms_one_group', () => {
-     { number: 3, order: { kind: 'replaceRequest', client: 'CLIENT', clOrdId: 'C2', origClOrdId: 'C1' } },
-     { number: 4, order: { kind: 'fill', executor: 'VENUE', orderId: 'O1' } },
-   ];
--  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['O1'], numbers: [1, 2, 3, 4] }]);
-+  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['O1'], sessions: [''], numbers: [1, 2, 3, 4] }]);
- });
- 
- test('test_orderGroups_missing_or_empty_order_identifiers_make_no_group', () => {
-@@ -329,7 +329,7 @@ test('test_orderGroups_missing_or_empty_order_identifiers_make_no_group', () =>
-     { number: 4, order: { clOrdId: '', origClOrdId: '', orderId: '' } },
-     { number: 5, order: { clOrdId: 'C1', client: null } },
-   ];
--  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [5] }]);
-+  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [5] }]);
- });
- 
- test('test_orderGroups_shared_facts_identifiers_stay_party_scoped', () => {
-@@ -340,10 +340,10 @@ test('test_orderGroups_shared_facts_identifiers_stay_party_scoped', () => {
-     { number: 4, order: { executor: 'SOUTH', orderId: 'O1' } },
-   ];
-   expect(orderGroups(decoded)).toStrictEqual([
--    { clOrdIds: ['C1'], orderIds: [], numbers: [1] },
--    { clOrdIds: ['C1'], orderIds: [], numbers: [2] },
--    { clOrdIds: [], orderIds: ['O1'], numbers: [3] },
--    { clOrdIds: [], orderIds: ['O1'], numbers: [4] },
-+    { clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [1] },
-+    { clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [2] },
-+    { clOrdIds: [], orderIds: ['O1'], sessions: [''], numbers: [3] },
-+    { clOrdIds: [], orderIds: ['O1'], sessions: [''], numbers: [4] },
-   ]);
- });
- 
-@@ -353,5 +353,81 @@ test('test_orderGroups_conflicting_fix_fields_do_not_override_order_facts', () =
-     order: { client: 'CLIENT', clOrdId: 'C1' },
-     fields: [{ tag: 35, value: 'D' }, { tag: 49, value }, { tag: 11, value }],
-   }));
--  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [1, 2] }]);
-+  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [1, 2] }]);
-+});
-+
-+
-+const deskLog = [
-+  scopedMessage('A', 'CLI', 'BRK', [50, 'DESK1'], [34, 1], [108, 30]),
-+  scopedMessage('A', 'CLI', 'BRK', [50, 'DESK2'], [34, 1], [108, 30]),
-+  scopedMessage('D', 'CLI', 'BRK', [50, 'DESK1'], [34, 2], [11, '1']),
-+  scopedMessage('D', 'CLI', 'BRK', [50, 'DESK2'], [34, 2], [11, '1']),
-+  scopedMessage('8', 'BRK', 'CLI', [57, 'DESK1'], [34, 1], [11, '1'], [37, 'O1']),
-+  scopedMessage('8', 'BRK', 'CLI', [57, 'DESK2'], [34, 1], [11, '1'], [37, 'O2']),
-+];
-+
-+const deskGroups = [
-+  { clOrdIds: ['1'], orderIds: ['O1'], sessions: [1], numbers: [3, 5] },
-+  { clOrdIds: ['1'], orderIds: ['O2'], sessions: [2], numbers: [4, 6] },
-+];
-+
-+test('test_order_groups_two_subid_desks_reusing_clordid_stay_separate', () => {
-+  const { pairs, errors, decoded } = analyse(log(...deskLog));
-+  expect(errors).toEqual([]);
-+  expect(pairs).toMatchObject([{ rule: 'sub' }]);
-+  deepFreeze(decoded);
-+  const before = structuredClone(decoded);
-+  expect(orderGroups(decoded)).toStrictEqual(deskGroups);
-+  expect(orderGroups(decoded)).toStrictEqual(deskGroups);
-+  expect(decoded).toStrictEqual(before);
-+});
-+
-+test('test_order_groups_comma_in_session_or_client_keeps_keys_distinct', () => {
-+  const decoded = [
-+    { number: 1, session: 'a', order: { client: 'b,c', clOrdId: '1' } },
-+    { number: 2, session: 'a,b', order: { client: 'c', clOrdId: '1' } },
-+    { number: 3, session: 'a', order: { client: 'b,c', clOrdId: 'F1', origClOrdId: '1' } },
-+    { number: 4, session: 'a,b', order: { client: 'c', clOrdId: 'F2', origClOrdId: '1' } },
-+  ];
-+  expect(orderGroups(decoded)).toStrictEqual([
-+    { clOrdIds: ['1', 'F1'], orderIds: [], sessions: ['a'], numbers: [1, 3] },
-+    { clOrdIds: ['1', 'F2'], orderIds: [], sessions: ['a,b'], numbers: [2, 4] },
-+  ]);
-+  // Without session metadata, the same messages still group by client.
-+  const withoutSessions = decoded.map(({ number, order }) => ({ number, order }));
-+  expect(orderGroups(withoutSessions)).toStrictEqual([
-+    { clOrdIds: ['1', 'F1'], orderIds: [], sessions: [''], numbers: [1, 3] },
-+    { clOrdIds: ['1', 'F2'], orderIds: [], sessions: [''], numbers: [2, 4] },
-+  ]);
-+});
-+
-+test('test_order_groups_pair_rule_switch_regroups_same_log', () => {
-+  const inferred = analyse(log(...deskLog));
-+  const { key } = inferred.pairs[0];
-+  const merged = reanalyse(inferred, { [key]: 'comp' });
-+  expect(orderGroups(merged.decoded)).toStrictEqual([
-+    { clOrdIds: ['1'], orderIds: ['O1', 'O2'], sessions: [1], numbers: [3, 4, 5, 6] },
-+  ]);
-+  const split = reanalyse(merged, { [key]: 'sub' });
-+  expect(orderGroups(split.decoded)).toStrictEqual(deskGroups);
-+});
-+
-+test('test_order_groups_second_desk_origclordid_joins_only_its_order', () => {
-+  const cancel = scopedMessage('F', 'CLI', 'BRK', [50, 'DESK2'], [34, 3], [11, 'F2'], [41, '1']);
-+  expect(groupsFor(...deskLog, cancel)).toStrictEqual([
-+    deskGroups[0],
-+    { clOrdIds: ['1', 'F2'], orderIds: ['O2'], sessions: [2], numbers: [4, 6, 7] },
-+  ]);
-+});
-+
-+test('test_order_groups_drop_copy_orderid_join_preserves_session_appearance_order', () => {
-+  expect(groupsFor(
-+    scopedMessage('0', 'BRK', 'DROP'),
-+    scopedMessage('D', 'CLI', 'BRK', [11, '1']),
-+    scopedMessage('8', 'BRK', 'CLI', [11, '1'], [37, 'O1']),
-+    scopedMessage('8', 'BRK', 'DROP', [11, 'COPY1'], [37, 'O1']),
-+    scopedMessage('8', 'BRK', 'CLI', [11, '1'], [37, 'O1']),
-+  )).toStrictEqual([
-+    { clOrdIds: ['1', 'COPY1'], orderIds: ['O1'], sessions: [1, 2], numbers: [2, 3, 4, 5] },
-+  ]);
- });
-```
+## Fix pass
+pass 1 (review)
 
-### 4. Files the fix pass touched
-```
- src/orders.js       | 10 +++++++---
- test/orders.test.js |  2 +-
- 2 files changed, 8 insertions(+), 4 deletions(-)
-```
+## Hidden acceptance suite
+Hidden acceptance suite on trusted main `7574ce5809`: **725/725** pass.
 
-### 5. Latest gates record
-passed **True**; missing ACs []; new tests 5, valid 5; lint True; pass_to_pass True.
-Mutation: killed 30, survived 0, timeout 0, no tests 0, unrun 0, static (not measured) 0
+| file | passed | total | note |
+|---|---|---|---|
+| acc-analyse.test.js | 3 | 3 |  |
+| acc-check.test.js | 9 | 9 |  |
+| acc-core-facts.test.js | 13 | 13 |  |
+| acc-decimal.test.js | 7 | 7 |  |
+| acc-decode.test.js | 5 | 5 |  |
+| acc-delimited.test.js | 19 | 19 |  |
+| acc-delimiters.test.js | 14 | 14 |  |
+| acc-dictionary.test.js | 5 | 5 |  |
+| acc-events.test.js | 10 | 10 |  |
+| acc-executions.test.js | 15 | 15 |  |
+| acc-facts.test.js | 18 | 18 |  |
+| acc-filters.test.js | 8 | 8 |  |
+| acc-findings-page.test.js | 21 | 21 |  |
+| acc-findings.test.js | 39 | 39 |  |
+| acc-framing-rules.test.js | 10 | 10 |  |
+| acc-framing.test.js | 8 | 8 |  |
+| acc-group-findings.test.js | 13 | 13 |  |
+| acc-groups-page.test.js | 10 | 10 |  |
+| acc-groups.test.js | 24 | 24 |  |
+| acc-headless.test.js | 10 | 10 |  |
+| acc-heartbeats.test.js | 39 | 39 |  |
+| acc-leftout-cancelled.test.js | 7 | 7 |  |
+| acc-leftout.test.js | 50 | 50 |  |
+| acc-limits.test.js | 4 | 4 |  |
+| acc-order-sessions.test.js | 8 | 8 |  |
+| acc-order-story.test.js | 12 | 12 |  |
+| acc-orders.test.js | 10 | 10 |  |
+| acc-page.test.js | 5 | 5 |  |
+| acc-pager.test.js | 24 | 24 |  |
+| acc-paging.test.js | 14 | 14 |  |
+| acc-parties.test.js | 17 | 17 |  |
+| acc-performance.test.js | 2 | 2 |  |
+| acc-pick.test.js | 11 | 11 |  |
+| acc-presentation.test.js | 21 | 21 |  |
+| acc-reader-page.test.js | 20 | 20 |  |
+| acc-readers.test.js | 12 | 12 |  |
+| acc-rejects.test.js | 13 | 13 |  |
+| acc-repeats.test.js | 16 | 16 |  |
+| acc-resend-early.test.js | 3 | 3 |  |
+| acc-resend.test.js | 13 | 13 |  |
+| acc-restart.test.js | 6 | 6 |  |
+| acc-sequence.test.js | 15 | 15 |  |
+| acc-session-end.test.js | 19 | 19 |  |
+| acc-sessions-page.test.js | 16 | 16 |  |
+| acc-sessions-step4-page.test.js | 11 | 11 |  |
+| acc-sessions.test.js | 16 | 16 |  |
+| acc-single-byte.test.js | 9 | 9 |  |
+| acc-structure.test.js | 11 | 11 |  |
+| acc-summary.test.js | 18 | 18 |  |
+| acc-timeline.test.js | 13 | 13 |  |
+| acc-trades.test.js | 14 | 14 |  |
+| acc-values.test.js | 15 | 15 |  |
+
+Host copies from commit `6f3203f60358`: 52 hidden test files.
+
+Retired on purpose (not counted): `test/acc-analyse.test.js > over a limit nothing is decoded`, `test/acc-analyse.test.js > result keys`, `test/acc-check.test.js > bad tags`, `test/acc-events.test.js > event keys include origClOrdId and execRefId`, `test/acc-filters.test.js > FILTERS is the five filters, in order`, `test/acc-findings.test.js > decode() and analyse() keep their keys; findings are added to each decoded message by analyse()`, `test/acc-framing-rules.test.js > 8=FIX right after a digit never starts a message`, `test/acc-framing.test.js > text with no 8=FIX gives an empty list`, `test/acc-group-findings.test.js > analyse() adds groups to each decoded message: the rows of readGroups, one per field`, `test/acc-limits.test.js > byte limit is UTF-8 and inclusive at 1,048,576`, `test/acc-limits.test.js > message limit: 1,000 accepted, 1,001 refused, warning names both numbers`, `test/acc-pager.test.js > the two pagers: last in #summary after the filters, last in #decode after the cards`, `test/acc-pager.test.js > with an order selected the pages run over its messages, and the banner is the same on every page`, `test/acc-presentation.test.js > empty states and the size warning`, `test/acc-readers.test.js > the layers: analyse reaches the readers through readers/index only`, `test/acc-render.test.js > a second render replaces the first, and errors and the size warning are shown`, `test/acc-render.test.js > an unsupported version is labelled and its fields are shown raw, without made-up names`, `test/acc-render.test.js > decode rows show tag, name, raw value and enum meaning`, `test/acc-render.test.js > pasted markup is shown as text and creates no element`, `test/acc-render.test.js > timeline rows show every AC-010 field for an order event`, `test/acc-repeats.test.js > a repeat stays in its order's group, and a list without repeats keys is summed as before`, `test/acc-restart.test.js > ResetSeqNumFlag still restarts, with or without the number 1`, `test/acc-restart.test.js > a gap after a Logon numbered 1 without ResetSeqNumFlag is found`, `test/acc-restart.test.js > a second restart is followed too`, `test/acc-restart.test.js > the same on FIX 4.2`, `test/acc-restart.test.js > when the other side answers with its own Logon numbered 1, both directions restart`, `test/acc-timeline.test.js > PossDup does not gap or advance`, `test/acc-timeline.test.js > event keys`, `test/acc-trades.test.js > the summary holds the strip, then the trades, then the filters`
+
+Failing hidden tests, by name:
+- none
+
+Newly passing: 8. No regressions.
