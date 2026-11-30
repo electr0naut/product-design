@@ -1419,7 +1419,7 @@ any more.
   point when none is left; a `-` for a value below zero; zero is `0`, never `-0`.
 - `shown(d)` returns `{ text, rounded }`: the value with at most 8 decimals. With 8 or fewer it is
   `text(d)` and `rounded` is false. With more, it is rounded to 8, a half away from zero, trailing zeros
-  removed, and `rounded` is true.
+  removed, and `rounded` is true when a digit other than zero was lost.
 - `quotient(a, b)` returns `{ text, rounded }` for `a / b` to 8 decimals, a half away from zero; `rounded`
   is true when the division is not exact at 8 decimals. It returns null when `b` is zero.
 - `agrees(reported, numerator, denominator)` is true when `reported` differs from `numerator / denominator`
