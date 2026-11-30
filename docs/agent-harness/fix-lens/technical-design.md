@@ -18,8 +18,8 @@ Gonzalez the same day ("approved", to the three readings put to him before FXL-4
 section 29, a restarting Logon marked 43=Y does not take the numbers back to 1, as in section 7; in section
 28, EndSeqNo 999999 means "to the latest" on FIX.4.2 and on the versions before it (built by FXL-52).**
 
-**Sections 43 to 51 (theme D, orders: US-017 and US-018) were written on 2026-11-30. DRAFT: not approved
-yet. No ticket is written from them until Ubay Gonzalez approves them.**
+**Sections 43 to 51 (theme D, orders: US-017 and US-018) were written on 2026-11-30 and approved by Ubay
+Gonzalez the same day ("the recommmended is fine", to the decisions of section 51 as put to him).**
 
 **Sections 25 to 32 (theme C, sessions: US-014 to US-016) were written on 2026-11-29 and approved by Ubay
 Gonzalez the same day ("approved").**

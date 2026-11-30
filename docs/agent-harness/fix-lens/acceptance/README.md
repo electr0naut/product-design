@@ -413,3 +413,7 @@ are refreshed ticket by ticket.
 FXL-52 (the 999999 correction of section 28), written on 2026-11-30: `acc-resend-early.test.js`, 3 tests.
 On the reference build of FXL-51 one of them fails (FIX.4.0 and FIX.4.1); with the one-line change it
 passes and all 710 hidden tests pass, in 50 files.
+
+Theme D (orders, design sections 43 to 51), from 2026-11-30. FXL-53 (exact decimals):
+`acc-decimal.test.js`, 7 tests. All seven fail until FXL-53 lands (the module does not exist) and pass on
+the reference module; the other 710 are untouched, so the suite is 717 tests in 51 files.
