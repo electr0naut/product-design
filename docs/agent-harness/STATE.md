@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-11-30T13:05:18+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T13:28:51+0100. Host-only copy: `state.json`.
 Kit: `09c4c3f37b0c6fd34cea3203aa7621cb8ff04227`
 
 ## What changed
-- block: FXL-47 · gatekeeper
+- decision applied D-20261130-4: unblocked t_e190f924 (FXL-47 · gatekeeper) [commit da1b5629b0a7, 2026-11-30T12:05:26+00:00, signature: by a listed key]
+- FXL-47: the review is retrying once after a Claude fault, at 2026-11-30 13:33 +0100
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -47,10 +48,11 @@ Kit: `09c4c3f37b0c6fd34cea3203aa7621cb8ff04227`
 - **FXL-44** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-45** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-46** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-47** (open): gatekeeper: blocked, implementer: done, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-47** (open): gatekeeper: done, implementer: done, planner: done, reviewer: scheduled, scribe: todo, triage: done
+  - **retrying once after a Claude fault, at 2026-11-30 13:33 +0100**
 
 ## Blocks
-- FXL-47 · gatekeeper (`t_e190f924`), head `e9848df7523a1b0af79ccad5fd4ff17855369bee`: FXL-47: gate report too large for one argument; blocked so the fix 09c4c3f can be deployed
+- none
 
 ## Holds
 - none
