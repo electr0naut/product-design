@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-30T22:50:45+0100. Host-only copy: `state.json`.
-Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
+Written by the runner at 2026-11-30T22:52:40+0100. Host-only copy: `state.json`.
+Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- finished: FXL-52
+- kit commit is now d831dcc8551dac57c4d800c8081b5c0d145de8a9
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -62,6 +62,9 @@ Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 
 ## Last hidden-suite result
 {'ticket': 'FXL-52', 'enabled': True, 'passed': 710, 'total': 710, 'regressions': [], 'trusted_main': '91ae22ccb8c0542df7f5f8d43daf107fdd8b7796'}
+
+## Claude's usage windows
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
