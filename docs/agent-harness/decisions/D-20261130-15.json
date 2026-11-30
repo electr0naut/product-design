@@ -1,0 +1,8 @@
+{
+  "id": "D-20261130-15",
+  "action": "load_tickets",
+  "key": "FXL-52",
+  "tickets": ["FXL-52"],
+  "commit": "e2ea69fd6007acece4263d49eb2dccfc226eed3f",
+  "reason": "EndSeqNo 999999 means 'to the latest' on FIX.4.2 and the versions before it (PRD AC-081, design section 28), a correction approved by Ubay Gonzalez on 2026-11-30 ('approved on all suggestions') and in the PRD and the design at this commit. FXL-51 is finished and nothing is held. The copies already come from this commit (D-20261130-11). Its expected hidden file, acc-resend-early.test.js, is in the table of kit d831dcc, whose deploy Ubay reported on 2026-11-30 ('it ran')."
+}
