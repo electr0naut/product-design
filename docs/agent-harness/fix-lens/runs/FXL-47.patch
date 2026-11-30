@@ -1,0 +1,654 @@
+From e9848df7523a1b0af79ccad5fd4ff17855369bee Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 30 Nov 2026 12:07:05 +0100
+Subject: [PATCH 1/2] FXL-47: Read delimited order-history exports
+
+---
+ src/readers/delimited.js   | 179 +++++++++++++++++++
+ src/readers/index.js       |   3 +-
+ test/delimited.test.js     | 340 +++++++++++++++++++++++++++++++++++++
+ test/readers.test.js       |  14 +-
+ test/static-checks.test.js |   5 +-
+ 5 files changed, 535 insertions(+), 6 deletions(-)
+ create mode 100644 src/readers/delimited.js
+ create mode 100644 test/delimited.test.js
+
+diff --git a/src/readers/delimited.js b/src/readers/delimited.js
+new file mode 100644
+index 0000000..e08c0a0
+--- /dev/null
++++ b/src/readers/delimited.js
+@@ -0,0 +1,179 @@
++const metadata = {
++  id: 'delimited', name: 'Order history (delimited)', noun: ['row', 'rows'], empty: 'No rows found in the pasted text.',
++};
++const aliases = {
++  time: ['time', 'timestamp', 'datetime', 'transacttime'],
++  kind: ['event', 'type', 'exectype', 'status'],
++  clOrdId: ['clordid', 'clientorderid'],
++  origClOrdId: ['origclordid', 'originalclientorderid'],
++  orderId: ['orderid'],
++  execId: ['execid', 'executionid'],
++  execRefId: ['execrefid'],
++  symbol: ['symbol', 'instrument'],
++  side: ['side'],
++  orderQty: ['orderqty', 'quantity', 'qty'],
++  price: ['price', 'limitprice'],
++  lastQty: ['lastqty', 'fillqty', 'filledqty'],
++  lastPx: ['lastpx', 'fillprice'],
++  cumQty: ['cumqty'],
++  leavesQty: ['leavesqty'],
++  avgPx: ['avgpx', 'averageprice'],
++  account: ['account'],
++  client: ['client', 'sender'],
++  executor: ['broker', 'venue', 'executor', 'target'],
++};
++const factByName = new Map(Object.entries(aliases).flatMap(([fact, names]) => names.map(name => [name, fact])));
++const factOf = name => factByName.get(name.toLowerCase().replace(/[ _-]/g, ''));
++const orderIds = ['clOrdId', 'origClOrdId', 'orderId'];
++const rawOrderFacts = Object.keys(aliases).filter(key => !['time', 'kind', 'side'].includes(key));
++const filterDescriptors = [
++  { key: 'account', label: 'Account' }, { key: 'client', label: 'Client' }, { key: 'executor', label: 'Executor' },
++];
++const kinds = new Map([
++  ['new', ['new', false]], ['cancel request', ['cancelRequest', false]], ['replace request', ['replaceRequest', false]],
++  ['fill', ['fill', true]], ['trade', ['fill', true]], ['partial fill', ['fill', true]],
++  ['cancelled', ['cancelled', true]], ['canceled', ['cancelled', true]], ['replaced', ['replaced', true]],
++  ['acknowledged', ['acknowledgement', true]], ['ack', ['acknowledgement', true]],
++  ['trade cancel', ['tradeCancel', true]], ['bust', ['tradeCancel', true]], ['trade correct', ['tradeCorrect', true]],
++  ['rejected', ['other', true]],
++]);
++const sides = new Map([['buy', 'buy'], ['b', 'buy'], ['1', 'buy'], ['sell', 'sell'], ['s', 'sell'], ['2', 'sell']]);
++const word = value => value?.trim().toLowerCase();
++
++function* lines(text) {
++  // Do not trim line contents: spaces in cells and tab separators are significant.
++  for (const [line] of text.replace(/^\uFEFF/, '').matchAll(/[^\r\n]+/g)) {
++    if (/[^ ]/.test(line)) yield line;
++  }
++}
++
++function quotedEnd(line, start) {
++  let quote = line.indexOf('"', start + 1);
++  while (quote !== -1 && line[quote + 1] === '"') quote = line.indexOf('"', quote + 2);
++  return quote === -1 ? line.length : quote;
++}
++
++function split(line, delimiter) {
++  if (!line.includes('"')) return line.split(delimiter);
++  const cells = [];
++  let start = 0;
++  do {
++    let value = '';
++    let suffix = start;
++    if (line[start] === '"') {
++      const quote = quotedEnd(line, start);
++      value = line.slice(start + 1, quote).replaceAll('""', '"');
++      suffix = Math.min(quote + 1, line.length);
++    }
++    const end = line.indexOf(delimiter, suffix);
++    cells.push(value + line.slice(suffix, end === -1 ? line.length : end));
++    if (end === -1) break;
++    start = end + 1;
++  } while (start <= line.length);
++  return cells;
++}
++
++function delimiterFor(line) {
++  const counts = { ',': 0, ';': 0, '\t': 0 };
++  let cellStart = true;
++  for (let index = 0; index < line.length; index++) {
++    const char = line[index];
++    if (char === '"' && cellStart) {
++      // The separator is not known yet. Ignore all candidates inside quoted cells.
++      index = quotedEnd(line, index);
++      cellStart = false;
++    } else {
++      cellStart = Object.hasOwn(counts, char);
++      if (cellStart) counts[char]++;
++    }
++  }
++  let best = ',';
++  for (const candidate of [';', '\t']) {
++    if (counts[candidate] > counts[best]) best = candidate;
++  }
++  return best;
++}
++
++function header(line) {
++  const delimiter = delimiterFor(line ?? '');
++  const names = line === undefined ? [] : split(line, delimiter);
++  const keys = names.map(factOf);
++  const columns = new Map();
++  keys.forEach((key, index) => {
++    if (key !== undefined && !columns.has(key)) columns.set(key, index);
++  });
++  return { delimiter, names, keys, columns };
++}
++
++function detect(text) {
++  const { columns } = header(lines(text.slice(0, 4096)).next().value);
++  return columns.has('symbol') && columns.has('side') && orderIds.some(key => columns.has(key)) ? 0.9 : 0;
++}
++
++function record(number, values, { names, keys, columns }, filters) {
++  const fact = key => values[columns.get(key)] || null;
++  const label = fact('kind');
++  const event = kinds.get(word(label));
++  const [kind, report] = event ?? ['other', false];
++  const client = fact('client');
++  const executor = fact('executor');
++  const rawSide = fact('side');
++  const order = event || orderIds.some(key => fact(key) !== null) ? {
++    ...Object.fromEntries(rawOrderFacts.map(key => [key, fact(key)])),
++    kind, report, counts: true, side: sides.get(word(rawSide)) ?? null,
++    shown: { side: rawSide, type: null, status: report ? label : null },
++  } : null;
++  return {
++    number, label: label ?? 'Row',
++    head: { time: fact('time'), from: report ? executor : client, to: report ? client : executor, seq: null },
++    order,
++    filterValues: Object.fromEntries(filters.map(({ key }) => [key, fact(key)])),
++    fields: names.map((name, index) => {
++      const value = values[index];
++      const field = { name, value, enumName: null, known: true };
++      if (value !== '' && orderIds.includes(keys[index])) field.link = true;
++      return field;
++    }),
++  };
++}
++
++function read(text) {
++  const bytes = new TextEncoder().encode(text).length;
++  const maxRows = 10_000;
++  const fitsBytes = bytes <= 10_485_760;
++  const source = lines(text);
++  const headerLine = source.next().value;
++  const rows = [];
++  let messages = 0;
++  for (const line of source) {
++    messages++;
++    if (fitsBytes && messages <= maxRows) rows.push(line);
++  }
++  const ok = fitsBytes && messages <= maxRows;
++  const warning = ok ? null : `Text has ${bytes} bytes and ${messages} rows; split it into smaller parts.`;
++  const reading = {
++    ok, limit: { ok, bytes, messages, warning },
++    reader: { ...metadata, noun: [...metadata.noun] },
++    has: { sequence: false, sessions: false, findings: false, groups: false },
++    filters: [], messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [],
++  };
++  if (!ok) return reading;
++
++  const layout = header(headerLine);
++  const expected = layout.names.length;
++  reading.filters = filterDescriptors.filter(({ key }) => layout.columns.has(key)).map(filter => ({ ...filter }));
++  rows.forEach((line, index) => {
++    const number = index + 1;
++    const values = split(line, layout.delimiter);
++    if (values.length === expected) {
++      reading.decoded.push(record(number, values, layout, reading.filters));
++    } else {
++      reading.errors.push({
++        number, position: null, rule: 'columns', text: `Row ${number}: ${values.length} values where the header has ${expected}`,
++      });
++    }
++  });
++  return reading;
++}
++
++export const delimitedReader = { ...metadata, detect, read };
+diff --git a/src/readers/index.js b/src/readers/index.js
+index a012b24..0a79e8c 100644
+--- a/src/readers/index.js
++++ b/src/readers/index.js
+@@ -1,6 +1,7 @@
+ import { fixReader } from './fix.js';
++import { delimitedReader } from './delimited.js';
+ 
+-export const READERS = [fixReader];
++export const READERS = [fixReader, delimitedReader];
+ 
+ export function readerFor(text, id) {
+   if (id !== undefined) {
+diff --git a/test/delimited.test.js b/test/delimited.test.js
+new file mode 100644
+index 0000000..f58e3be
+--- /dev/null
++++ b/test/delimited.test.js
+@@ -0,0 +1,340 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { JSDOM } from 'jsdom';
++import { analyse, reanalyse } from '../src/analyse.js';
++import { READERS } from '../src/readers/index.js';
++import { fixReader } from '../src/readers/fix.js';
++import { applyFilters, filterOptions } from '../src/filters.js';
++import { orderGroups } from '../src/orders.js';
++import { tradeSummary } from '../src/summary.js';
++import { buildMessage } from './helpers/fix.js';
++
++const metadata = {
++  id: 'delimited', name: 'Order history (delimited)', noun: ['row', 'rows'], empty: 'No rows found in the pasted text.',
++};
++const header = 'Symbol,Side,ClOrdId';
++const row = 'ABC,Buy,C1';
++const exportText = `${header}\n${row}`;
++const heartbeat = buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1], [49, 'A'], [56, 'B']]);
++const reader = () => {
++  const entry = READERS.find(({ id }) => id === 'delimited');
++  expect(entry, 'registered delimited reader').toBeDefined();
++  return entry;
++};
++const read = text => reader().read(text);
++const records = text => read(text).decoded;
++
++test('test_delimited_detect_complete_headers_scores_point_nine', () => {
++  for (const delimiter of [',', ';', '\t']) {
++    for (const id of ['Client-Order_ID', 'Original Client Order ID', 'ORDER-ID']) {
++      const line = ['InstruMent', 'sIDE', id].join(delimiter);
++      expect(reader().detect(`\n  \r\n${line}\n`), line).toBe(0.9);
++    }
++  }
++  expect(reader().detect(' '.repeat(4095 - header.length) + '\n' + header)).toBe(0.9);
++});
++
++test('test_delimited_detect_incomplete_or_late_headers_scores_zero', () => {
++  for (const text of ['Side,OrderID', 'Symbol,OrderID', 'Symbol,Side,ExecID', '', heartbeat,
++    ' '.repeat(4095) + '\n' + header, `other,header\n${header}`]) {
++    expect(reader().detect(text)).toBe(0);
++  }
++});
++
++test('test_analyse_delimited_and_fix_input_selects_matching_reader', () => {
++  expect(analyse(exportText)).toMatchObject({ reader: metadata, decoded: [{ number: 1, order: { clOrdId: 'C1' } }] });
++  expect(analyse(heartbeat)).toMatchObject({ reader: { id: 'fix' }, decoded: [{ number: 1, label: 'Message 1: Heartbeat' }] });
++});
++
++test('test_analyse_explicit_reader_name_overrides_detection', () => {
++  const forcedFix = analyse(exportText, {}, 'fix');
++  expect(forcedFix.reader.id).toBe('fix');
++  expect(forcedFix).toEqual(fixReader.read(exportText, {}));
++  const forcedDelimited = analyse(heartbeat, {}, 'delimited');
++  expect(forcedDelimited.reader).toEqual(metadata);
++  expect(forcedDelimited).toEqual(read(heartbeat));
++});
++
++test('test_delimited_read_valid_row_returns_reader_neutral_reading', () => {
++  expect(read(exportText)).toEqual({
++    ok: true, limit: { ok: true, bytes: exportText.length, messages: 1, warning: null },
++    reader: metadata, has: { sequence: false, sessions: false, findings: false, groups: false },
++    filters: [], messages: [], errors: [], decoded: [expect.objectContaining({ number: 1 })],
++    timeline: [], pairs: [], sessions: [],
++  });
++});
++
++test('test_reanalyse_delimited_reading_preserves_identity', () => {
++  const reading = read(exportText);
++  expect(reanalyse(reading, { client: 'Desk' })).toBe(reading);
++});
++
++test('test_delimited_read_optional_filter_columns_projects_present_keys_only', () => {
++  const cases = [['account', 'Account', 'ACCOUNT', '  A  '], ['client', 'Client', 'Sender', ''],
++    ['executor', 'Executor', 'Venue', 'Exchange']];
++  for (let mask = 0; mask < 8; mask++) {
++    const present = cases.filter((_, index) => mask & (1 << index));
++    const reversed = [...present].reverse();
++    const text = `${[header, ...reversed.map(([, , name]) => name)].join(',')}\n${[row, ...reversed.map(([, , , value]) => value)].join(',')}`;
++    const { filters, decoded: [record] } = read(text);
++    expect(filters).toEqual(present.map(([key, label]) => ({ key, label })));
++    expect(record.filterValues).toEqual(Object.fromEntries(present.map(([key, , , value]) => [key, value || null])));
++  }
++});
++
++test('test_delimited_read_requests_and_reports_projects_number_label_and_head', () => {
++  const text = `${header},Timestamp,Status,Sender,Broker\n${row},001, New ,Desk,V\n${row},002,FiLL,Desk,V\n${row},,,,`;
++  expect(records(text).map(({ number, label, head }) => ({ number, label, head }))).toEqual([
++    { number: 1, label: ' New ', head: { time: '001', from: 'Desk', to: 'V', seq: null } },
++    { number: 2, label: 'FiLL', head: { time: '002', from: 'V', to: 'Desk', seq: null } },
++    { number: 3, label: 'Row', head: { time: null, from: null, to: null, seq: null } },
++  ]);
++  expect(records(exportText)[0].label).toBe('Row');
++});
++
++test('test_delimited_read_identifier_cells_links_only_nonempty_order_ids', () => {
++  const [record] = records(' Instrument ,Side,Client Order ID,Orig-ClOrdId,ORDER_ID,ExecutionID,ExecRefID,Memo,ClOrdId\nABC,1,C,O,V,E,, x ,');
++  expect(record.fields).toEqual([
++    [' Instrument ', 'ABC'], ['Side', '1'], ['Client Order ID', 'C', true], ['Orig-ClOrdId', 'O', true],
++    ['ORDER_ID', 'V', true], ['ExecutionID', 'E'], ['ExecRefID', ''], ['Memo', ' x '], ['ClOrdId', ''],
++  ].map(([name, value, link]) => ({ name, value, enumName: null, known: true, ...(link ? { link } : {}) })));
++});
++
++test('test_delimited_read_fact_columns_preserves_strings_and_nulls', () => {
++  const [record] = records(`${header},Time,Event,OrigClOrdId,OrderId,ExecId,ExecRefId,OrderQty,Price,LastQty,LastPx,CumQty,LeavesQty,AvgPx,Account,Client,Executor\n ABC ,b,0007,001,fill,,NONE,0002, 0001 ,001.00,03.500,2.0,03.5,002,0.0,3.500, A ,Desk,V`);
++  expect(record.order).toEqual({
++    kind: 'fill', report: true, counts: true, symbol: ' ABC ', side: 'buy', clOrdId: '0007', origClOrdId: null,
++    orderId: 'NONE', execId: '0002', execRefId: ' 0001 ', orderQty: '001.00', price: '03.500', lastQty: '2.0',
++    lastPx: '03.5', cumQty: '002', leavesQty: '0.0', avgPx: '3.500', account: ' A ', client: 'Desk', executor: 'V',
++    shown: { side: 'b', type: null, status: 'fill' },
++  });
++  expect(record.head.time).toBe('001');
++  expect(records(exportText)[0].order).toMatchObject({ orderId: null, execId: null, account: null, orderQty: null });
++});
++
++test('test_delimited_read_header_aliases_normalizes_names_and_uses_first_column', () => {
++  const aliases = {
++    time: ['time', 'timestamp', 'datetime', 'transacttime'], kind: ['event', 'type', 'exectype', 'status'],
++    clOrdId: ['clordid', 'clientorderid'], origClOrdId: ['origclordid', 'originalclientorderid'], orderId: ['orderid'],
++    execId: ['execid', 'executionid'], execRefId: ['execrefid'], symbol: ['symbol', 'instrument'], side: ['side'],
++    orderQty: ['orderqty', 'quantity', 'qty'], price: ['price', 'limitprice'], lastQty: ['lastqty', 'fillqty', 'filledqty'],
++    lastPx: ['lastpx', 'fillprice'], cumQty: ['cumqty'], leavesQty: ['leavesqty'], avgPx: ['avgpx', 'averageprice'],
++    account: ['account'], client: ['client', 'sender'], executor: ['broker', 'venue', 'executor', 'target'],
++  };
++  for (const [key, names] of Object.entries(aliases)) {
++    for (const name of names) {
++      const decorated = [...name].map((letter, i) => i % 2 ? letter : letter.toUpperCase())
++        .map((letter, i) => letter + [' ', '_', '-'][i % 3]).join('');
++      const value = ({ kind: 'ack', side: 'S' })[key] ?? ' 001 ';
++      const [record] = records(`${decorated},OrderID\n${value},backup`);
++      const actual = key === 'time' ? record.head.time : record.order[key];
++      expect(actual, name).toBe(({ kind: 'acknowledgement', side: 'sell' })[key] ?? value);
++    }
++  }
++  for (const [names, cells, expected] of [
++    ['Qty,OrderQty', '002,003', '002'], ['OrderQty,Qty', '003,002', '003'], ['Qty,OrderQty', ',003', null],
++  ]) expect(records(`${header},${names}\n${row},${cells}`)[0].order.orderQty).toBe(expected);
++});
++
++test('test_delimited_read_kind_words_maps_kind_report_and_shown_status', () => {
++  const cases = [
++    ['new', 'new', false], ['fill', 'fill', true], ['trade', 'fill', true], ['partial fill', 'fill', true],
++    ['cancel request', 'cancelRequest', false], ['replace request', 'replaceRequest', false],
++    ['cancelled', 'cancelled', true], ['canceled', 'cancelled', true], ['replaced', 'replaced', true],
++    ['acknowledged', 'acknowledgement', true], ['ack', 'acknowledgement', true], ['trade cancel', 'tradeCancel', true],
++    ['bust', 'tradeCancel', true], ['trade correct', 'tradeCorrect', true], ['rejected', 'other', true],
++    ['', 'other', false], ['unknown', 'other', false],
++  ];
++  for (const [word, kind, report] of cases) {
++    const raw = word === '' ? '' : ` ${word[0].toUpperCase() + word.slice(1)} `;
++    const { order } = records(`${header},Event\n${row},${raw}`)[0];
++    expect(order, word).toMatchObject({ kind, report, counts: true, shown: { side: 'Buy', type: null, status: report ? raw : null } });
++  }
++});
++
++test('test_delimited_read_side_words_maps_side_and_preserves_shown_side', () => {
++  for (const [raw, side] of [[' BUY ', 'buy'], [' b ', 'buy'], ['1', 'buy'], [' sell ', 'sell'],
++    ['S', 'sell'], [' 2 ', 'sell'], ['short', null], ['', null]]) {
++    expect(records(`${header}\nABC,${raw},C1`)[0].order).toMatchObject({ side, shown: { side: raw || null } });
++  }
++});
++
++test('test_delimited_read_rows_without_order_evidence_returns_null_order', () => {
++  const text = 'Symbol,Side,Event,ClOrdId,OrigClOrdId,OrderId,ExecId\n'
++    + 'ABC,b,unknown,,,,E\nABC,b,,,,,E\nABC,b,new,,,,\nABC,b,rejected,,,,\n'
++    + 'ABC,b,unknown,C,,,\nABC,b,unknown,,O,,\nABC,b,unknown,,,V,';
++  expect(records(text).map(({ order }) => order)).toEqual([
++    null, null, expect.objectContaining({ kind: 'new' }), expect.objectContaining({ kind: 'other', report: true }),
++    expect.objectContaining({ kind: 'other', clOrdId: 'C' }), expect.objectContaining({ kind: 'other', origClOrdId: 'O' }),
++    expect.objectContaining({ kind: 'other', orderId: 'V' }),
++  ]);
++});
++
++test('test_delimited_read_competing_delimiters_uses_split_count_then_priority', () => {
++  for (const [line, data, names, values] of [
++    ['a;b,c,d\te', '1;2,3,4\t5', ['a;b', 'c', 'd\te'], ['1;2', '3', '4\t5']],
++    ['a,b;c;d\te', '1,2;3;4\t5', ['a,b', 'c', 'd\te'], ['1,2', '3', '4\t5']],
++    ['a,b\tc\td;e', '1,2\t3\t4;5', ['a,b', 'c', 'd;e'], ['1,2', '3', '4;5']],
++    ['a;b,c\td', '1;2,3\t4', ['a;b', 'c\td'], ['1;2', '3\t4']],
++    ['a;b\tc', '1;2\t3', ['a', 'b\tc'], ['1', '2\t3']],
++    ['a\tb,c', '1\t2,3', ['a\tb', 'c'], ['1\t2', '3']],
++  ]) {
++    const [record] = records(`${line}\n${data}`);
++    expect(record.fields.map(({ name }) => name), line).toEqual(names);
++    expect(record.fields.map(({ value }) => value), data).toEqual(values);
++  }
++});
++
++test('test_delimited_read_quoted_cells_preserves_delimiters_and_unescapes_quotes', () => {
++  for (const delimiter of [',', ';', '\t']) {
++    const line = ['"Instrument"', '"Side"', '"OrderID"', `"Memo${delimiter}""note"""`].join(delimiter);
++    const data = [`"A${delimiter}B"`, '"Buy"', '"V1"', '"a ""quote"""'].join(delimiter);
++    const [record] = records(`${line}\n${data}`);
++    expect(record.fields.map(({ name, value }) => [name, value])).toEqual([
++      ['Instrument', `A${delimiter}B`], ['Side', 'Buy'], ['OrderID', 'V1'], [`Memo${delimiter}"note"`, 'a "quote"'],
++    ]);
++    expect(record.order).toMatchObject({ symbol: `A${delimiter}B`, orderId: 'V1' });
++  }
++  const line = 'Symbol;Side;OrderID;"Memo,,,,note"';
++  const [record] = records(`${line}\nABC;Buy;V1;"a,,,,b"`);
++  expect(reader().detect(line)).toBe(0.9);
++  expect(record.fields[3]).toMatchObject({ name: 'Memo,,,,note', value: 'a,,,,b' });
++});
++
++test('test_delimited_read_bom_line_endings_and_blanks_preserves_row_numbers', () => {
++  for (const eol of ['\n', '\r\n', '\r']) {
++    const text = '\uFEFF' + ['', '  ', header, row, '', '  ', 'XYZ,Sell,C2', ''].join(eol);
++    expect(reader().detect(text)).toBe(0.9);
++    const reading = read(text);
++    expect(reading.limit.messages).toBe(2);
++    expect(reading.errors).toEqual([]);
++    expect(reading.decoded.map(({ number, fields }) => [number, fields[0].name, fields[0].value]))
++      .toEqual([[1, 'Symbol', 'ABC'], [2, 'Symbol', 'XYZ']]);
++  }
++});
++
++test('test_delimited_read_wrong_column_counts_reports_errors_in_place', () => {
++  const valid = `${row},New,Desk`;
++  const reading = read(`${header},Event,Client\n${valid}\n${valid}\nABC,B\n${valid},extra\n${valid}`);
++  expect(reading.ok).toBe(true);
++  expect(reading.limit.messages).toBe(5);
++  expect(reading.decoded.map(({ number }) => number)).toEqual([1, 2, 5]);
++  expect(reading.errors).toEqual([
++    { number: 3, position: null, rule: 'columns', text: 'Row 3: 2 values where the header has 5' },
++    { number: 4, position: null, rule: 'columns', text: 'Row 4: 6 values where the header has 5' },
++  ]);
++});
++
++const get = selector => document.querySelector(selector);
++const all = selector => [...document.querySelectorAll(selector)];
++const numbers = () => all('#decode article.card .num').map(node => node.textContent);
++
++async function pasteOnPage(text) {
++  vi.resetModules();
++  const { window } = new JSDOM(readFileSync('index.html', 'utf8'));
++  document.body.replaceChildren(...window.document.body.childNodes);
++  window.close();
++  vi.stubGlobal('matchMedia', () => ({ matches: false }));
++  await import('../src/main.js');
++  get('#paste').value = text;
++  get('#decode-button').click();
++}
++
++afterEach(() => vi.unstubAllGlobals());
++
++test('test_delimited_page_header_only_shows_reader_empty_state', async () => {
++  expect(read(header)).toMatchObject({ ok: true, decoded: [], errors: [], limit: { messages: 0 } });
++  await pasteOnPage(header);
++  expect(get('#decode .empty')?.textContent).toBe('No rows found in the pasted text.');
++  expect(numbers()).toEqual([]);
++});
++
++function expectRefused(text, bytes, messages) {
++  expect(read(text)).toMatchObject({ ok: false, decoded: [], errors: [], limit: {
++    ok: false, bytes, messages, warning: `Text has ${bytes} bytes and ${messages} rows; split it into smaller parts.`,
++  } });
++}
++
++test('test_delimited_read_row_limit_accepts_boundary_and_refuses_next_row', () => {
++  const boundary = header + `\n${row}`.repeat(10_000);
++  const reading = read(boundary);
++  expect(reading.limit).toEqual({ ok: true, bytes: boundary.length, messages: 10_000, warning: null });
++  expect(reading.decoded).toHaveLength(10_000);
++  const overflow = boundary + '\nbad';
++  expectRefused(overflow, overflow.length, 10_001);
++});
++
++test('test_delimited_read_utf8_byte_limit_counts_bytes_and_refuses_overflow', () => {
++  const limit = 10_485_760;
++  const prefix = '\uFEFF' + exportText + ',';
++  const start = prefix.replace(header, `${header},Memo`);
++  const remaining = limit - Buffer.byteLength(start);
++  const boundary = start + 'é'.repeat(Math.floor(remaining / 2)) + 'x'.repeat(remaining % 2);
++  const reading = read(boundary);
++  expect(reading.limit).toEqual({ ok: true, bytes: limit, messages: 1, warning: null });
++  expect(reading.decoded).toHaveLength(1);
++  expectRefused(boundary + 'x', limit + 1, 1);
++});
++
++const chainHeader = `${header},OrigClOrdId,OrderId,Event,Client,Venue,Account,ExecId,ExecRefId,FillQty,FillPrice`;
++const chain = [
++  'ABC,B,C1,,,New,Desk,XPAR,Z,,, ,',
++  'ABC,B,C2,C1,,Replace Request,Desk,XPAR,,,,,',
++  'ABC,B,C2,,V1,Fill,Desk,XPAR,,E1,,2.5,4.2',
++  'ABC,B,C2,,V1,Trade,Desk,XPAR,,E2,,1.5,7',
++  'ABC,B,C2,,V1,Bust,Desk,XPAR,,E3,E1,,',
++];
++const withChain = (...rows) => records([chainHeader, ...rows].join('\n'));
++
++test('test_order_groups_delimited_replace_chain_forms_one_order', () => {
++  expect(orderGroups(withChain(...chain))).toEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['V1'], numbers: [1, 2, 3, 4, 5] }]);
++});
++
++test('test_trade_summary_delimited_fills_and_bust_replays_net_fills', () => {
++  const { rows: before } = tradeSummary(withChain(...chain.slice(0, -1)));
++  expect(before).toMatchObject([{ symbol: 'ABC', buy: { fills: 2, filledQty: 4, notional: 21 } }]);
++  const { rows: after, unmatched } = tradeSummary(withChain(...chain));
++  expect(after).toMatchObject([{ symbol: 'ABC', buy: { fills: 1, filledQty: 1.5, notional: 10.5 } }]);
++  expect(unmatched).toBe(0);
++});
++
++test('test_filters_delimited_rows_uses_projected_values_and_keeps_original_records', () => {
++  const decoded = withChain(...chain, 'DEF,S,C3,,,New,Alice,XLON,A,,,,', 'DEF,S,C4,,,New,Desk,XLON,Z,,,,');
++  expect(filterOptions(decoded)).toEqual({ account: ['A', 'Z'], client: ['Alice', 'Desk'], executor: ['XLON', 'XPAR'] });
++  expect(applyFilters(decoded, { account: 'Z' }).map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 7]);
++  const filtered = applyFilters(decoded, { account: 'Z', client: 'Desk', executor: 'XPAR' });
++  expect(filtered.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5]);
++  filtered.forEach((record, index) => expect(record).toBe(decoded[index]));
++});
++
++test('test_delimited_page_twelve_rows_renders_cards_and_filters', async () => {
++  const rows = Array.from({ length: 12 }, (_, i) => `ABC,B,C${i + 1},New,${i % 2 ? 'Desk B' : 'Desk A'}`);
++  await pasteOnPage([`${header},Event,Client`, ...rows].join('\n'));
++  expect(get('.stats .reader')?.textContent).toBe('Order history (delimited)');
++  expect(all('.stats .stat').map(node => node.textContent)).toContain('12 rows');
++  expect(numbers()).toEqual(rows.map((_, i) => `#${i + 1}`));
++  for (const card of all('#decode article.card')) {
++    const fields = [...card.querySelectorAll('.fields tbody tr')];
++    expect(fields.map(field => [field.cells[0].textContent, field.cells[1].textContent]))
++      .toEqual(['Symbol', 'Side', 'ClOrdId', 'Event', 'Client'].map(name => ['', name]));
++    expect(card.querySelector('button.order-link')).not.toBeNull();
++  }
++  expect(get('#summary .sessions')).toBeNull();
++  get('#decode button.order-link').click();
++  expect(get('#summary .order-story strong')?.textContent).toBe('C1');
++  get('#summary .order-story .show-all').click();
++  const select = get('#summary .filter select');
++  select.value = 'Desk B';
++  select.dispatchEvent(new Event('change'));
++  expect(numbers()).toEqual(['#2', '#4', '#6', '#8', '#10', '#12']);
++});
++
++test('test_delimited_page_malformed_row_renders_between_valid_cards', async () => {
++  await pasteOnPage(`${header}\n${row}\nABC,b\nXYZ,S,C2`);
++  expect(numbers()).toEqual(['#1', '#2', '#3']);
++  const cards = all('#decode article.card');
++  expect(cards.map(card => card.classList.contains('malformed'))).toEqual([false, true, false]);
++  expect(cards[1].querySelector('.error-text').textContent).toBe('Row 2: 2 values where the header has 3');
++  expect(cards[2].querySelector('button.order-link')?.textContent).toBe('C2');
++});
+diff --git a/test/readers.test.js b/test/readers.test.js
+index 5866f63..9cb2eab 100644
+--- a/test/readers.test.js
++++ b/test/readers.test.js
+@@ -55,11 +55,19 @@ async function withReaders(readers, use) {
+   }
+ }
+ 
+-test('test_readers_fix_entry_exposes_reader_contract', async () => {
++test('test_readers_with_delimited_exposes_both_contracts_in_order', async () => {
+   const { READERS } = await registry();
+   const { fixReader } = await fix();
+-  expect(Array.isArray(READERS)).toBe(true);
+-  expect(READERS).toContain(fixReader);
++  expect(READERS).toHaveLength(2);
++  const specifier = '../src/readers/delimited.js';
++  const { delimitedReader } = await import(/* @vite-ignore */ specifier);
++  expect(READERS[0]).toBe(fixReader);
++  expect(READERS[1]).toBe(delimitedReader);
++  expect(delimitedReader).toMatchObject({
++    id: 'delimited', name: 'Order history (delimited)', noun: ['row', 'rows'], empty: 'No rows found in the pasted text.',
++    detect: expect.any(Function), read: expect.any(Function),
++  });
++  expect(delimitedReader).not.toHaveProperty('reread');
+   expect(fixReader).toMatchObject({
+     id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.',
+     detect: expect.any(Function), read: expect.any(Function),
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index d85325b..ef9925a 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -209,9 +209,10 @@ function moduleSpecifiers(path) {
+     .map(match => match[1]);
+ }
+ 
+-test('test_static_checks_dispatch_imports_only_reader_registry_and_fix', () => {
++test('test_static_checks_delimited_reader_and_registry_respect_import_boundaries', () => {
+   expect(moduleSpecifiers('src/analyse.js')).toEqual(['./readers/index.js']);
+-  expect(moduleSpecifiers('src/readers/index.js')).toEqual(['./fix.js']);
++  expect(moduleSpecifiers('src/readers/index.js')).toEqual(['./fix.js', './delimited.js']);
++  expect(moduleSpecifiers('src/readers/delimited.js')).toEqual([]);
+ });
+ 
+ test('test_static_checks_fix_modules_do_not_import_reader_core_or_page', () => {
+-- 
+2.43.0
+
+
+From 883d48d44f20d28d31fba131613752597377e0dd Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 30 Nov 2026 15:14:09 +0100
+Subject: [PATCH 2/2] FXL-47: Detect headers that cross the reader window
+ boundary
+
+---
+ src/readers/delimited.js | 6 +++++-
+ test/delimited.test.js   | 5 +++++
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/readers/delimited.js b/src/readers/delimited.js
+index e08c0a0..f747aff 100644
+--- a/src/readers/delimited.js
++++ b/src/readers/delimited.js
+@@ -106,7 +106,11 @@ function header(line) {
+ }
+ 
+ function detect(text) {
+-  const { columns } = header(lines(text.slice(0, 4096)).next().value);
++  // Bound where the header can start, not where it must end.
++  const lineEnd = /[\r\n]/g;
++  lineEnd.lastIndex = 4096 - 1;
++  const end = lineEnd.exec(text)?.index ?? text.length;
++  const { columns } = header(lines(text.slice(0, end)).next().value);
+   return columns.has('symbol') && columns.has('side') && orderIds.some(key => columns.has(key)) ? 0.9 : 0;
+ }
+ 
+diff --git a/test/delimited.test.js b/test/delimited.test.js
+index f58e3be..b70d63f 100644
+--- a/test/delimited.test.js
++++ b/test/delimited.test.js
+@@ -35,6 +35,11 @@ test('test_delimited_detect_complete_headers_scores_point_nine', () => {
+   expect(reader().detect(' '.repeat(4095 - header.length) + '\n' + header)).toBe(0.9);
+ });
+ 
++test('test_delimited_detect_header_crossing_window_boundary_scores_point_nine', () => {
++  expect(reader().detect('\n'.repeat(4090) + exportText)).toBe(0.9);
++  expect(reader().detect('\r\n'.repeat(2047) + '\r' + exportText)).toBe(0.9);
++});
++
+ test('test_delimited_detect_incomplete_or_late_headers_scores_zero', () => {
+   for (const text of ['Side,OrderID', 'Symbol,OrderID', 'Symbol,Side,ExecID', '', heartbeat,
+     ' '.repeat(4095) + '\n' + header, `other,header\n${header}`]) {
+-- 
+2.43.0
+
