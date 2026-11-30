@@ -1,12 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-11-30T19:23:52+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T19:25:55+0100. Host-only copy: `state.json`.
 Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 
 ## What changed
-- hold: hidden regression after FXL-49
-- finished: FXL-49
-- holds now: accept FXL-49 (hidden regression after FXL-49)
+- decision applied D-20261130-13: released accept FXL-49 (t_7710ff54), held after a hidden regression [commit 500d2aee66ce, 2026-11-30T18:24:15+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -52,14 +51,14 @@ Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 - **FXL-47** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-48** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-49** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-50** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-50** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 - **FXL-51** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - none
 
 ## Holds
-- accept FXL-49 (hidden regression after FXL-49)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-49', 'enabled': True, 'passed': 687, 'total': 710, 'regressions': ['test/acc-sessions-page.test.js > the sessions panel is the last element of #summary: a table with one row per session'], 'trusted_main': '002ea2de28dd24e263049ca32dff1de0bc958592'}
