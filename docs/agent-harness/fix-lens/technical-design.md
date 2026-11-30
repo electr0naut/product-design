@@ -10,6 +10,11 @@ Gonzalez on 2026-11-30 ("approved").**
 format starts, not where its first line ends. Approved by Ubay Gonzalez the same day ("A", the first of two
 options put to him after FXL-47).**
 
+**Section 29 was reworded on 2026-11-30 in three places: the note for one message without a readable time is
+written in the singular; a Logon is a reply only to a Logon that is not itself a reply; and a reject writes
+the tag number alone, and the reason as it came, when the dictionary does not know them. Approved by Ubay
+Gonzalez the same day ("approved", to the three readings put to him before FXL-48 to FXL-51).**
+
 **Sections 25 to 32 (theme C, sessions: US-014 to US-016) were written on 2026-11-29 and approved by Ubay
 Gonzalez the same day ("approved").** Orders (US-017, US-018) still get their sections later.
 
@@ -1077,7 +1082,8 @@ heartbeat.
 or null. `note` is null, or the first of these that holds:
 - `No Logon in the log, so late heartbeats are not checked.`
 - `The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.`
-- `N messages have no readable SendingTime (52) and are not checked for late heartbeats.`
+- `N messages have no readable SendingTime (52) and are not checked for late heartbeats.`, and for one
+  message `1 message has no readable SendingTime (52) and is not checked for late heartbeats.`
 
 **Test requests (AC-084).** A TestRequest (35=1) with a TestReqID 112 that is not empty is answered by the
 first Heartbeat (35=0) after it in the log, in the other direction of its session, with the same 112. The
@@ -1088,7 +1094,7 @@ TestRequest's event has the detail `answered by #N`, or `not answered in this lo
 true when both directions have messages and the last message of each is a Logout.
 
 **Restarts (AC-086).** A Logon is a **reply** when the message before it on its session is a Logon of the
-other direction. A **restart** is a Logon that is not the first message of its session and not a reply. Its
+other direction that is not itself a reply. A **restart** is a Logon that is not the first message of its session and not a reply. Its
 event has the detail `restart`, then:
 - `; numbers back to 1` when its number is 1 or it has 141=Y; `; numbers continued` when its number is the
   expected one; otherwise `; numbers went to M, expected N`;
@@ -1110,7 +1116,9 @@ by `; `, each part only when its tag is present:
 - BusinessReject: `message type <372>`, and `reason: <the meaning of 380>`;
 - the Text 58.
 
-Names and meanings come from the dictionary of the reject's own version, as in the decode. The link is the
+Names and meanings come from the dictionary of the reject's own version. When it does not know the tag, or
+the version has no dictionary, the part is `tag <371>` alone; when it gives the reason no meaning, the value
+is written as it came. The link is the
 message number in the text; it is not a button (section 32).
 
 **Session counts.** `gaps` counts SequenceGap events, `tooLow` SequenceTooLow, `resends` ResendRequests,
