@@ -14,7 +14,7 @@ said on 2026-11-29 that the guess will do for now ("2 yes for now").
 **New `src/readers/delimited.js`.** It exports `delimitedReader`, a reader as FXL-46 defines it:
 - `id` `delimited`, `name` `Order history (delimited)`, `noun` `['row', 'rows']`, `empty`
   `No rows found in the pasted text.` It has no `reread`.
-- `detect(text)`: reads the header from the first 4,096 characters; 0.9 when it has a symbol column, a
+- `detect(text)`: reads the header line, which must start within the first 4,096 characters; 0.9 when it has a symbol column, a
   side column and one of the three identifier columns, otherwise 0.
 - `read(text)` returns the reading: `{ ok, limit, reader, has, filters, messages, errors, decoded,
   timeline, pairs, sessions }`. `has` is all false. `messages`, `timeline`, `pairs` and `sessions` are

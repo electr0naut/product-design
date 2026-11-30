@@ -54,7 +54,10 @@ test("detect: 0.9 when the header has symbol, side and an order identifier, othe
   expect(d("")).toBe(0);
   expect(d(FIX)).toBe(0);
   expect(d("\n\n" + FILE)).toBe(0.9);
-  expect(d("x".repeat(4090) + ",symbol,side,orderid")).toBe(0);
+  // the window limits where the header starts; its line is read to the end (design, 2026-11-30)
+  expect(d("x".repeat(4090) + ",symbol,side,orderid")).toBe(0.9);
+  expect(d("\n".repeat(4095) + FILE)).toBe(0.9);
+  expect(d("\n".repeat(4096) + FILE)).toBe(0);
 });
 
 test("analyse chooses the reader by the text, and by name whatever the text", () => {

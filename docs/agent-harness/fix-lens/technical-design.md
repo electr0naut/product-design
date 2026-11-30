@@ -6,6 +6,9 @@ same day ("approved fhe readers draft").** They are built after FXL-42 and befor
 on 2026-11-29 ("1 agree").**
 **Section 42 (the delimited reader: what section 37 left open) was written on 2026-11-29 and approved by Ubay
 Gonzalez on 2026-11-30 ("approved").**
+**The detection window (sections 34 and 42) was reworded on 2026-11-30: the 4,096 characters limit where a
+format starts, not where its first line ends. Approved by Ubay Gonzalez the same day ("A", the first of two
+options put to him after FXL-47).**
 
 **Sections 25 to 32 (theme C, sessions: US-014 to US-016) were written on 2026-11-29 and approved by Ubay
 Gonzalez the same day ("approved").** Orders (US-017, US-018) still get their sections later.
@@ -1210,8 +1213,8 @@ A **reader** is `{ id, name, noun, detect(text), read(text, options) }`.
 - `id` is a fixed word (`fix`, `delimited`). `name` is shown on the page (`FIX log`, `Order history
   (delimited)`). `noun` is the word for one record, singular and plural (`message`, `messages`; `row`,
   `rows`).
-- `detect(text)` returns a number from 0 to 1: how sure the reader is that the text is its format. It looks
-  at the first 4,096 characters only.
+- `detect(text)` returns a number from 0 to 1: how sure the reader is that the text is its format. Its
+  format must start within the first 4,096 characters; the line it starts on is read to its end.
 - `read(text, options)` returns a **Reading**. `options` is the reader's own (for FIX: the chosen session
   rules of section 25).
 
@@ -1378,7 +1381,7 @@ FIX reader.
 | Limits | 10,485,760 bytes and 10,000 rows, as for FIX. Over a limit nothing is read; the warning is `Text has <bytes> bytes and <rows> rows; split it into smaller parts.` |
 | Empty text | `No rows found in the pasted text.` |
 | `reread` | None; the reader has no options |
-| Place in the list | After the FIX reader. `detect` reads the header from the first 4,096 characters |
+| Place in the list | After the FIX reader. `detect` reads the header line, which must start within the first 4,096 characters |
 | The trading summary's note | Unchanged (section 41): it still says `ExecID` and `execution reports` |
 
 Not decided here, because the guess cannot tell: number formats with a decimal comma or thousands separators

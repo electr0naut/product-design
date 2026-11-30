@@ -393,3 +393,9 @@ throwaway container): all 625 hidden tests pass, in 45 files. On the build of FX
 - **Deliberate breaks:** 23 single-line breaks of the reviewer's reader; all 23 fail at least one test.
 - **Not covered:** number formats with a decimal comma, time zones, and exports with one line per order
   (section 42 leaves them for a real file).
+
+**Corrected on 2026-11-30, after FXL-47 landed with 624 of 625:** the `detect` test expected 0 for a first
+line longer than 4,096 characters. The ticket and the design disagreed on that case; Ubay Gonzalez chose
+("A") that the window limits where the header starts and its line is read to the end. The test now expects
+0.9 there and for a header that starts at character 4,095, and 0 for one that starts at 4,096. Same name, so
+nothing is retired. On the landed FXL-47 build all 625 pass.
