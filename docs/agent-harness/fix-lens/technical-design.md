@@ -18,8 +18,11 @@ Gonzalez the same day ("approved", to the three readings put to him before FXL-4
 section 29, a restarting Logon marked 43=Y does not take the numbers back to 1, as in section 7; in section
 28, EndSeqNo 999999 means "to the latest" on FIX.4.2 and on the versions before it (built by FXL-52).**
 
+**Sections 43 to 51 (theme D, orders: US-017 and US-018) were written on 2026-11-30. DRAFT: not approved
+yet. No ticket is written from them until Ubay Gonzalez approves them.**
+
 **Sections 25 to 32 (theme C, sessions: US-014 to US-016) were written on 2026-11-29 and approved by Ubay
-Gonzalez the same day ("approved").** Orders (US-017, US-018) still get their sections later.
+Gonzalez the same day ("approved").**
 
 **Version:** 2.0-E, for PRD v2.0. **Sections 17 to 24 were approved by Ubay Gonzalez on 2026-11-28
 ("design E approved").** They cover the first theme of phase 2, field-level validation (US-011, US-012,
@@ -1401,3 +1404,264 @@ FIX reader.
 Not decided here, because the guess cannot tell: number formats with a decimal comma or thousands separators
 (they are shown as written and left out of the sums like any value that is not a number, AC-097), time zones,
 and exports with one line per order instead of one per event. They wait for a real file.
+
+## 43. Exact decimals (AC-097) (v2.0, theme D)
+
+New `src/decimal.js`, a pure module. No quantity, price or sum of theirs is held as a JavaScript number
+any more.
+
+- `parse(text)` returns a **Decimal** for exactly the strings `isDecimal` (section 18) accepts, otherwise
+  null. A Decimal is a whole number of units (a `BigInt`) and a scale: the number of digits after the point
+  **as written**, so `100.50` has scale 2 and `100` has scale 0. The rest of the code treats it as opaque.
+- `add(a, b)`, `subtract(a, b)`, `multiply(a, b)`: exact. `compare(a, b)`: -1, 0 or 1 by value (`1.50` and
+  `1.5` compare 0). `ZERO` is the Decimal of `0`.
+- `text(d)`: the exact value, without an exponent, without trailing zeros after the point and without a
+  point when none is left; a `-` for a value below zero; zero is `0`, never `-0`.
+- `shown(d)` returns `{ text, rounded }`: the value with at most 8 decimals. With 8 or fewer it is
+  `text(d)` and `rounded` is false. With more, it is rounded to 8, a half away from zero, trailing zeros
+  removed, and `rounded` is true.
+- `quotient(a, b)` returns `{ text, rounded }` for `a / b` to 8 decimals, a half away from zero; `rounded`
+  is true when the division is not exact at 8 decimals. It returns null when `b` is zero.
+- `agrees(reported, numerator, denominator)` is true when `reported` differs from `numerator / denominator`
+  by less than one unit of the last decimal place `reported` was written with (scale 2: less than 0.01). It
+  is false when `denominator` is zero.
+
+**On the page** a figure whose `rounded` is true is written with `≈` before it (before its sign): `≈3.10715091`.
+
+## 44. The trading summary on exact decimals (AC-097) (v2.0, theme D)
+
+It changes sections 13 and 21. The rules of which report counts do not change; only the arithmetic does.
+
+- Where sections 13 and 21 say "a finite number above zero", read "a decimal (section 43) above zero". An
+  Execution's `qty` and `px` are Decimals; `px` is null when 31 is missing or empty.
+- A row's `orderedQty`, `filledQty`, `notional` and `pricedQty` are the `text` of exact sums: strings such
+  as `'1500'` and `'106875.5'`. `orders` and `fills` stay numbers.
+- `format` and the rounding to 4 decimals of section 13 are removed. Bought and Sold are `shown(filledQty)`.
+  Average is `quotient(notional, pricedQty)`, or `–` when `pricedQty` is zero. Net is
+  `shown(buy.filledQty - sell.filledQty)` with a `+` when it is above zero; zero is `0`. A rounded figure
+  has the `≈` of section 43; the `+` comes after it.
+- Nothing overflows any more, so the guards against `NaN` and infinite totals go.
+
+## 45. An order belongs to its session (AC-088) (v2.0, theme D)
+
+It changes section 12.
+
+- The key of a ClOrdID 11 or an OrigClOrdID 41 is the triple (session, client, value). `session` is the
+  record's `session` (section 25), or the empty string for a reader that has no sessions.
+- The key of an OrderID 37 stays the pair (executing party, value), in every session. So a copy of a report
+  on a drop-copy session still joins its order through the OrderID.
+- What that gives: under the rule `comp` nothing changes. Under the rule `sub`, two desks of one client
+  (`CLI/DESK1` and `CLI/DESK2`) that both use ClOrdID `1` have two orders.
+- A group gains `sessions`: the session ids of its messages, in order of first appearance, without repeats.
+- Changing the rule of a pair (section 30) changes the sessions, so the groups are computed again.
+- **Known limits.** Reports that do not carry the SubIDs of their order are in another session than the
+  order when the pair is separated; they join only through an OrderID that some report of the order's own
+  session carries too, otherwise the technician puts the pair back with the switch. The limit of section 12
+  for a drop-copy session with two clients that reuse a ClOrdID stays.
+
+## 46. More order facts (US-017) (v2.0, theme D)
+
+It changes section 34. The order facts gain:
+
+| Key | Meaning | FIX source |
+|---|---|---|
+| `state` | `new`, `partiallyFilled`, `filled`, `doneForDay`, `cancelled`, `replaced`, `pendingCancel`, `stopped`, `rejected`, `suspended`, `pendingNew`, `calculated`, `expired`, `acceptedForBidding`, `pendingReplace`, or null | 39: `0` to `9`, `A` to `E`, in that order; any other value null |
+| `tif` | `ioc`, `fok` or null | 59: `3`, `4` |
+| `statusReqId` | the id of a status request | 790 |
+| `text` | free text of the report | 58 |
+| `shown.rejReason` | the reason of a rejection, in words | 103: its meaning, or its value |
+
+`kind` gains `statusRequest` for an OrderStatusRequest (35=H), which is the client's message. The delimited
+reader gives null for all five and never the kind `statusRequest`.
+
+`src/timeline.js` gives a 35=H an event of kind `order` named `OrderStatusRequest`, as for the other order
+messages (AC-092).
+
+## 47. The order book: state, fills and checks (US-017, US-018) (v2.0, theme D)
+
+New `src/orderbook.js`, pure, reading order facts only. `orderBook(decoded, groups)` returns
+`{ orders, findings, notes, also, answers }`.
+
+**Words.** Within one group: its **reports** are its records with `report` true; a record **counts** when
+`counts` is true (a supported version and not a repeat, section 27). The **key** of a report is (executor,
+orderId, execId), a missing executor or orderId being the empty string; a report without an execId has no
+key.
+
+**Terms.** The terms record of a group is its first record of kind `new` that is not a repeat, or, without
+one, its first record that is not a repeat, or, without one, its first record. `tif` is the terms record's
+`tif`. (The banner's terms are read from it, as today.)
+
+**State (AC-089).** The state record is the group's last report that is not a repeat and whose kind is not
+`status`. The order's state is `{ word, shown, rejReason, text, asOf }`: the record's `state`,
+`shown.status`, `shown.rejReason` and `text` (the last two only when `state` is `rejected`, otherwise null)
+and its message number. A group without such a report has no state.
+
+**The walk.** The reports of the group that count are taken in log order. A report whose key was already
+taken in this walk is **the same execution on another feed** (AC-096): it is not walked, and section 48
+names where else it is. For each walked report, in this order:
+
+1. **Fills.** The walk keeps the order's executions by key.
+   - kind `fill`: when `lastQty` is a decimal above zero and `lastPx` is a decimal, add an execution
+     `{ number, qty, px }` under the report's key. Otherwise **start again** (below) with the reason `this
+     fill has no usable quantity or price`.
+   - kind `tradeCancel`: look up (executor, orderId, execRefId). An execution: remove it. One already
+     removed: nothing. Not there: start again, `it cancels or corrects an execution that is not in the log
+     before it`.
+   - kind `tradeCorrect`: the same look-up. An execution: set its `qty` and `px` from this report, which
+     must be usable as for a fill, otherwise start again as for a fill. One already removed: nothing. Not
+     there: start again as for a cancel. The report's own key then names the same execution.
+2. **Does the log have the start of the order (AC-095)?** Only at the first walked report: when no record
+   of kind `new` that is not a repeat stands before it in the group, and its `cumQty` is a decimal above
+   the sum of the executions so far, start again with the reason `the order's first messages are not in the
+   log`.
+3. **Starting again** at a report: its `cumQty` and `avgPx` become the **base** and the executions so far
+   are set aside (a later cancel or correction of one of them starts again once more). The report gets the
+   note `Not checked: <reason>.` and none of the checks of step 4 that use the fills. When its `cumQty` is
+   not a decimal, the fills of this order are not checked any more, and the order has no filled quantity.
+4. **Checks (AC-093).** `expected` is the base's `cumQty` (zero without a base) plus the `qty` of the
+   executions. Each check is made only when the fields it reads are present and decimals; a value that is
+   not a decimal already has its finding from section 18.
+   - `cum_qty`: `cumQty` equals `expected`.
+   - `avg_px`: with `expected` zero, `avgPx` is zero. Otherwise `agrees(avgPx, base cumQty × base avgPx +
+     the sum of qty × px, expected)`. With a base that has no `avgPx` it is not made.
+   - `cum_down`: `cumQty` is not below the `cumQty` of the walked report before it, unless this report is
+     of kind `tradeCancel` or `tradeCorrect`.
+   - `leaves_qty`, when the report has a `leavesQty`: it is zero when `state` is `cancelled`, `rejected`,
+     `expired` or `doneForDay`; otherwise it equals the **order quantity** minus `cumQty`.
+   - `status_qty`: with `state` `filled`, `leavesQty` (when present) is zero and `cumQty` equals the order
+     quantity; with `state` `partiallyFilled`, `cumQty` is above zero.
+   - **The order quantity** of a report is its own `orderQty`. When it has none, it is the terms record's,
+     unless a record of kind `replaceRequest` that is not a repeat stands before the report in the group
+     with another `orderQty`: then the two checks that need it are not made and the report gets the note
+     `LeavesQty and OrdStatus not checked against OrderQty: it changed by a replace.` With no order quantity
+     at all they are not made, without a note.
+
+**What an order has at the end.** `filled` is the `text` of the last `expected`, and `avgPx` is the
+`quotient` of the last numerator and `expected` (null when `expected` is zero), or both null when the
+fills are not checked any more. `base` is the number of the last report at which the walk started again, or
+null.
+
+**How an IOC or FOK order ended (AC-090).** With `tif` `ioc` or `fok` and a state:
+- `filled in full` when the state is `filled`;
+- `filled in part, the rest cancelled` when the state is `cancelled` or `expired` and `filled` is above
+  zero;
+- `cancelled without a fill` when the state is `cancelled` or `expired` and `filled` is zero;
+- otherwise nothing.
+A `fok` order whose `filled` is above zero and below the terms record's `orderQty` has the finding
+`fok_partial` on its last walked report of kind `fill`.
+
+**Findings (AC-094).** `findings` maps a message number to a list of `{ rule, tag: null, index: null, text,
+from }`, where `from` is the list of message numbers the figure was computed from. The texts:
+
+| Rule | Text |
+|---|---|
+| `cum_qty` | `CumQty is <cumQty>; the fills give <expected> (<from>).` |
+| `avg_px` | `AvgPx is <avgPx>; the fills give <average> (<from>).` |
+| `cum_down` | `CumQty went down from <before> (#<its message>) to <cumQty> without a trade cancel or correction.` |
+| `leaves_qty` | `LeavesQty is <leavesQty>; OrderQty <orderQty> minus CumQty <cumQty> gives <difference>.` or `LeavesQty is <leavesQty>; it is 0 for an order that is <shown.status>.` |
+| `status_qty` | `OrdStatus is Filled, but CumQty <cumQty> is not OrderQty <orderQty>.`, `OrdStatus is Filled, but LeavesQty is <leavesQty>.` or `OrdStatus is PartiallyFilled, but CumQty is <cumQty>.` |
+| `fok_partial` | `A FOK order was filled in part: <filled> of <orderQty>.` |
+
+`<from>` is the numbers of the executions that count, as `#3, #5`; after ten of them ` and N more`; with a
+base, `#<base> for <its cumQty>` comes first; with nothing, `no fills`. Values a report gave are written as
+it gave them; computed values with `shown` and the `≈` of section 43.
+
+**The result.**
+- `orders`: one item per group, in the groups' order: `{ ids, sessions, numbers, terms, state, tif, ended,
+  filled, avgPx, base, findings }`. `ids` is the group's ClOrdIDs then OrderIDs; `terms` is the number of
+  the terms record; `findings` is the number of findings on the order's messages, those of section 18
+  included.
+- `notes` maps a message number to its notes; `also` and `answers` are section 48's.
+
+**Where it is called.** `analyse` and `reanalyse` in `src/analyse.js` call `orderGroups` and `orderBook` on
+the reader's Reading, whatever the reader. The Reading gains `orders`; each record with order findings has
+them added after its own in `findings` (a record without the key gets one), and gains `notes` when it has
+any. `has.findings` becomes true for the delimited reader.
+
+**It is not the trading summary.** The summary (section 13) reads the whole log in two passes and counts
+an execution once whatever its order; the walk reads one order in log order, because AC-093 checks each
+report against the fills before it. A cancel that stands before its fill is found by the summary and
+starts the walk again.
+
+## 48. The same execution on two feeds, and status requests (AC-096, AC-092) (v2.0, theme D)
+
+Both are computed by `orderBook`.
+
+- **`also`** maps a message number to the numbers of the other reports with the same key, in log order.
+  Only reports that count and have a key take part. The first of them in the log is the one the walk and
+  the trading summary count.
+- **`answers`** matches status requests. Taken in log order, each record of kind `statusRequest` that is
+  not a repeat is answered by the first record after it, in its own group, of kind `status`, not a repeat
+  and not yet an answer, whose `statusReqId` equals the request's. A request without a `statusReqId` is
+  answered by the first such report that has none either. `answers` holds `{ request: answer }` for every
+  request, the answer null when there is none, and the page reads it both ways.
+
+## 49. Orders on the page (AC-089 to AC-092, AC-094, AC-096) (v2.0, theme D)
+
+It changes section 8.2. `index.html` does not change.
+
+- **The banner.** `span.order-state` is built from the order of `result.orders`: the state's `shown`; for a
+  rejected order `reason: <rejReason>` and the `text` in double quotes, each when present; `<filled> filled
+  @ <avgPx>` when `filled` is above zero (`<filled> filled` without an average); how an IOC or FOK order
+  ended; and `as of message <asOf>`. They are joined by ` · `. Without a state there is no span, as today.
+  When the order's `base` is not null, a `span.order-base` follows: `fills counted from message <base>`.
+- **The order list.** `div.order-list` in `#summary`, after `div.trades` and before `div.filters`, when the
+  log has at least one order. It lists the orders that have a message in `passing` (the filters; not the
+  selected order).
+  - `table.order-table` with the header cells `Order`, `Session`, `Terms`, `State`, `Filled`, `Avg px`,
+    `Findings`, one row per order of the page.
+  - `Order` holds a `button.order-pick` with the order's `ids` joined by ` · `; it calls
+    `handlers.pick(<its first id>, <its first message number>)`. The row of the selected order has the
+    class `selected`.
+  - `Session` is the session ids joined by `, `, or empty for a reader without sessions. `Terms` is the
+    banner's terms. `State` is the state's `shown` and how the order ended, joined by ` · `. `Filled` and
+    `Avg px` are the order's, or `–`. `Findings` is the number, and the cell has the class `flagged` when
+    it is above zero.
+  - It is paged on its own: `view.orderPage`, `PAGE_SIZE` orders a page, and, when there is more than one
+    page, a `nav.pager.order-pager` after the table with the page line `Orders <from> to <to> of <total>`
+    (` shown` when a filter is set) and the four buttons of section 16, which call
+    `handlers.setOrderPage`. `setFilter` and Decode set it to 1; `pick` and `clear` leave it.
+- **Card.** After `ul.findings`: one `p.check-note` per note of the record; then, for a record in `also`,
+  a `p.also`: `The same execution is in message #4 (to DROP).`, or `... in messages #4 (to DROP) and #9 (to
+  AUDIT).`, the name being the other record's `head.to`.
+- **Timeline.** The row of a status request has a `span.answer` with `answered by #N`, or `not answered`
+  and the class `warn` on the row. The row of the answering report has a `span.answer` with `answers #N`.
+- **Summary strip.** `N with findings` counts the order findings too, since they are in `findings`.
+- `render.js` sets no new kind of property and takes nothing from the log into a class.
+
+## 50. Tickets for theme D (v2.0)
+
+| Ticket | What | After |
+|---|---|---|
+| FXL-53 | `src/decimal.js` (section 43) | |
+| FXL-54 | The trading summary and its figures on exact decimals (section 44) | 53 |
+| FXL-55 | Order keys scoped to the session; `sessions` on a group (section 45) | |
+| FXL-56 | The new order facts and the `OrderStatusRequest` event (section 46) | |
+| FXL-57 | `src/orderbook.js`: terms, state, the walk, filled quantity and average, how an IOC or FOK order ended; `orders` on the Reading (section 47 without the checks) | 53, 55, 56 |
+| FXL-58 | The checks of AC-093, their findings and notes, and `fok_partial` (section 47) | 57 |
+| FXL-59 | `also` and `answers` (section 48) | 57 |
+| FXL-60 | The page: banner, order list and its pager, notes, `also`, answers (section 49) | 54, 58, 59 |
+
+FXL-54 changes existing tests of `summary` and `render` (numbers become decimal strings, four decimals
+become eight); its ticket names them. The hidden tests that hold the old figures are retired with it.
+
+## 51. Decisions the PRD left open in theme D (v2.0)
+
+| Topic | Decision |
+|---|---|
+| What "scoped to its session" means for an OrderID | Nothing: an OrderID is the executing party's in every session, so a drop copy still joins its order |
+| A report without the SubIDs of its order, on a separated pair | It is in another session; it joins by OrderID or by the switch (a known limit) |
+| "Not an OrderStatus answer to a request" (AC-089) | Every report of kind `status` is left out of the state, asked for or not |
+| Which fills a check sees (AC-093 "so far") | Those before the report in the log, within its order. The trading summary keeps its two passes |
+| A trade cancel or correction that stands before its fill, or whose fill is not in the log | The checks start again from that report's CumQty and AvgPx, with a note |
+| When an order "began before the log" (AC-095) | Its first report has CumQty above its own fill and no NewOrderSingle of the order stands before it. With the NewOrderSingle in the log the same figures are a finding |
+| "Within the last decimal place the report shows" (AC-093) | A difference below one unit of that place, so a rounded and a cut-off average both pass |
+| LeavesQty and OrdStatus after a replace | Checked against the report's own OrderQty; without one, not checked, with the note AC-094 asks for |
+| How an IOC order whose rest `expired` is read | As cancelled: venues report the unfilled rest of an IOC either way |
+| Where a FOK finding stands | On the order's last fill |
+| The same execution on two feeds | The first in the log counts; the others say where it is too, and are not checked again |
+| How a rounded figure is marked (AC-097) | `≈` before it; exact figures up to 8 decimals are written in full |
+| The figures of the trading summary | Exact too: four decimals become up to eight, so `3.1072` becomes `≈3.10715091` only when the value really has more than 8 decimals |
+| Where the order list stands, and its paging | In `#summary` after the trading summary, with its own pager of 200 orders |
+| The order checks and the delimited reader | They run for every reader; a reader that gives no `state` gets the checks that need none |
+| A check that cannot be made | A note on the card, not a finding: it is not counted in `N with findings` |
