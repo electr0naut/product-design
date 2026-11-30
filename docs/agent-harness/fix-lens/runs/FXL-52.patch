@@ -1,0 +1,61 @@
+From 91ae22ccb8c0542df7f5f8d43daf107fdd8b7796 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 30 Nov 2026 22:45:56 +0100
+Subject: [PATCH] FXL-52: Honor the resend sentinel in FIX 4.0 and 4.1
+
+---
+ src/timeline.js       |  3 ++-
+ test/timeline.test.js | 23 +++++++++++++++++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/src/timeline.js b/src/timeline.js
+index 578f840..f2d4de2 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -86,7 +86,8 @@ function queueRequest(event, begin, end, version, opposite) {
+     event.detail = 'the range asked cannot be read';
+     return;
+   }
+-  const latest = end === 0n || (end === 999999n && version === 'FIX.4.2');
++  const latest = end === 0n ||
++    (end === 999999n && (version === 'FIX.4.0' || version === 'FIX.4.1' || version === 'FIX.4.2'));
+   const to = latest ? (opposite.highest > begin ? opposite.highest : begin) : end;
+   opposite.pending.push({ event, begin, end, to, latest, resents: [], fills: [] });
+ }
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index 0ad43c5..9c80b74 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -689,6 +689,29 @@ test("test_timeline_resend_sentinel_depends_on_fix_version", () => {
+   }
+ });
+ 
++test("test_timeline_resend_end_sentinels_follow_exact_begin_string", () => {
++  const versions = [
++    ["FIX.4.0", true], ["FIX.4.1", true], ["FIX.4.2", true],
++    ["FIX.4.3", false], ["FIX.4.4", false], ["FIX.5.0", false], ["FIXT.1.1", false],
++    ["FIX.4.20", false], ["FIX.4.1 ", false],
++  ];
++  for (const [version, legacy] of versions) {
++    for (const end of [999999, 0]) {
++      const events = timeline(messages([
++        reverse(["0", 6, [], version]), ask(1, 2, end, [], version),
++        reverse(["0", 2, possDup, version]), reverse(["0", 3, possDup, version]),
++      ]));
++      const latest = legacy || end === 0;
++      const to = latest ? 6 : 999999;
++      expect.soft(requestAt(events, 2), `${JSON.stringify(version)}, EndSeqNo ${end}`).toMatchObject({
++        detail: latest ? "asked 2 to the latest (6); resent 2-3; not answered 4-6"
++          : "asked 2 to 999999; resent 2-3; not answered 4-999999",
++        resend: { begin: 2, end, to, resent: [[2, 3]], unanswered: [[4, to]] },
++      });
++    }
++  }
++});
++
+ test("test_timeline_resend_unreadable_ranges_omit_resend_key", () => {
+   const invalid = [null, "", "X", -1, 2.5];
+   for (const [begin, end] of [...invalid.map(x => [x, 4]), ...invalid.map(x => [2, x]), [0, 4], [4, 3]]) {
+-- 
+2.43.0
+
