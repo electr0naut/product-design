@@ -112,12 +112,12 @@ test("order facts: every fact is the string of its column, or null when the cell
   expect(d[0].order).toEqual({
     kind: "new", report: false, client: "DESK", executor: "XLON", clOrdId: "K1", origClOrdId: null, orderId: null, execId: null, execRefId: null,
     symbol: "VOD.L", side: "buy", orderQty: "100", price: "101.5", lastQty: null, lastPx: null, cumQty: null, leavesQty: null, avgPx: null,
-    account: "ACC1", shown: { side: "Buy", type: null, status: null }, counts: true,
+    account: "ACC1", state: null, tif: null, statusReqId: null, text: null, shown: { side: "Buy", type: null, status: null, rejReason: null }, counts: true,
   });
   expect(d[5].order).toEqual({
     kind: "fill", report: true, client: "DESK", executor: "XLON", clOrdId: "K2", origClOrdId: null, orderId: "V9", execId: "E2", execRefId: null,
     symbol: "VOD.L", side: "buy", orderQty: null, price: null, lastQty: "80", lastPx: "101.75", cumQty: "120", leavesQty: "0", avgPx: "101.6667",
-    account: null, shown: { side: "Buy", type: null, status: "Trade" }, counts: true,
+    account: null, state: null, tif: null, statusReqId: null, text: null, shown: { side: "Buy", type: null, status: "Trade", rejReason: null }, counts: true,
   });
   expect(d[9].order.execRefId).toBe("X1");
   expect(d[0].filterValues).toEqual({ account: "ACC1", client: "DESK", executor: "XLON" });

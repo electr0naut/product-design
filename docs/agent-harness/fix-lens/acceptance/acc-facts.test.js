@@ -93,7 +93,7 @@ test("kind: requests and the cancel reject", () => {
     row("9", "BRK", "CLI", 1, [[11, "C2"], [41, "C1"], [37, "O1"]]),
     row("H", "CLI", "BRK", 4, [[11, "C1"]]),
   );
-  expect(r.decoded.map((d) => d.order.kind)).toEqual(["new", "cancelRequest", "replaceRequest", "cancelReject", "other"]);
+  expect(r.decoded.map((d) => d.order.kind)).toEqual(["new", "cancelRequest", "replaceRequest", "cancelReject", "statusRequest"]);
   expect(r.decoded[1].order).toMatchObject({ clOrdId: "C2", origClOrdId: "C1", client: "CLI", executor: "BRK" });
   expect(r.decoded[3].order).toMatchObject({ client: "CLI", executor: "BRK", orderId: "O1" });
 });

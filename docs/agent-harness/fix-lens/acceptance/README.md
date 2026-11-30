@@ -425,3 +425,8 @@ gain it too; in `acc-parties` the report without a TargetCompID no longer joins 
 session, and the log of `acc-filters` now counts sequence numbers per sender so its pair is one session.
 On the landed FXL-53 build 25 tests fail; with the reference change all 725 pass, in 52 files. They hold
 only once FXL-55 has landed.
+
+FXL-56 (more order facts and the OrderStatusRequest event, design section 46), written on 2026-11-30:
+`acc-order-facts.test.js`, 9 tests, is new. In `acc-facts` a 35=H now has the kind `statusRequest`, and in
+`acc-delimited` the whole order facts gain the five new keys, all null. On the landed FXL-55 build 10 tests
+fail; with the reference change all 734 pass, in 53 files.
