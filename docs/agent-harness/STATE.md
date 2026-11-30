@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T00:45:17+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T00:50:10+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- decision applied D-20261130-20: approved test/orders.test.js at 7574ce580931 for FXL-55 [commit d389fe58d6ed, 2026-11-30T23:40:47+00:00, signature: by a listed key]
-- decision applied D-20261130-21: unblocked t_7cdcbcd2 (FXL-55 · gatekeeper (fix 1)) [commit d389fe58d6ed, 2026-11-30T23:40:47+00:00, signature: by a listed key]
+- finished: FXL-55
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -55,7 +54,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - **FXL-51** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-52** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-53** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-55** (open): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: ready, triage: done
+- **FXL-55** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -64,7 +63,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-53', 'enabled': True, 'passed': 717, 'total': 717, 'regressions': [], 'trusted_main': '137f3675a9c1534ca39d955eb2c53c802e5f57d6'}
+{'ticket': 'FXL-55', 'enabled': True, 'passed': 725, 'total': 725, 'regressions': [], 'trusted_main': '7574ce5809311ccc557cc8776fe8c1ea808fc535'}
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-01 05:40 +0100: 1 calls, $0.96 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
