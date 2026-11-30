@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-11-30T20:07:49+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-11-30T22:41:00+0100. Host-only copy: `state.json`.
 Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 
 ## What changed
-- finished: FXL-51
+- decision applied D-20261130-15: loaded 1 ticket(s) from e2ea69fd6007. FXL-52: triage t_f3a8f0a6, gate t_597a06b9, triage waits on accept FXL-51 [commit 61ee239eac30, 2026-11-30T21:39:42+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -52,6 +52,7 @@ Kit: `ffcaa1f0d3cc3591652d4467fd5434416ec8f1dc`
 - **FXL-49** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-50** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-51** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-52** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
