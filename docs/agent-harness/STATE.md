@@ -1,13 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T10:55:11+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T11:04:19+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- decision applied D-20261201-11: released accept FXL-54 (t_65ccc701), held after a hidden regression [commit be62ad6a9639, 2026-12-01T09:53:12+00:00, signature: by a listed key]
-- decision applied D-20261201-12: refreshed the fix-lens copies from 556da39c8ac7: design sha256 852500cd52c6, 57 hidden test files [commit be62ad6a9639, 2026-12-01T09:53:12+00:00, signature: by a listed key]
-- decision applied D-20261201-13: loaded 1 ticket(s) from 556da39c8ac7. FXL-60: triage t_afef45b4, gate t_faff7521, triage waits on accept FXL-54, accept FXL-59 [commit be62ad6a9639, 2026-12-01T09:53:12+00:00, signature: by a listed key]
-- holds now: none
+- decision applied D-20261201-14: retired 6 hidden test(s) from the fix-lens history [commit 17ca9fc163c4, 2026-12-01T10:02:49+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -64,7 +61,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-59** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-54** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-60** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-60** (open): gatekeeper: todo, implementer: running, planner: done, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
 - none
