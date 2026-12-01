@@ -1,12 +1,15 @@
 # Harness state
 
-Written by the runner at 2026-12-01T21:32:45+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T21:40:49+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- hold: expected hidden tests not passing: test_acc_file.py 67 of 70, test_acc_read.py 19 of 20 after RCD-6
-- finished: RCD-6
-- holds now: accept RCD-6 (expected hidden tests not passing: test_acc_file.py 67 of 70, test_acc_read.py 19 of 20 after RCD-6)
+- decision applied D-20261201-33: hold t_439abc4c placed before RCD-7 triage [commit ec3200e9e1e6, 2026-12-01T20:38:34+00:00, signature: by a listed key]
+- decision applied D-20261201-34: refreshed the recon-desk copies from 229d242ddfc1: design sha256 4909c66b1558, 10 hidden test files [commit ec3200e9e1e6, 2026-12-01T20:38:34+00:00, signature: by a listed key]
+- decision applied D-20261201-35: loaded 1 ticket(s) from 229d242ddfc1. RCD-6A: triage t_08bc9285, gate t_abbd77dc, triage waits on accept RCD-10, accept RCD-6 [commit ec3200e9e1e6, 2026-12-01T20:38:34+00:00, signature: by a listed key]
+- decision applied D-20261201-36: ticket.md written for RCD-7; card text replaced on: triage, planner, implementer, gatekeeper, reviewer, scribe [commit ec3200e9e1e6, 2026-12-01T20:38:34+00:00, signature: by a listed key]
+- decision applied D-20261201-37: released accept RCD-6 (t_59eab06a), held for: expected hidden tests not passing: test_acc_file.py 67 of 70, test_acc_read.py 19 of 20 [commit ec3200e9e1e6, 2026-12-01T20:38:34+00:00, signature: by a listed key]
+- holds now: hold before RCD-7
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -74,12 +77,13 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-8** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-9** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-10** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-6A** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - none
 
 ## Holds
-- accept RCD-6 (expected hidden tests not passing: test_acc_file.py 67 of 70, test_acc_read.py 19 of 20 after RCD-6)
+- hold before RCD-7
 
 ## Last hidden-suite result
 {'ticket': 'RCD-6', 'enabled': True, 'passed': 144, 'total': 183, 'regressions': [], 'trusted_main': '96b47db765c1bbdd68780060520984ed01248002'}
