@@ -187,6 +187,17 @@ test("the list is paged on its own: 200 orders a page, a pager after the table, 
   expect(q("#summary .order-pager")).toBeNull();
 });
 
+test("on the last page of the list First and Previous work and Next and Last do not", () => {
+  const r = analyse(MANY(401));
+  const calls = [];
+  draw(r, { orderPage: 3 }, { setOrderPage: (p) => calls.push(p) });
+  const buttons = all("#summary .order-pager button");
+  expect(buttons.map((b) => [b.className, b.disabled])).toEqual([["page-first", false], ["page-prev", false], ["page-next", true], ["page-last", true]]);
+  buttons[0].click();
+  buttons[1].click();
+  expect(calls).toEqual([1, 2]);
+});
+
 test("on the page: the order pager moves the list only; a filter and Decode go back to its first page, a pick does not", async () => {
   await boot();
   const press = (node) => node.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));

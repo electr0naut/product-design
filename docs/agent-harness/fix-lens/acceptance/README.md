@@ -464,3 +464,8 @@ after its findings (`acc-findings-page`), and results made by hand are given `or
 records (`acc-findings-page`, `acc-groups-page`, `acc-reader-page`). The suite is 793 tests in 57 files.
 On the reference build of FXL-60 all 793 pass; on the reference build of FXL-54 21 fail. **These copies
 must not be refreshed before FXL-54 has landed**, or its run would be held for tests it cannot pass.
+
+After FXL-60 (2026-12-01, hardening): one test added to `acc-orders-page.test.js` (now 14), "on the last
+page of the list First and Previous work and Next and Last do not". A mutant that left First always
+disabled survived both the product's tests and this suite. No test was renamed or removed. The suite is
+794 tests in 57 files, and all pass on the landed build of FXL-60.
