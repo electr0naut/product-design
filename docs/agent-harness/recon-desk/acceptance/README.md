@@ -23,5 +23,6 @@ Files for features not built yet fail; that is expected. A test that passed once
 | `test_acc_breaks.py` | RCD-9 | 16 |
 | `test_acc_openapi.py` | RCD-10 | 3 |
 
-Status 2026-12-01: written and collected (183 tests); not yet run against a build. A second agent is
-building phase 1 from the design and tickets alone, without this folder, to check the suite.
+Status 2026-12-01: 185 tests. A second agent built phase 1 from the design and tickets alone, without this
+folder; all 185 pass against that build (run twice, Python 3.12, in a throwaway container). Not yet run on
+Python 3.14 or on the VM.

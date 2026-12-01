@@ -85,7 +85,8 @@ class Api:
         return answer.json()
 
     def get(self, path: str, auth=VIEWER, **params):
-        return self.client.get(path, params=params, auth=auth)
+        # an empty params mapping would make httpx drop a query already in the path
+        return self.client.get(path, params=params or None, auth=auth)
 
     def items(self, path: str, **params) -> list[dict]:
         answer = self.get(path, **{"page_size": 500, **params})
