@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T20:44:26+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T20:50:53+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- RCD-5: the wait for Claude ended
+- decision applied D-20261201-29: released hold t_681a2f8f before RCD-6 [commit f4fdffaa30c7, 2026-12-01T19:49:04+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -66,7 +67,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-2** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-4** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **RCD-5** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: ready, triage: done
+- **RCD-5** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: running, triage: done
 - **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-7** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-8** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -77,7 +78,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - none
 
 ## Holds
-- hold before RCD-6
+- none
 
 ## Last hidden-suite result
 {'ticket': 'RCD-4', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': '75c0fad9eae3cf1282a5056e7f79b9a6611a00da'}
