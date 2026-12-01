@@ -1,14 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T17:55:36+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T18:17:20+0100. Host-only copy: `state.json`.
 Kit: `ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c`
 
 ## What changed
-- decision applied D-20261201-22: mutation rerun of RCD-1 on 17654edcacf9..5f08c7847f5b: no counts. Raw report in the host records: none [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
-- decision applied D-20261201-23: mutation rerun of RCD-2 on 5f08c7847f5b..6cc65eb1c4e3: no counts. Raw report in the host records: none [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
-- decision applied D-20261201-24: mutation rerun of RCD-3 on 6cc65eb1c4e3..d653f6721242: the mutation run errored: mutmut checked no mutant (114 not checked): !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! 1 failed, 51 passed, 1 warning in 4.32s failed to collect stats. runner returned 1. Raw report in the host records: none [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
-- decision applied D-20261201-25: released hold t_06acbf69 before RCD-4 [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
-- holds now: none
+- block: RCD-4 · reviewer
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -70,7 +66,7 @@ Kit: `ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c`
 - **RCD-2** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): mutmut checked no mutant (114 not checked): !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! 1 failed, 51 passed, 1 warning in 4.32s failed to collect stats. runner ret
-- **RCD-4** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **RCD-4** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
 - **RCD-5** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-7** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -79,7 +75,7 @@ Kit: `ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c`
 - **RCD-10** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
-- none
+- RCD-4 · reviewer (`t_418f688e`), head `6c47f6c8654d8509229503ed565e90f54a619374`: RCD-4: 0 proven, 1 blocking-unproven, 2 notes, 0 skipped for budget; $4.5204 (see review.json)
 
 ## Holds
 - none
@@ -88,7 +84,7 @@ Kit: `ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c`
 {'ticket': 'RCD-3', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': 'd653f6721242e5bfbeabcf965b47fd45831a7ae9'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 20:40 +0100: 19 calls, $12.63 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-01 20:40 +0100: 24 calls, $17.15 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
