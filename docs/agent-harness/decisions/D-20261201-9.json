@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-9",
+  "action": "refresh_copies",
+  "key": "FXL-54",
+  "commit": "c3c284526e2d35899badf04bb8d8fabd4f4fcde4",
+  "reason": "Hidden tests for FXL-54 (design sections 43 and 44, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'; PRD AC-045 reworded on his answer of 2026-12-01, 'ok on recommended', to the question whether its 4 decimals or AC-097's 8 hold): no new file, 87 tests in twelve files rewritten for exact sums and figures to 8 decimals. Checked in a throwaway container: on the landed FXL-59 build (trusted main 3fcad82) 87 of 780 fail, with the reference change all 780 pass in 56 files. FXL-59 is finished and the queue is empty, so no card reads the copies while they change. The design file changes: section 43 says isDecimal moves into decimal.js, section 51 names the AC-045 rewording."
+}
