@@ -1,9 +1,14 @@
 """RCD-2: the two accounts and the one error shape (US-004)."""
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
 import base64
 
 import pytest
-from conftest import OPERATOR, VIEWER, error_of
+from test_acc_kit import OPERATOR, VIEWER, api, database_url, error_of, make_api  # noqa: E402, F401
 
 WHO = "/api/v1/whoami"
 
@@ -75,7 +80,7 @@ def test_a_password_with_a_colon_and_other_alphabets_works(make_api, database_ur
     with TestClient(create_app(settings)) as client:
         header = basic("operator:contraseña:ñ€".encode())
         assert client.get(WHO, headers=header).json() == {"account": "operator"}
-        assert client.get(WHO, headers=basic("operator:contrasena:n".encode())).status_code == 401
+        assert client.get(WHO, headers=basic(b"operator:contrasena:n")).status_code == 401
 
 
 def api_ok(client, auth) -> bool:

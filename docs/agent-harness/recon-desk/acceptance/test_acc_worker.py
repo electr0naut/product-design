@@ -1,6 +1,11 @@
 """RCD-8: the worker matches by itself (AC-010). No fixed sleeps: days are polled with a deadline."""
 
-from conftest import record
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from test_acc_kit import api, database_url, make_api, record  # noqa: E402, F401
 
 
 def test_a_load_is_matched_with_no_request(make_api):

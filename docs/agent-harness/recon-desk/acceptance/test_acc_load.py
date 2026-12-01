@@ -1,7 +1,22 @@
 """RCD-5: loading a file (US-001), seen through the answer of POST alone."""
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
 import pytest
-from conftest import COLUMNS, OPERATOR, VIEWER, csv_bytes, error_of, record
+from test_acc_kit import (  # noqa: E402, F401
+    COLUMNS,
+    OPERATOR,
+    VIEWER,
+    api,
+    csv_bytes,
+    database_url,
+    error_of,
+    make_api,
+    record,
+)
 
 
 def test_a_valid_file_is_accepted_and_described(api):

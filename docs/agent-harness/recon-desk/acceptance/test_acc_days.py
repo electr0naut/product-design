@@ -1,7 +1,12 @@
 """RCD-7 and RCD-8: matching a day and its counts (US-002, AC-025), with the worker off."""
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
 import pytest
-from conftest import VIEWER, error_of, record
+from test_acc_kit import VIEWER, api, database_url, error_of, make_api, record  # noqa: E402, F401
 
 ZERO = {"MISSING_INTERNAL": 0, "MISSING_BROKER": 0, "MISMATCH": 0}
 

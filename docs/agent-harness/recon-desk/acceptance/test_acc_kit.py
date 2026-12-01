@@ -1,11 +1,14 @@
-"""Shared fixtures of the Recon Desk hidden acceptance suite.
+"""Shared fixtures and helpers of the Recon Desk hidden acceptance suite.
 
 Only the HTTP API, the file format and the three fixed entry points of the technical design are used.
+Not a conftest.py: the suite is copied into the product's tests/ folder, which has its own. Each test
+file imports the fixtures it uses from here; they then take precedence over the product's.
 """
 
+import atexit
+import tempfile
 import time
 from collections.abc import Callable, Iterator
-from pathlib import Path
 
 import pixeltable_pgserver
 import psycopg
@@ -122,18 +125,22 @@ def error_of(answer, status: int, code: str) -> dict:
     return body["error"]
 
 
-@pytest.fixture(scope="session")
-def pg(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    folder: Path = tmp_path_factory.mktemp("pg")
-    server = pixeltable_pgserver.get_server(folder, cleanup_mode="stop")
-    try:
-        yield server.get_uri()
-    finally:
-        server.cleanup()
+_SERVER = None
+
+
+def server_uri() -> str:
+    """Start one PostgreSQL for the whole run, on first use, whatever file asks first."""
+    global _SERVER
+    if _SERVER is None:
+        folder = tempfile.mkdtemp(prefix="acc-pg-")
+        _SERVER = pixeltable_pgserver.get_server(folder, cleanup_mode="stop")
+        atexit.register(_SERVER.cleanup)
+    return _SERVER.get_uri()
 
 
 @pytest.fixture
-def database_url(pg: str, request: pytest.FixtureRequest) -> str:
+def database_url(request: pytest.FixtureRequest) -> str:
+    pg = server_uri()
     name = f"acc_{abs(hash(request.node.nodeid)) % 10**12}_{time.monotonic_ns() % 10**9}"
     with psycopg.connect(pg, autocommit=True) as conn:
         conn.execute(f'CREATE DATABASE "{name}"')
@@ -171,3 +178,8 @@ def make_api(database_url: str) -> Iterator[Callable[..., Api]]:
 def api(make_api: Callable[..., Api]) -> Api:
     """An app with the worker off: tests call `api.match()` themselves."""
     return make_api()
+
+
+def test_the_suite_can_start_its_database():
+    with psycopg.connect(server_uri()) as conn:
+        assert conn.execute("SELECT 1").fetchone() == (1,)

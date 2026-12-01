@@ -1,8 +1,13 @@
 """RCD-1: the service starts on an empty database and reports its health."""
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
 import psycopg
-from conftest import OPERATOR, VIEWER
 from fastapi.testclient import TestClient
+from test_acc_kit import OPERATOR, VIEWER, api, database_url, make_api  # noqa: E402, F401
 
 
 def test_health_needs_no_credentials_and_reports_ok(api):

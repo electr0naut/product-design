@@ -1,6 +1,11 @@
 """RCD-10: the API document names the product's routes and no other (TR-003)."""
 
-from conftest import OPERATOR, VIEWER, error_of
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from test_acc_kit import OPERATOR, VIEWER, api, database_url, error_of, make_api  # noqa: E402, F401
 
 ROUTES = {
     ("get", "/health"),

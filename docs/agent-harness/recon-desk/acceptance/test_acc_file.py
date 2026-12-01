@@ -1,7 +1,21 @@
 """RCD-4 seen through RCD-6: which records are rejected, where and why (AC-002, AC-006)."""
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
 import pytest
-from conftest import COLUMNS, DAY, csv_bytes, error_of, record
+from test_acc_kit import (  # noqa: E402, F401
+    COLUMNS,
+    DAY,
+    api,
+    csv_bytes,
+    database_url,
+    error_of,
+    make_api,
+    record,
+)
 
 LONG = "A" * 65
 

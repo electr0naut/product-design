@@ -1,9 +1,23 @@
 """RCD-6: reading loads and executions, paging, exact values (AC-006, AC-007)."""
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
 import json
 
 import pytest
-from conftest import COLUMNS, VIEWER, csv_bytes, error_of, record
+from test_acc_kit import (  # noqa: E402, F401
+    COLUMNS,
+    VIEWER,
+    api,
+    csv_bytes,
+    database_url,
+    error_of,
+    make_api,
+    record,
+)
 
 EXECUTION_KEYS = {
     "id",
