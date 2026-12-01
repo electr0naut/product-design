@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-32",
+  "action": "release",
+  "repo": "recon-desk",
+  "key": "RCD-6",
+  "reason": "Same release as D-20261201-31, which the runner rejected because two cards were titled 'hold before RCD-6'. Ubay Gonzalez archived the older, already released one (t_681a2f8f) by hand on 2026-12-01 and pasted the result ('Archived t_681a2f8f', status archived), so one hold card is left, t_d509105f. The hold of D-20261201-30 was a pause for the Codex sign-in, which is done: planner and implementer both read the one root sign-in (credential id 452d8b). The profiles are unchanged; whether Codex or a fallback serves RCD-6 depends on the account's usage limit, as it did for RCD-1 to RCD-5, which passed their gates and reviews."
+}
