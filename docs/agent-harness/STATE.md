@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T02:57:39+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T03:05:30+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- block: FXL-59 · gatekeeper (fix 1)
+- decision applied D-20261201-7: approved test/orderbook.test.js at 3fcad826b254 for FXL-59 [commit 334130a072dc, 2026-12-01T01:58:08+00:00, signature: by a listed key]
+- decision applied D-20261201-8: unblocked t_f57ef50c (FXL-59 · gatekeeper (fix 1)) [commit 334130a072dc, 2026-12-01T01:58:08+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -59,10 +60,10 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - **FXL-57** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-58** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
-- **FXL-59** (open): gatekeeper: done, gatekeeper (fix 1): blocked, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
+- **FXL-59** (open): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: ready, triage: done
 
 ## Blocks
-- FXL-59 · gatekeeper (fix 1) (`t_f57ef50c`), head `3fcad826b254998bc575e57d2200bc15af5ae0f2`: FXL-59: the fix pass edited or deleted tests that exist on base (test/orderbook.test.js); a person must decide
+- none
 
 ## Holds
 - none
@@ -71,7 +72,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 {'ticket': 'FXL-58', 'enabled': True, 'passed': 774, 'total': 774, 'regressions': [], 'trusted_main': 'b599dad012a74512c382ca0c18c460b1633cef9e'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 05:40 +0100: 9 calls, $8.92 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-01 05:40 +0100: 10 calls, $10.71 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
