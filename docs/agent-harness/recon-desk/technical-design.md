@@ -1,7 +1,7 @@
 # Recon Desk - Technical Design
 
 **Version:** 1.0, for PRD v1.0, phase 1 (US-001 to US-004).
-**Status:** Draft. Not approved.
+**Status:** v1.0 (phase 1) approved by Ubay Gonzalez on 2026-12-01 ("yes"), with the ten decisions of section 14.
 
 Phases 2 to 4 get their sections when phase 1 has landed. Where a phase 1 choice was made with a later phase in mind, the section says so.
 
