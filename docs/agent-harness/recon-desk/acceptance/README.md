@@ -18,7 +18,7 @@ Files for features not built yet fail; that is expected. A test that passed once
 | `test_acc_load.py` | RCD-5 | 27 |
 | `test_acc_file.py` | RCD-6 | 70 |
 | `test_acc_read.py` | RCD-6 | 20 |
-| `test_acc_days.py` | RCD-8 | 13 |
+| `test_acc_days.py` | RCD-8 | 14 |
 | `test_acc_worker.py` | RCD-8 | 5 |
 | `test_acc_breaks.py` | RCD-9 | 16 |
 | `test_acc_openapi.py` | RCD-10 | 3 |

@@ -7,7 +7,7 @@ labels = []
 +++
 Technical design sections 5 and 7. PRD US-002 and US-003 (AC-011 to AC-014, AC-020 to AC-022, AC-024).
 
-Add migration `0003_breaks.sql` with the tables `breaks` and `break_events` of section 5: the unique key on
+Add migration `0004_breaks.sql` with the tables `breaks` and `break_events` of section 5: the unique key on
 `breaks (broker, trade_date, exec_id)`, the `CHECK`s on `type` (`MISSING_INTERNAL`, `MISSING_BROKER`,
 `MISMATCH`), `state` (`OPEN`, `CLOSED`), `close_reason` (null or `RESOLVED_BY_DATA`) and `event` (`OPENED`,
 `CHANGED`, `CLOSED`, `REOPENED`), and the foreign key from `break_events.break_id`.
@@ -54,6 +54,6 @@ Acceptance criteria
 - AC11: A load that arrives between the read of `requested_seq` and the commit is not lost: after that
   commit the day is still waiting (`requested_seq > matched_seq`). (Test with two connections.)
 
-Files expected to change: new `src/recondesk/migrations/0003_breaks.sql`, `src/recondesk/matching.py`,
+Files expected to change: new `src/recondesk/migrations/0004_breaks.sql`, `src/recondesk/matching.py`,
 `tests/test_matching.py`. `tests/test_migrate.py` may change only where it asserts the list of versions
 `upgrade` returns.

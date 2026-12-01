@@ -6,7 +6,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import pytest
-from test_acc_kit import VIEWER, api, database_url, error_of, make_api, record  # noqa: E402, F401
+from test_acc_kit import (  # noqa: E402, F401
+    COLUMNS,
+    VIEWER,
+    api,
+    csv_bytes,
+    database_url,
+    error_of,
+    make_api,
+    record,
+)
 
 ZERO = {"MISSING_INTERNAL": 0, "MISSING_BROKER": 0, "MISMATCH": 0}
 
@@ -129,3 +138,9 @@ def test_a_load_of_repeats_or_rejections_only_wakes_no_day(api):
     assert api.day()["matching"] is False
     assert api.match() == 0
     assert api.get("/api/v1/days").json()["total"] == 1
+
+
+def test_a_refused_file_wakes_no_day(api):
+    error_of(api.post("broker", csv_bytes([record()], COLUMNS[:-1])), 422, "HEADER_MISSING_COLUMN")
+    error_of(api.post("other", csv_bytes([record()])), 422, "SOURCE_INVALID")
+    assert api.get("/api/v1/days").json()["total"] == 0

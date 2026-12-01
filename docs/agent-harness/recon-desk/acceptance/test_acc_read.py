@@ -52,7 +52,6 @@ def test_a_refused_file_leaves_nothing_behind(api):
     error_of(api.post("other", csv_bytes([record()])), 422, "SOURCE_INVALID")
     assert api.get("/api/v1/loads").json()["total"] == 0
     assert api.get("/api/v1/executions").json()["total"] == 0
-    assert api.get("/api/v1/days").json()["total"] == 0
 
 
 def test_unknown_and_malformed_load_ids(api):
