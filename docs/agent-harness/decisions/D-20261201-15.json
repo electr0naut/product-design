@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-15",
+  "action": "refresh_copies",
+  "key": "FXL-60",
+  "commit": "28a6faf78439f68ec9a76f0b9746fc0361b78226",
+  "reason": "Hardening after FXL-60 (Ubay Gonzalez, 2026-12-01: 'go with your recommendation'): one hidden test added to acc-orders-page.test.js (now 14), the order pager on its last page. A mutant that left First always disabled survived the product's tests and the hidden suite. No test renamed or removed. Checked in a throwaway container on the landed source of FXL-60: 794 of 794 pass in 57 files, and five pager mutants each fail the new test. The queue is empty, so no card reads the copies while they change. The design file is unchanged."
+}
