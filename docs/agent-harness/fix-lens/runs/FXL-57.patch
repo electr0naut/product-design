@@ -1,0 +1,533 @@
+From 194d0536e779ae7f8115252b08d2cb33c028125b Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 1 Dec 2026 01:33:49 +0100
+Subject: [PATCH] FXL-57: derive order book state and exact fill totals
+
+---
+ src/analyse.js             |  14 ++-
+ src/orderbook.js           | 128 ++++++++++++++++++++++
+ test/analyse.test.js       |  18 ++--
+ test/delimited.test.js     |   4 +-
+ test/framing.test.js       |   2 +-
+ test/orderbook.test.js     | 210 +++++++++++++++++++++++++++++++++++++
+ test/readers.test.js       |   9 +-
+ test/static-checks.test.js |   2 +-
+ 8 files changed, 370 insertions(+), 17 deletions(-)
+ create mode 100644 src/orderbook.js
+ create mode 100644 test/orderbook.test.js
+
+diff --git a/src/analyse.js b/src/analyse.js
+index d9ff079..cf0c446 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -1,10 +1,20 @@
+ import { READERS, readerFor } from './readers/index.js';
++import { orderGroups } from './orders.js';
++import { orderBook } from './orderbook.js';
++
++function withOrders(reading) {
++  const { decoded } = reading;
++  const orders = reading.ok !== false && decoded?.length ? orderBook(decoded, orderGroups(decoded)).orders : [];
++  return { ...reading, orders };
++}
+ 
+ export function analyse(text, options = {}, readerId) {
+-  return readerFor(text, readerId).read(text, options);
++  return withOrders(readerFor(text, readerId).read(text, options));
+ }
+ 
+ export function reanalyse(result, options = {}) {
+   const reader = READERS.find(reader => reader.id === result.reader.id);
+-  return reader?.reread ? reader.reread(result, options) : result;
++  if (!reader?.reread) return result;
++  const updated = reader.reread(result, options);
++  return updated === result ? result : withOrders(updated);
+ }
+diff --git a/src/orderbook.js b/src/orderbook.js
+new file mode 100644
+index 0000000..a978294
+--- /dev/null
++++ b/src/orderbook.js
+@@ -0,0 +1,128 @@
++import { ZERO, add, compare, multiply, parse, quotient, subtract, text } from './decimal.js';
++
++function executionKey({ executor, orderId }, execId) {
++  return execId == null || execId === '' ? null : JSON.stringify([executor ?? '', orderId ?? '', execId]);
++}
++
++function startAgain(walk, { number, order }) {
++  walk.base = number;
++  walk.qty = parse(order.cumQty);
++  const avgPx = parse(order.avgPx);
++  walk.numerator = walk.qty && avgPx ? multiply(walk.qty, avgPx) : null;
++  // Old references now behave like missing ones, but old reports are still duplicates.
++  walk.executions.clear();
++}
++
++function executionAmounts({ lastQty, lastPx }) {
++  const qty = parse(lastQty);
++  const px = parse(lastPx);
++  return qty && compare(qty, ZERO) > 0 && px ? { qty, notional: multiply(qty, px) } : null;
++}
++
++function adjustTotals(walk, execution, operation) {
++  walk.qty = operation(walk.qty, execution.qty);
++  if (walk.numerator !== null) walk.numerator = operation(walk.numerator, execution.notional);
++}
++
++// False means the report cannot be applied to the executions we know about.
++function applyReport(walk, order, key) {
++  if (order.kind === 'fill') {
++    const execution = executionAmounts(order);
++    if (!execution) return false;
++    if (key !== null) walk.executions.set(key, execution);
++    adjustTotals(walk, execution, add);
++  } else if (order.kind === 'tradeCancel' || order.kind === 'tradeCorrect') {
++    const execution = walk.executions.get(executionKey(order, order.execRefId));
++    if (!execution) return false;
++    if (order.kind === 'tradeCancel') {
++      if (!execution.removed) adjustTotals(walk, execution, subtract);
++      execution.removed = true;
++    } else {
++      if (!execution.removed) {
++        const amounts = executionAmounts(order);
++        if (!amounts) return false;
++        adjustTotals(walk, execution, subtract);
++        Object.assign(execution, amounts);
++        adjustTotals(walk, execution, add);
++      }
++      if (key !== null) walk.executions.set(key, execution);
++    }
++  }
++  return true;
++}
++
++function walkReport(walk, record, hadNew) {
++  if (walk.qty === null) return;
++  const { order } = record;
++  const key = executionKey(order, order.execId);
++  if (key !== null) {
++    if (walk.seen.has(key)) return;
++    walk.seen.add(key);
++  }
++  if (!applyReport(walk, order, key)) {
++    startAgain(walk, record);
++  } else if (walk.first && !hadNew) {
++    const cumQty = parse(order.cumQty);
++    if (cumQty && compare(cumQty, walk.qty) > 0) startAgain(walk, record);
++  }
++  walk.first = false;
++}
++
++function stateOf({ number, order }) {
++  const word = order.state ?? null;
++  const rejected = word === 'rejected';
++  return {
++    word, shown: order.shown?.status ?? null, asOf: number,
++    rejReason: rejected ? order.shown?.rejReason ?? null : null,
++    text: rejected ? order.text ?? null : null,
++  };
++}
++
++function endedAs(tif, state, qty) {
++  if (tif !== 'ioc' && tif !== 'fok') return null;
++  if (state?.word === 'filled') return 'filled in full';
++  if (qty === null || (state?.word !== 'cancelled' && state?.word !== 'expired')) return null;
++  const sign = compare(qty, ZERO);
++  if (sign > 0) return 'filled in part, the rest cancelled';
++  return sign === 0 ? 'cancelled without a fill' : null;
++}
++
++function readOrder({ clOrdIds, orderIds, sessions, numbers }, byNumber) {
++  const walk = {
++    seen: new Set(), executions: new Map(), qty: ZERO, numerator: ZERO, first: true, base: null,
++  };
++  let firstNew = null;
++  let firstNonRepeat = null;
++  let lastStateReport = null;
++  let findings = 0;
++  for (const number of numbers) {
++    const record = byNumber.get(number);
++    findings += record.findings?.length ?? 0;
++    if (typeof record.repeats === 'number') continue;
++    firstNonRepeat ??= record;
++
++    const { order } = record;
++    if (order.report === true) {
++      if (order.kind !== 'status') lastStateReport = record;
++      if (order.counts === true) walkReport(walk, record, firstNew !== null);
++    }
++    if (order.kind === 'new') firstNew ??= record;
++  }
++
++  const terms = firstNew ?? firstNonRepeat ?? byNumber.get(numbers[0]);
++  const tif = terms.order.tif ?? null;
++  const state = lastStateReport === null ? null : stateOf(lastStateReport);
++  const { qty, numerator, base } = walk;
++  return {
++    ids: [...clOrdIds, ...orderIds], sessions, numbers, terms: terms.number, state, tif,
++    ended: endedAs(tif, state, qty), filled: qty === null ? null : text(qty),
++    avgPx: qty === null || numerator === null ? null : quotient(numerator, qty), base, findings,
++  };
++}
++
++/** Read the order book from grouped reader-neutral facts, without changing either input. */
++export function orderBook(decoded, groups) {
++  const byNumber = new Map(decoded.map(record => [record.number, record]));
++  const orders = groups.map(group => readOrder(group, byNumber));
++  return { orders, findings: new Map(), notes: new Map(), also: new Map(), answers: new Map() };
++}
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index c3f9c17..08cc144 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -28,7 +28,7 @@ const recordFacts = ({ head, order, filterValues, fields }) => ({ head, order, f
+ 
+ test('test_analyse_result_has_exact_public_keys', () => {
+   const result = analyse(valid(1) + valid(2).replace('35=A', '35=Z') + frame('A', 1, 'B', 'A', []));
+-  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'pairs', 'reader', 'sessions', 'timeline']);
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'orders', 'pairs', 'reader', 'sessions', 'timeline']);
+   expect(readerMetadata(result)).toEqual(fixReaderMetadata);
+   expect(result.errors).toMatchObject([{ number: 2, rule: 'checksum' }]);
+   expect(result.pairs).toHaveLength(1);
+@@ -39,7 +39,7 @@ test('test_analyse_result_has_exact_public_keys', () => {
+ 
+ test('test_analyse_over_limit_returns_warning_without_decoding', () => {
+   const text = valid(1) + 'x'.repeat(10_485_761);
+-  expect(analyse(text)).toEqual({ ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...fixReaderMetadata });
++  expect(analyse(text)).toEqual({ ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], orders: [], ...fixReaderMetadata });
+ });
+ 
+ test('test_analyse_malformed_between_valid_messages_skips_decode_and_event', () => {
+@@ -73,7 +73,7 @@ test('test_analyse_over_candidate_limit_returns_empty_results', () => {
+   const text = atLimit + heartbeat(10_001);
+   expect(Buffer.byteLength(text)).toBeLessThan(1_048_576);
+   expect(analyse(text)).toEqual({
+-    ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...fixReaderMetadata,
++    ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], orders: [], ...fixReaderMetadata,
+   });
+   expect(checkLimits(atLimit).ok).toBe(true);
+ });
+@@ -215,8 +215,8 @@ test('test_analyse_mixed_group_layouts_exposes_rows_aligned_to_decoded_fields',
+ 
+ test('test_analyse_no_accepted_messages_has_empty_sessions', () => {
+   const result = analyse(valid(1).replace('35=A', '35=Z'));
+-  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'pairs', 'reader', 'sessions', 'timeline']);
+-  expect(result).toMatchObject({ ok: true, decoded: [], messages: [], pairs: [], sessions: [] });
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'orders', 'pairs', 'reader', 'sessions', 'timeline']);
++  expect(result).toMatchObject({ ok: true, decoded: [], messages: [], pairs: [], sessions: [], orders: [] });
+   expect(result.errors).toMatchObject([{ number: 1, rule: 'checksum' }]);
+ });
+ 
+@@ -476,8 +476,8 @@ test('test_analyse_fix_dispatch_matches_direct_reader', async () => {
+   const direct = fixReader.read(text, {});
+   expect(direct.decoded).toHaveLength(2);
+   expect(direct.errors).toEqual([]);
+-  expect(analyse(text)).toEqual(direct);
+-  expect(analyse(text, {}, 'fix')).toEqual(direct);
++  expect(analyse(text)).toEqual({ ...direct, orders: [] });
++  expect(analyse(text, {}, 'fix')).toEqual({ ...direct, orders: [] });
+ });
+ 
+ test('test_analyse_unrecognised_text_returns_empty_fix_reading', async () => {
+@@ -486,9 +486,9 @@ test('test_analyse_unrecognised_text_returns_empty_fix_reading', async () => {
+   const result = analyse(text);
+   expect(result).toEqual({
+     ok: true, limit: { ok: true, bytes: text.length, messages: 0, warning: null },
+-    messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...fixReaderMetadata,
++    messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], orders: [], ...fixReaderMetadata,
+   });
+-  expect(result).toEqual(fixReader.read(text, {}));
++  expect(result).toEqual({ ...fixReader.read(text, {}), orders: [] });
+ });
+ 
+ test('test_analyse_late_fix_is_decoded_by_fallback', async () => {
+diff --git a/test/delimited.test.js b/test/delimited.test.js
+index 320f6a9..f8ba264 100644
+--- a/test/delimited.test.js
++++ b/test/delimited.test.js
+@@ -55,10 +55,10 @@ test('test_analyse_delimited_and_fix_input_selects_matching_reader', () => {
+ test('test_analyse_explicit_reader_name_overrides_detection', () => {
+   const forcedFix = analyse(exportText, {}, 'fix');
+   expect(forcedFix.reader.id).toBe('fix');
+-  expect(forcedFix).toEqual(fixReader.read(exportText, {}));
++  expect(forcedFix).toEqual({ ...fixReader.read(exportText, {}), orders: [] });
+   const forcedDelimited = analyse(heartbeat, {}, 'delimited');
+   expect(forcedDelimited.reader).toEqual(metadata);
+-  expect(forcedDelimited).toEqual(read(heartbeat));
++  expect(forcedDelimited).toEqual({ ...read(heartbeat), orders: [] });
+ });
+ 
+ test('test_delimited_read_valid_row_returns_reader_neutral_reading', () => {
+diff --git a/test/framing.test.js b/test/framing.test.js
+index 3d555dc..c15f8d7 100644
+--- a/test/framing.test.js
++++ b/test/framing.test.js
+@@ -464,7 +464,7 @@ test('test_analyse_single_byte_reference_preserves_text_and_contract', () => {
+   expect(checkMessage(candidate, latin1Reference)).toBeNull();
+ 
+   const result = analyse(latin1Reference);
+-  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'pairs', 'reader', 'sessions', 'timeline']);
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'orders', 'pairs', 'reader', 'sessions', 'timeline']);
+   expect(result.ok).toBe(true);
+   expect(result.messages).toEqual(candidates);
+   expect(result.errors).toEqual([]);
+diff --git a/test/orderbook.test.js b/test/orderbook.test.js
+new file mode 100644
+index 0000000..f8d0f0e
+--- /dev/null
++++ b/test/orderbook.test.js
+@@ -0,0 +1,210 @@
++import { expect, test } from 'vitest';
++import { analyse, reanalyse } from '../src/analyse.js';
++import { orderGroups } from '../src/orders.js';
++import { buildMessage } from './helpers/fix.js';
++
++const loadBook = import.meta.glob('../src/orderbook.js')['../src/orderbook.js'];
++const book = async (decoded, groups = orderGroups(decoded)) => {
++  expect(loadBook, 'orderBook module').toBeTypeOf('function');
++  const { orderBook } = await loadBook();
++  return orderBook(decoded, groups);
++};
++
++const record = (number, order, extra = {}) => ({
++  number, session: 1, repeats: null,
++  order: { executor: 'venue', orderId: 'O1', counts: true, report: true, state: null, tif: null,
++    shown: { status: null, rejReason: null }, ...order },
++  ...extra,
++});
++const newOrder = (number = 1, tif = null) => record(number, { kind: 'new', report: false, tif });
++const fill = (number, lastQty, lastPx, order = {}, extra = {}) => record(number, {
++  kind: 'fill', execId: `E${number}`, state: 'partiallyFilled', lastQty, lastPx, ...order,
++}, extra);
++const adjustment = (number, kind, execRefId, order = {}) => record(number, {
++  kind, execRefId, execId: `E${number}`, ...order,
++});
++const exact = text => ({ text, rounded: false });
++async function expectTotals(decoded, filled, avgPx, base = null) {
++  const { orders } = await book(decoded);
++  expect(orders).toHaveLength(1);
++  expect(orders[0]).toMatchObject({ filled, avgPx, base });
++}
++
++const frame = (type, seq, sender, target, fields) => buildMessage([
++  [8, 'FIX.4.4'], [35, type], [34, seq], [49, sender], [56, target], ...fields,
++]);
++
++test('test_analyse_filled_fix_order_exposes_terms_state_and_totals', () => {
++  const report = (seq, status, execType, fields) => frame('8', seq, 'B', 'A', [
++    [11, 'C1'], [37, 'O1'], [17, `E${seq}`], [150, execType], [39, status],
++    [55, 'ACME'], [54, '1'], ...fields,
++  ]);
++  const reading = analyse([
++    frame('D', 1, 'A', 'B', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, '100'], [40, '1']]),
++    report(1, '0', '0', [[14, '0'], [151, '100'], [6, '0']]),
++    report(2, '1', 'F', [[32, '40'], [31, '10'], [14, '40'], [151, '60'], [6, '10']]),
++    report(3, '2', 'F', [[32, '60'], [31, '10.5'], [14, '100'], [151, '0'], [6, '10.3']]),
++  ].join(''));
++  expect(reading.errors).toEqual([]);
++  expect(reading.orders).toEqual([{
++    ids: ['C1', 'O1'], sessions: [1], numbers: [1, 2, 3, 4], terms: 1,
++    state: { word: 'filled', shown: 'Filled', rejReason: null, text: null, asOf: 4 },
++    tif: null, ended: null, filled: '100', avgPx: exact('10.3'), base: null,
++    findings: reading.decoded.reduce((total, item) => total + item.findings.length, 0),
++  }]);
++  const stale = { ...reading, orders: [] };
++  expect(reanalyse(stale).orders).toEqual(reading.orders);
++  expect(stale.orders).toEqual([]);
++});
++
++test('test_order_book_repeating_average_rounds_to_eight_places', async () => {
++  await expectTotals([fill(1, '1', '10'), fill(2, '2', '11')], '3', { text: '10.66666667', rounded: true });
++});
++
++test('test_order_book_fractional_fills_preserve_exact_totals', async () => {
++  await expectTotals([fill(1, '0.1', '0.1'), fill(2, '0.2', '0.4')], '0.3', exact('0.3'));
++});
++
++test('test_order_book_second_trade_cancel_leaves_totals_unchanged', async () => {
++  const log = [fill(1, '4', '10'), fill(2, '2', '7')];
++  await expectTotals(log, '6', exact('9'));
++  log.push(adjustment(3, 'tradeCancel', 'E1'));
++  await expectTotals(log, '2', exact('7'));
++  log.push(adjustment(4, 'tradeCancel', 'E1', { cumQty: '111', avgPx: '555' }));
++  await expectTotals(log, '2', exact('7'));
++});
++
++test('test_order_book_trade_correction_aliases_resolve_to_one_execution', async () => {
++  const log = [fill(1, '4', '10')];
++  log.push(adjustment(2, 'tradeCorrect', 'E1', { lastQty: '3', lastPx: '12' }));
++  await expectTotals(log, '3', exact('12'));
++  log.push(adjustment(3, 'tradeCorrect', 'E2', { lastQty: '5', lastPx: '8' }));
++  await expectTotals(log, '5', exact('8'));
++  log.push(adjustment(4, 'tradeCancel', 'E3'));
++  await expectTotals(log, '0', null);
++});
++
++test('test_order_book_drop_copy_fill_counts_once_across_sessions', async () => {
++  const decoded = [fill(1, '4', '10'), fill(2, '6', '25', { execId: 'E1' }, { session: 2 })];
++  expect(decoded.every(item => item.order.counts)).toBe(true);
++  const groups = orderGroups(decoded);
++  expect(groups).toEqual([{ clOrdIds: [], orderIds: ['O1'], sessions: [1, 2], numbers: [1, 2] }]);
++  const { orders } = await book(decoded, groups);
++  expect(orders).toMatchObject([{ sessions: [1, 2], filled: '4', avgPx: exact('10'), base: null }]);
++});
++
++test('test_order_book_unusable_fill_rebases_and_adds_later_fills', async () => {
++  for (const [qty, px] of [[null, '9'], ['0', '9'], ['-1', '9'], ['1e1', '9'], ['1', null], ['1', 'bad']]) {
++    const decoded = [fill(1, '2', '6'), fill(2, qty, px, { cumQty: '8', avgPx: '10' })];
++    await expectTotals(decoded, '8', exact('10'), 2);
++    await expectTotals([...decoded, fill(3, '2', '15')], '10', exact('11'), 2);
++  }
++});
++
++test('test_order_book_unresolved_trade_reference_rebases_totals', async () => {
++  for (const kind of ['tradeCancel', 'tradeCorrect']) {
++    for (const [prior, ref] of [[[], 'missing'], [[fill(2, null, null, { cumQty: '8', avgPx: '10' })], 'E1']]) {
++      const decoded = [fill(1, '2', '6'), ...prior, adjustment(3, kind, ref, {
++        lastQty: '1', lastPx: '7', cumQty: '6', avgPx: '10',
++      })];
++      await expectTotals(decoded, '6', exact('10'), 3);
++      await expectTotals([...decoded, fill(4, '2', '14')], '8', exact('11'), 3);
++    }
++  }
++});
++
++test('test_order_book_rebase_without_decimal_fields_limits_fill_output', async () => {
++  await expectTotals([fill(1, null, null, { cumQty: '8', avgPx: 'NaN' }), fill(2, '2', '15')], '10', null, 1);
++  await expectTotals([fill(1, '2', '6'), fill(2, null, null, { cumQty: 'bad', avgPx: '9' }),
++    fill(3, '2', '15'), fill(4, null, null, { cumQty: '10', avgPx: '12' })], null, null, 2);
++});
++
++test('test_order_book_first_report_seeds_base_only_without_prior_new', async () => {
++  const report = number => fill(number, '10', '7', { cumQty: '50', avgPx: '9' });
++  await expectTotals([report(1)], '50', exact('9'), 1);
++  await expectTotals([newOrder(), report(2)], '10', exact('7'));
++  await expectTotals([report(1), newOrder(2)], '50', exact('9'), 1);
++});
++
++test('test_order_book_immediate_time_in_force_maps_terminal_outcomes', async () => {
++  for (const tif of ['ioc', 'fok', null]) {
++    for (const [state, qty, ended] of [
++      ['filled', '4', 'filled in full'],
++      ['cancelled', '4', 'filled in part, the rest cancelled'],
++      ['expired', '4', 'filled in part, the rest cancelled'],
++      ['cancelled', '0', 'cancelled without a fill'], ['expired', '0', 'cancelled without a fill'],
++      ['cancelled', null, null], ['partiallyFilled', '4', null], ['rejected', '0', null],
++    ]) {
++      const decoded = [newOrder(1, tif), qty === '0'
++        ? record(2, { kind: 'other', state }) : fill(2, qty, '10', { state })];
++      const { orders: [order] } = await book(decoded);
++      expect(order).toMatchObject({ tif, filled: qty, ended: tif === null ? null : ended });
++    }
++    const { orders: [order] } = await book([newOrder(1, tif)]);
++    expect(order).toMatchObject({ state: null, ended: null });
++  }
++});
++
++test('test_order_book_non_counting_reports_do_not_walk_fills', async () => {
++  const { orders } = await book([
++    fill(1, '2', '10'),
++    fill(2, '50', '30', { counts: false, state: 'filled', shown: { status: 'Filled', rejReason: 'stray' }, text: 'stray' }),
++    fill(3, '4', '300', { counts: false, state: 'expired' }, { repeats: 1 }),
++    record(4, { kind: 'status', state: 'cancelled' }),
++  ]);
++  expect(orders).toMatchObject([{ filled: '2', avgPx: exact('10'), base: null,
++    state: { word: 'filled', shown: 'Filled', asOf: 2, rejReason: null, text: null } }]);
++});
++
++test('test_analyse_delimited_order_rows_expose_order_book', () => {
++  const result = analyse('Event,Symbol,Side,ClOrdID,OrderID,ExecID,LastQty,LastPx\n'
++    + 'New,ACME,buy,C1,,,,\nFill,ACME,buy,C1,O1,E1,2.5,10.5');
++  expect(result.reader.id).toBe('delimited');
++  expect(result.messages).toEqual([]);
++  expect(result.errors).toEqual([]);
++  expect(result.orders).toEqual([{
++    ids: ['C1', 'O1'], sessions: [''], numbers: [1, 2], terms: 1, tif: null, ended: null,
++    state: { word: null, shown: 'Fill', rejReason: null, text: null, asOf: 2 },
++    filled: '2.5', avgPx: exact('10.5'), base: null, findings: 0,
++  }]);
++  expect(reanalyse(result)).toBe(result);
++});
++
++function freeze(value) {
++  if (value !== null && typeof value === 'object') {
++    Object.values(value).forEach(freeze);
++    Object.freeze(value);
++  }
++  return value;
++}
++
++test('test_order_book_frozen_inputs_remain_unchanged', async () => {
++  const rejected = { kind: 'other', state: 'rejected', shown: { status: 'Rejected', rejReason: 'Unknown order' }, text: 'No match' };
++  const decoded = freeze([
++    record(1, { kind: 'new', report: false, counts: false, tif: 'ioc' }, { repeats: 0, findings: [{ rule: 'one' }] }),
++    record(2, { kind: 'new', report: false, counts: false, orderId: 'O2', tif: 'fok' }, { repeats: 0 }),
++    record(3, rejected, { findings: [{ rule: 'two' }, { rule: 'three' }] }),
++  ]);
++  const groups = freeze(orderGroups(decoded));
++  const snapshot = structuredClone({ decoded, groups });
++  expect(await book(decoded, groups)).toEqual({
++    orders: [{ ids: ['O1'], sessions: [1], numbers: [1, 3], terms: 3,
++      state: { word: 'rejected', shown: 'Rejected', rejReason: 'Unknown order', text: 'No match', asOf: 3 },
++      tif: null, ended: null, filled: '0', avgPx: null, base: null, findings: 3 },
++    { ids: ['O2'], sessions: [1], numbers: [2], terms: 2, state: null, tif: 'fok', ended: null,
++      filled: '0', avgPx: null, base: null, findings: 0 }],
++    findings: new Map(), notes: new Map(), also: new Map(), answers: new Map(),
++  });
++  expect({ decoded, groups }).toEqual(snapshot);
++});
++
++test('test_order_book_nine_thousand_reports_completes_under_one_second', async () => {
++  const decoded = Array.from({ length: 9000 }, (_, i) => fill(i + 1, '1', i % 2 === 0 ? '10' : '12'));
++  const groups = orderGroups(decoded);
++  expect(loadBook, 'orderBook module').toBeTypeOf('function');
++  const { orderBook } = await loadBook();
++  const start = performance.now();
++  const { orders } = orderBook(decoded, groups);
++  expect(performance.now() - start).toBeLessThan(1000);
++  expect(orders).toMatchObject([{ filled: '9000', avgPx: exact('11'), state: { asOf: 9000 }, base: null }]);
++});
+diff --git a/test/readers.test.js b/test/readers.test.js
+index 68bf44c..95b49a0 100644
+--- a/test/readers.test.js
++++ b/test/readers.test.js
+@@ -103,7 +103,12 @@ test('test_analyse_registered_reader_handles_its_text_until_removed', async () =
+   const reader = exportReader();
+   await withReaders([reader], () => {
+     expect(reader.detect(exportText)).toBe(0.5);
+-    expect(analyse(exportText)).toEqual(reader.read(exportText));
++    expect(analyse(exportText)).toEqual({
++      ...reader.read(exportText),
++      orders: [{ ids: ['Client-1', 'Venue-1'], sessions: [''], numbers: [1, 2], terms: 1,
++        state: { word: null, shown: 'Part done', rejReason: null, text: null, asOf: 2 },
++        tif: null, ended: null, filled: '4', avgPx: { text: '10.5', rounded: false }, base: null, findings: 0 }],
++    });
+     expect(analyse(heartbeat('|'))).toMatchObject({ reader: { id: 'fix' }, decoded: [{ number: 1 }], errors: [] });
+   });
+   expect(analyse(exportText)).toMatchObject({ reader: { id: 'fix' }, decoded: [], errors: [] });
+@@ -128,7 +133,7 @@ test('test_analyse_explicit_reader_overrides_detection_and_receives_options', as
+   reader.read = (input, chosen) => ({ reader: exportMetadata, input, chosen });
+   await withReaders([reader], () => {
+     const result = analyse(text, options, reader.id);
+-    expect(result).toMatchObject({ reader: exportMetadata, input: text });
++    expect(result).toMatchObject({ reader: exportMetadata, input: text, orders: [] });
+     expect(result.chosen).toBe(options);
+     expect(reader.detect).not.toHaveBeenCalled();
+   });
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 4b6bced..91b4bf1 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -210,7 +210,7 @@ function moduleSpecifiers(path) {
+ }
+ 
+ test('test_static_checks_delimited_reader_and_registry_respect_import_boundaries', () => {
+-  expect(moduleSpecifiers('src/analyse.js')).toEqual(['./readers/index.js']);
++  expect(moduleSpecifiers('src/analyse.js')).toEqual(['./readers/index.js', './orders.js', './orderbook.js']);
+   expect(moduleSpecifiers('src/readers/index.js')).toEqual(['./fix.js', './delimited.js']);
+   expect(moduleSpecifiers('src/readers/delimited.js')).toEqual([]);
+ });
+-- 
+2.43.0
+
