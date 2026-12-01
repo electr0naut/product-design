@@ -1,0 +1,8 @@
+{
+  "id": "D-20261201-13",
+  "action": "load_tickets",
+  "key": "FXL-60",
+  "tickets": ["FXL-60"],
+  "commit": "556da39c8ac7da8d985ec3d2803a98e6c2a02046",
+  "reason": "Theme D, the last ticket: orders on the page (PRD v2.0 AC-089 to AC-092, AC-094, AC-096; design section 49, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'). It is blocked by FXL-54 and FXL-59, which have landed. The queue is released by D-20261201-11 and the copies are refreshed from this commit by D-20261201-12. FXL-60 is not yet in the kit's expected-hidden table (kit d831dcc); the reviewer checks acc-orders-page.test.js by hand from the run evidence."
+}
