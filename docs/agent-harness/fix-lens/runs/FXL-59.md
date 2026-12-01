@@ -1,235 +1,142 @@
-# FXL-59: BLOCKED for a human
+# FXL-59: evidence
 
-## FXL-59 · gatekeeper (fix 1) (t_f57ef50c) is blocked (needs_input)
+Patch: `FXL-59.patch` (`git format-patch b599dad..3fcad82` of the trusted repo).
+```
+3fcad82 FXL-59: only execution reports are listed as copies of one execution
+6156d55 FXL-59: link duplicate executions and status request answers
+```
 
-Reason: FXL-59: the fix pass edited or deleted tests that exist on base (test/orderbook.test.js); a person must decide
+## Models and cost (sessions started while this ticket ran)
+| profile | model | provider | sessions | api calls | input tok | output tok | cost USD |
+|---|---|---|---|---|---|---|---|
+| implementer | deepseek-v4.1-flash-1017 | alibaba-token-plan | 2 | 74 | 151861 | 38786 | 0.0000 |
+| planner | qwen3.7-plus | alibaba-token-plan | 1 | 18 | 209771 | 18243 | 0.0275 |
+| reviewer | deepseek-flash | deepseek | 2 | 19 | 230015 | 104554 | 0.1002 |
+| scribe | deepseek-flash | deepseek | 1 | 38 | 50680 | 18731 | 0.0256 |
+| triage | qwen3.7-plus | alibaba-token-plan | 1 | 8 | 29019 | 2703 | 0.0000 |
 
-Head the latest gates ran on (full sha): `3fcad826b254998bc575e57d2200bc15af5ae0f2`
+Claude on the review(s): **$4.6248**.
+Claude's usage windows these calls counted against:
+- `five_hour`, resets 2026-12-01 05:40 +0100: 10 calls, $10.71 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected); of that, this ticket: 4 calls, $4.62
 
-Host records for this load: gates x2, review x1, approval x0.
+## Times
+| step | ended (UTC) | took |
+|---|---|---|
+| the ticket could start | 01:26:04 |  |
+| gates run 1 | 01:43:46 | 66 s (mutation 50 s) |
+| review run 1 | 01:52:18 | 506 s |
+| gates run 2 | 01:57:12 | 66 s (mutation 50 s) |
+| gates run 3 | 02:00:07 | 65 s (mutation 48 s) |
+| review run 2 | 02:05:09 | 296 s |
+| approval | 02:05:09 |  |
+| scribe done | 02:08:52 |  |
 
-Fix passes: pass 1 (review)
+Before the first gates run (triage, plan, implementation): 997 s. Whole ticket: 2568 s.
 
-Latest gates: passed True; missing ACs []
+## Tier, gates, mutation
+- Tier: **high** (the diff edits or deletes the existing test test/analyse.test.js); refuter skipped: False
+- Gates: passed **True**; valid tests 12; lint True; pass_to_pass True
+- Mutation (stryker): killed 89, survived 29, timeout 0, no tests 1, unrun 0, static (not measured) 0; incomplete: False; error: None
+- Survivors (up to 12):
+- src/analyse.js:17 `const links = ['also', 'answer', 'answers'].some(key => Object.hasOwn(` -> `() => undefined` ACs []
+- src/analyse.js:17 `const links = ['also', 'answer', 'answers'].some(key => Object.hasOwn(` -> `[]` ACs []
+- src/analyse.js:17 `const links = ['also', 'answer', 'answers'].some(key => Object.hasOwn(` -> `""` ACs []
+- src/analyse.js:17 `const links = ['also', 'answer', 'answers'].some(key => Object.hasOwn(` -> `['also', 'answer', 'answers'].every(key => Object.` ACs []
+- src/analyse.js:17 `const links = ['also', 'answer', 'answers'].some(key => Object.hasOwn(` -> `""` ACs []
+- src/analyse.js:17 `const links = ['also', 'answer', 'answers'].some(key => Object.hasOwn(` -> `""` ACs []
+- src/analyse.js:18 `if (!Object.hasOwn(record, 'notes') && !links && !findings.some(isOrde` -> `false` ACs []
+- src/analyse.js:18 `if (!Object.hasOwn(record, 'notes') && !links && !findings.some(isOrde` -> `Object.hasOwn(record, 'notes')` ACs []
+- src/analyse.js:18 `if (!Object.hasOwn(record, 'notes') && !links && !findings.some(isOrde` -> `true` ACs []
+- src/analyse.js:18 `if (!Object.hasOwn(record, 'notes') && !links && !findings.some(isOrde` -> `!Object.hasOwn(record, 'notes') || !links` ACs []
+- src/analyse.js:18 `if (!Object.hasOwn(record, 'notes') && !links && !findings.some(isOrde` -> `""` ACs []
+- src/analyse.js:38 `for (const [request, answer] of book.answers) if (answer !== null) ans` -> `true` ACs ['AC2']
+- Host copies the review read: commit `37b6e4a51183`, design sha256 `6d807d5edc81`
 
-## Latest review (cost $2.834, decision {'blocking': ['F1'], 'blocking_unproven': [], 'notes': []})
-- F1 [high, conf 95] src/orderbook.js:25 duplicates() never checks order.report === true. It takes every record in the group that counts and has an execId, so client messages that carry an ExecID are listed in `also` as other copies of an execution. The walk only takes records with report true.
+## Reviews that led to a fix pass
+### review 1 (cost $2.834, decision {'blocking': ['F1'], 'blocking_unproven': [], 'notes': []})
+- F1 [high, conf 95] src/orderbook.js:25 duplicates() never checks order.report === true. It takes every record in the group that counts and has an execId, so client messages that carry an ExecID are listed in `also` as other copies of an ex
 - F1: proven=True (AssertionError: assertion failed) test `test/orderbook-also-reports.test.js > test_analyse_dont_know_trade_is_not_listed_as_copy_of_execution`
 
-## To decide this block
 
-base `b599dad012a74512c382ca0c18c460b1633cef9e`, first head `6156d550a8d5db385c1fa38947bbb7e5cd1d5686`, head now `3fcad826b254998bc575e57d2200bc15af5ae0f2`. Base test files the fix pass changed: `test/orderbook.test.js`.
+## Findings and proofs (final review)
+Findings:
+none
 
-### 1. Failing items of the first gates run
-- none recorded (the fix pass came from the review)
+Proofs:
+none
 
-### 2. The fix pass's diff of those files
-```diff
-diff --git a/test/orderbook.test.js b/test/orderbook.test.js
-index b2a9a21..c044f16 100644
---- a/test/orderbook.test.js
-+++ b/test/orderbook.test.js
-@@ -617,3 +617,23 @@ test('test_order_book_nine_thousand_duplicate_reports_finish_under_one_second',
-   expect(result.answers.get(6001)).toBe(7501);
-   expect(result.orders).toMatchObject([{ filled: '3000', avgPx: exact('10') }]);
- });
-+
-+
-+test('test_analyse_dont_know_trade_is_not_listed_as_copy_of_execution', () => {
-+  const fillCopy = (seq, target) => frame('8', seq, 'BRK', target, [
-+    [11, 'C1'], [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '1'], [55, 'ACME'], [54, '1'],
-+    [32, '40'], [31, '10'], [14, '40'], [151, '60'], [6, '10'],
-+  ]);
-+  const reading = analyse([
-+    frame('D', 1, 'CLI', 'BRK', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, '100'], [40, '1']]),
-+    fillCopy(1, 'CLI'),
-+    fillCopy(1, 'DROP'),
-+    frame('Q', 2, 'CLI', 'BRK', [
-+      [37, 'O1'], [17, 'E1'], [127, 'D'], [55, 'ACME'], [54, '1'], [32, '40'], [31, '10'],
-+    ]),
-+  ].join(''));
-+  expect(reading.errors).toEqual([]);
-+  expect(reading.orders.map(order => order.numbers)).toEqual([[1, 2, 3, 4]]);
-+  expect(reading.decoded.map(record => record.also ?? null)).toEqual([null, [3], [2], null]);
-+  expect(Object.hasOwn(reading.decoded[3], 'also')).toBe(false);
-+});
-```
+Decision: {'blocking': [], 'blocking_unproven': [], 'notes': []}
 
-### 3. The whole ticket's diff of those files
-```diff
-diff --git a/test/orderbook.test.js b/test/orderbook.test.js
-index da7e1de..c044f16 100644
---- a/test/orderbook.test.js
-+++ b/test/orderbook.test.js
-@@ -481,3 +481,159 @@ test('test_order_book_nine_thousand_checked_reports_finish_under_one_second', as
-     .toBe('CumQty is 8999; the fills give 9000 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 8990 more).');
-   expect(finding.from).toHaveLength(9000);
- });
-+
-+
-+test('test_order_book_duplicate_execution_reports_list_each_other_in_also', async () => {
-+  const decoded = [
-+    newOrder(1),
-+    fill(2, '2', '10', { execId: 'E1' }),
-+    fill(3, '2', '10', { execId: 'E1' }),
-+    fill(4, '4', '10', { execId: 'E4' }),
-+    fill(5, '2', '10', { execId: 'E1' }),
-+  ];
-+  const { also, orders } = await book(decoded);
-+  expect(also.get(2)).toEqual([3, 5]);
-+  expect(also.get(3)).toEqual([2, 5]);
-+  expect(also.get(5)).toEqual([2, 3]);
-+  expect(also.size).toBe(3);
-+  expect(also.has(1)).toBe(false);
-+  expect(also.has(4)).toBe(false);
-+  expect(orders).toMatchObject([{ filled: '6', avgPx: exact('10'), numbers: [1, 2, 3, 4, 5] }]);
-+});
-+
-+test('test_order_book_also_ignores_keyless_unsupported_and_other_order_reports', async () => {
-+  const decoded = [
-+    fill(1, '1', '10', { execId: 'E1' }),
-+    fill(2, '1', '10', { execId: 'E1' }),
-+    fill(3, '1', '10', { execId: null }),
-+    fill(4, '1', '10', { execId: 'E1', counts: false }),
-+    fill(5, '1', '10', { execId: 'E1', orderId: 'O2' }),
-+  ];
-+  const { also } = await book(decoded);
-+  expect(also.get(1)).toEqual([2]);
-+  expect(also.get(2)).toEqual([1]);
-+  expect(also.size).toBe(2);
-+  for (const number of [3, 4, 5]) expect(also.has(number), `#${number}`).toBe(false);
-+});
-+
-+test('test_order_book_status_request_takes_first_later_matching_report', async () => {
-+  const decoded = [
-+    record(1, { kind: 'status', statusReqId: 'R1' }),
-+    record(2, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
-+    record(3, { kind: 'status', statusReqId: 'R2' }),
-+    record(4, { kind: 'status', statusReqId: 'R1' }),
-+    record(5, { kind: 'status', statusReqId: 'R1' }),
-+  ];
-+  const { answers } = await book(decoded);
-+  expect(answers.get(2)).toBe(4);
-+  expect(answers.size).toBe(1);
-+  expect(answers.has(1)).toBe(false);
-+  expect(answers.has(5)).toBe(false);
-+});
-+
-+test('test_order_book_unanswered_status_request_maps_to_null', async () => {
-+  const { answers } = await book([record(1, { kind: 'statusRequest', report: false, statusReqId: 'R9' })]);
-+  expect(answers.has(1)).toBe(true);
-+  expect(answers.get(1)).toBeNull();
-+  expect(answers.size).toBe(1);
-+});
-+
-+test('test_order_book_repeated_status_request_ids_take_reports_in_turn', async () => {
-+  const decoded = [
-+    record(1, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
-+    record(2, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
-+    record(3, { kind: 'status', statusReqId: 'R1' }),
-+    record(4, { kind: 'status', statusReqId: 'R1' }),
-+  ];
-+  const { answers } = await book(decoded);
-+  expect(answers.get(1)).toBe(3);
-+  expect(answers.get(2)).toBe(4);
-+  expect(answers.size).toBe(2);
-+});
-+
-+test('test_order_book_status_request_without_id_matches_report_without_id', async () => {
-+  const decoded = [
-+    record(1, { kind: 'statusRequest', report: false }),
-+    record(2, { kind: 'status', statusReqId: 'R1' }),
-+    record(3, { kind: 'status' }),
-+  ];
-+  const { answers } = await book(decoded);
-+  expect(answers.get(1)).toBe(3);
-+  expect(answers.size).toBe(1);
-+});
-+
-+test('test_order_book_status_answers_stay_within_one_order', async () => {
-+  const decoded = [
-+    record(1, { kind: 'statusRequest', report: false, statusReqId: 'R1', orderId: 'O1' }),
-+    record(2, { kind: 'status', statusReqId: 'R1', orderId: 'O2' }),
-+    record(3, { kind: 'status', statusReqId: 'R1', orderId: 'O1' }),
-+  ];
-+  const { answers } = await book(decoded);
-+  expect(answers.get(1)).toBe(3);
-+  expect(answers.size).toBe(1);
-+  expect(answers.has(2)).toBe(false);
-+});
-+
-+test('test_order_book_also_and_answers_preserve_frozen_inputs', async () => {
-+  const decoded = freeze([
-+    fill(1, '10', '10', { execId: 'E1' }),
-+    fill(2, '10', '10', { execId: 'E1' }),
-+    record(3, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
-+    record(4, { kind: 'status', statusReqId: 'R1' }),
-+  ]);
-+  const groups = freeze(orderGroups(decoded));
-+  const snapshot = structuredClone({ decoded, groups });
-+  const result = await book(decoded, groups);
-+  expect(result.also.get(1)).toEqual([2]);
-+  expect(result.also.get(2)).toEqual([1]);
-+  expect(result.answers.get(3)).toBe(4);
-+  expect({ decoded, groups }).toEqual(snapshot);
-+});
-+
-+test('test_order_book_nine_thousand_duplicate_reports_finish_under_one_second', async () => {
-+  const decoded = [];
-+  let number = 0;
-+  for (let index = 0; index < 3000; index++) {
-+    decoded.push(fill(++number, '1', '10', { execId: `E${index}` }));
-+    decoded.push(fill(++number, '1', '10', { execId: `E${index}` }));
-+  }
-+  for (let index = 0; index < 1500; index++) {
-+    decoded.push(record(++number, { kind: 'statusRequest', report: false, statusReqId: `Q${index}` }));
-+  }
-+  for (let index = 0; index < 1500; index++) {
-+    decoded.push(record(++number, { kind: 'status', statusReqId: `Q${index}` }));
-+  }
-+  expect(decoded).toHaveLength(9000);
-+  const groups = orderGroups(decoded);
-+  expect(loadBook, 'orderBook module').toBeTypeOf('function');
-+  const { orderBook } = await loadBook();
-+  const start = performance.now();
-+  const result = orderBook(decoded, groups);
-+  expect(performance.now() - start).toBeLessThan(1000);
-+  expect(result.also.size).toBe(6000);
-+  expect(result.also.get(1)).toEqual([2]);
-+  expect(result.also.get(2)).toEqual([1]);
-+  expect(result.answers.size).toBe(1500);
-+  expect(result.answers.get(6001)).toBe(7501);
-+  expect(result.orders).toMatchObject([{ filled: '3000', avgPx: exact('10') }]);
-+});
-+
-+
-+test('test_analyse_dont_know_trade_is_not_listed_as_copy_of_execution', () => {
-+  const fillCopy = (seq, target) => frame('8', seq, 'BRK', target, [
-+    [11, 'C1'], [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '1'], [55, 'ACME'], [54, '1'],
-+    [32, '40'], [31, '10'], [14, '40'], [151, '60'], [6, '10'],
-+  ]);
-+  const reading = analyse([
-+    frame('D', 1, 'CLI', 'BRK', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, '100'], [40, '1']]),
-+    fillCopy(1, 'CLI'),
-+    fillCopy(1, 'DROP'),
-+    frame('Q', 2, 'CLI', 'BRK', [
-+      [37, 'O1'], [17, 'E1'], [127, 'D'], [55, 'ACME'], [54, '1'], [32, '40'], [31, '10'],
-+    ]),
-+  ].join(''));
-+  expect(reading.errors).toEqual([]);
-+  expect(reading.orders.map(order => order.numbers)).toEqual([[1, 2, 3, 4]]);
-+  expect(reading.decoded.map(record => record.also ?? null)).toEqual([null, [3], [2], null]);
-+  expect(Object.hasOwn(reading.decoded[3], 'also')).toBe(false);
-+});
-```
+## Fix pass
+pass 1 (review)
 
-### 4. Files the fix pass touched
-```
- src/orderbook.js       |  3 ++-
- test/orderbook.test.js | 20 ++++++++++++++++++++
- 2 files changed, 22 insertions(+), 1 deletion(-)
-```
+## Hidden acceptance suite
+Hidden acceptance suite on trusted main `3fcad826b2`: **781/781** pass.
 
-### 5. Latest gates record
-passed **True**; missing ACs []; new tests 12, valid 12; lint True; pass_to_pass True.
-Mutation: killed 89, survived 29, timeout 0, no tests 1, unrun 0, static (not measured) 0
+| file | passed | total | note |
+|---|---|---|---|
+| acc-analyse.test.js | 3 | 3 |  |
+| acc-check.test.js | 9 | 9 |  |
+| acc-core-facts.test.js | 13 | 13 |  |
+| acc-decimal.test.js | 7 | 7 |  |
+| acc-decode.test.js | 5 | 5 |  |
+| acc-delimited.test.js | 19 | 19 |  |
+| acc-delimiters.test.js | 14 | 14 |  |
+| acc-dictionary.test.js | 5 | 5 |  |
+| acc-events.test.js | 10 | 10 |  |
+| acc-executions.test.js | 15 | 15 |  |
+| acc-facts.test.js | 18 | 18 |  |
+| acc-filters.test.js | 8 | 8 |  |
+| acc-findings-page.test.js | 21 | 21 |  |
+| acc-findings.test.js | 39 | 39 |  |
+| acc-framing-rules.test.js | 10 | 10 |  |
+| acc-framing.test.js | 8 | 8 |  |
+| acc-group-findings.test.js | 13 | 13 |  |
+| acc-groups-page.test.js | 10 | 10 |  |
+| acc-groups.test.js | 24 | 24 |  |
+| acc-headless.test.js | 10 | 10 |  |
+| acc-heartbeats.test.js | 39 | 39 |  |
+| acc-leftout-cancelled.test.js | 7 | 7 |  |
+| acc-leftout.test.js | 50 | 50 |  |
+| acc-limits.test.js | 4 | 4 |  |
+| acc-order-checks.test.js | 17 | 17 |  |
+| acc-order-facts.test.js | 9 | 9 |  |
+| acc-order-links.test.js | 7 | 7 |  |
+| acc-order-sessions.test.js | 8 | 8 |  |
+| acc-order-story.test.js | 12 | 12 |  |
+| acc-orderbook.test.js | 23 | 23 |  |
+| acc-orders.test.js | 10 | 10 |  |
+| acc-page.test.js | 5 | 5 |  |
+| acc-pager.test.js | 24 | 24 |  |
+| acc-paging.test.js | 14 | 14 |  |
+| acc-parties.test.js | 17 | 17 |  |
+| acc-performance.test.js | 2 | 2 |  |
+| acc-pick.test.js | 11 | 11 |  |
+| acc-presentation.test.js | 21 | 21 |  |
+| acc-reader-page.test.js | 20 | 20 |  |
+| acc-readers.test.js | 12 | 12 |  |
+| acc-rejects.test.js | 13 | 13 |  |
+| acc-repeats.test.js | 16 | 16 |  |
+| acc-resend-early.test.js | 3 | 3 |  |
+| acc-resend.test.js | 13 | 13 |  |
+| acc-restart.test.js | 6 | 6 |  |
+| acc-sequence.test.js | 15 | 15 |  |
+| acc-session-end.test.js | 19 | 19 |  |
+| acc-sessions-page.test.js | 16 | 16 |  |
+| acc-sessions-step4-page.test.js | 11 | 11 |  |
+| acc-sessions.test.js | 16 | 16 |  |
+| acc-single-byte.test.js | 9 | 9 |  |
+| acc-structure.test.js | 11 | 11 |  |
+| acc-summary.test.js | 18 | 18 |  |
+| acc-timeline.test.js | 13 | 13 |  |
+| acc-trades.test.js | 14 | 14 |  |
+| acc-values.test.js | 15 | 15 |  |
+
+Host copies from commit `37b6e4a51183`: 56 hidden test files.
+
+Retired on purpose (not counted): `test/acc-analyse.test.js > over a limit nothing is decoded`, `test/acc-analyse.test.js > result keys`, `test/acc-check.test.js > bad tags`, `test/acc-events.test.js > event keys include origClOrdId and execRefId`, `test/acc-filters.test.js > FILTERS is the five filters, in order`, `test/acc-findings.test.js > decode() and analyse() keep their keys; findings are added to each decoded message by analyse()`, `test/acc-framing-rules.test.js > 8=FIX right after a digit never starts a message`, `test/acc-framing.test.js > text with no 8=FIX gives an empty list`, `test/acc-group-findings.test.js > analyse() adds groups to each decoded message: the rows of readGroups, one per field`, `test/acc-limits.test.js > byte limit is UTF-8 and inclusive at 1,048,576`, `test/acc-limits.test.js > message limit: 1,000 accepted, 1,001 refused, warning names both numbers`, `test/acc-pager.test.js > the two pagers: last in #summary after the filters, last in #decode after the cards`, `test/acc-pager.test.js > with an order selected the pages run over its messages, and the banner is the same on every page`, `test/acc-presentation.test.js > empty states and the size warning`, `test/acc-readers.test.js > the layers: analyse reaches the readers through readers/index only`, `test/acc-render.test.js > a second render replaces the first, and errors and the size warning are shown`, `test/acc-render.test.js > an unsupported version is labelled and its fields are shown raw, without made-up names`, `test/acc-render.test.js > decode rows show tag, name, raw value and enum meaning`, `test/acc-render.test.js > pasted markup is shown as text and creates no element`, `test/acc-render.test.js > timeline rows show every AC-010 field for an order event`, `test/acc-repeats.test.js > a repeat stays in its order's group, and a list without repeats keys is summed as before`, `test/acc-restart.test.js > ResetSeqNumFlag still restarts, with or without the number 1`, `test/acc-restart.test.js > a gap after a Logon numbered 1 without ResetSeqNumFlag is found`, `test/acc-restart.test.js > a second restart is followed too`, `test/acc-restart.test.js > the same on FIX 4.2`, `test/acc-restart.test.js > when the other side answers with its own Logon numbered 1, both directions restart`, `test/acc-timeline.test.js > PossDup does not gap or advance`, `test/acc-timeline.test.js > event keys`, `test/acc-trades.test.js > the summary holds the strip, then the trades, then the filters`
+
+Failing hidden tests, by name:
+- none
+
+Newly passing: 7. No regressions.
