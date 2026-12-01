@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T11:39:17+0100. Host-only copy: `state.json`.
-Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
+Written by the runner at 2026-12-01T12:38:11+0100. Host-only copy: `state.json`.
+Kit: `6e0b354170ef93ca79160e7d16c45eccdcb039fb`
 
 ## What changed
-- finished: FXL-60
+- kit commit is now 6e0b354170ef93ca79160e7d16c45eccdcb039fb
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
