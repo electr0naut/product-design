@@ -1,11 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-01T10:22:33+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T10:52:39+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- decision applied D-20261201-9: refreshed the fix-lens copies from c3c284526e2d: design sha256 852500cd52c6, 56 hidden test files [commit 2d6797f8080e, 2026-12-01T09:21:24+00:00, signature: by a listed key]
-- decision applied D-20261201-10: loaded 1 ticket(s) from c3c284526e2d. FXL-54: triage t_2a3452bd, gate t_65ccc701, triage waits on accept FXL-53 [commit 2d6797f8080e, 2026-12-01T09:21:24+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-54
+- finished: FXL-54
+- holds now: accept FXL-54 (hidden regression after FXL-54)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -61,19 +62,19 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - **FXL-58** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-59** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-54** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-54** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-54 (hidden regression after FXL-54)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-59', 'enabled': True, 'passed': 781, 'total': 781, 'regressions': [], 'trusted_main': '3fcad826b254998bc575e57d2200bc15af5ae0f2'}
+{'ticket': 'FXL-54', 'enabled': True, 'passed': 780, 'total': 780, 'regressions': ['test/acc-pick.test.js > a half is still found when the whole part has eight, nine or ten digits', 'test/acc-pick.test.js > a thousand averages on a half, each checked against decimal arithmetic', 'test/acc-pick.test.js > an average exactly on a half is rounded away from zero', 'test/acc-pick.test.js > quantities and the net on a half: away from zero on both sides', 'test/acc-pick.test.js > values that are not on a half round as before', 'test/acc-trades.test.js > figures: four decimals at most, no trailing zeros, no thousands separator, zero net without a sign'], 'trusted_main': 'ce931f1cf39a065daedd3bf5fa7f3faa59c67525'}
 
 ## Claude's usage windows
-- none open (as far as the review calls say)
+- `five_hour`, resets 2026-12-01 15:40 +0100: 1 calls, $1.15 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
