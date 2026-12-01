@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T15:47:54+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T16:21:06+0100. Host-only copy: `state.json`.
 Kit: `959405aef94f30fb5076e185263266203e67eeb4`
 
 ## What changed
-- decision applied D-20261201-18: refreshed the recon-desk copies from df2321ea061b: design sha256 4909c66b1558, 10 hidden test files [commit 90c6a16abba8, 2026-12-01T14:43:12+00:00, signature: by a listed key]
-- decision applied D-20261201-19: loaded 10 ticket(s) from df2321ea061b. RCD-1: triage t_333b6ed0, gate t_c4e1bef6, triage waits on nothing. RCD-2: triage t_acf8d40f, gate t_83c4a097, triage waits on accept RCD-1. RCD-3: triage t_d808d7c4, gate t_42a3e71d, triage waits on accept RCD-2. RCD-4: triage t_15615c40, gate t_990e51a7, triage waits on accept RCD-3. RCD-5: triage t_c31741c5, gate t_cbb0d5b6, triage waits on accept RCD-4. RCD-6: triage t_7129a2ca, gate t_59eab06a, triage waits on accept RCD-5. RCD-7: triage t_cfdd44dd, gate t_33eb0503, triage waits on accept RCD-6. RCD-8: triage t_4ee5d87f, gate t_f8aee3dc, triage waits on accept RCD-7. RCD-9: triage t_f5e74ba0, gate t_fda8b6e7, triage waits on accept RCD-8. RCD-10: triage t_2680c68e, gate t_189185e0, triage waits on accept RCD-9 [commit 90c6a16abba8, 2026-12-01T14:43:12+00:00, signature: by a listed key]
+- finished: RCD-1
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -63,8 +62,9 @@ Kit: `959405aef94f30fb5076e185263266203e67eeb4`
 - **FXL-59** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-54** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-60** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **RCD-1** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
-- **RCD-2** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-1** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
+  - **mutation run errored** (report-only, no result): mutmut checked no mutant (171 not checked): assert str(path) not in source_file_mutation_data_by_path ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError
+- **RCD-2** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 - **RCD-3** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-4** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-5** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -81,10 +81,10 @@ Kit: `959405aef94f30fb5076e185263266203e67eeb4`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-60', 'enabled': True, 'passed': 793, 'total': 793, 'regressions': [], 'trusted_main': '2f613d88da8db3e0977f050798317964580fda06'}
+{'ticket': 'RCD-1', 'enabled': True, 'passed': 9, 'total': 183, 'regressions': [], 'trusted_main': '5f08c7847f5b734503cb9154f2ef0e0c937c985d'}
 
 ## Claude's usage windows
-- none open (as far as the review calls say)
+- `five_hour`, resets 2026-12-01 20:40 +0100: 9 calls, $5.36 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
