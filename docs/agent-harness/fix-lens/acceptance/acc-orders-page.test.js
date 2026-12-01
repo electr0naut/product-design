@@ -269,6 +269,36 @@ test("the timeline says which report answers a status request, and marks a reque
   expect(event(4).classList.contains("event")).toBe(true);
 });
 
+test("a message with a second timeline row says only on its own row whether it was answered", () => {
+  const request = (id, seq) => m("H", "CLI", "BRK", [34, seq], [11, "C1"], [55, "AAA"], [54, "1"], [790, id], own());
+  const r = read(
+    /* 1 */ order("C1", "CLI", [34, "1"]),
+    /* 2 */ request("R1", "2"),
+    /* 3 */ request("R2", "5"),
+  );
+  draw(r);
+  const rows = all("#timeline li.event").filter((li) => li.querySelector(".num").textContent === "#3");
+  expect(rows.length).toBe(2);
+  expect(rows.map((li) => [...li.querySelectorAll("span.answer")].map((s) => s.textContent))).toEqual([[], ["not answered"]]);
+  expect(rows.map((li) => li.classList.contains("warn"))).toEqual([false, true]);
+});
+
+test("picking an order narrows the timeline to its messages, and cards never stand beside the empty line", () => {
+  const r = read(
+    /* 1 */ order("C1"),
+    /* 2 */ order("C2"),
+    /* 3 */ fill("C1", "CLI", "E1", "40", "10"),
+  );
+  const nums = () => texts("#timeline li.event .num");
+  draw(r);
+  expect(nums()).toEqual(["#1", "#2", "#3"]);
+  expect(all("#decode p.empty").length).toBe(0);
+  draw(r, { orderId: "C1" });
+  expect(nums()).toEqual(["#1", "#3"]);
+  expect(all("#decode > article.card").length).toBe(2);
+  expect(all("#decode p.empty").length).toBe(0);
+});
+
 test("the strip counts the messages with order findings, and the list counts them per order", () => {
   const r = read(order("C1"), fill("C1", "CLI", "E1", "100", "10", [39, "2"], [14, "90"]), order("C2"));
   const flagged = r.decoded.filter((d) => d.findings.length > 0).length;

@@ -469,3 +469,11 @@ After FXL-60 (2026-12-01, hardening): one test added to `acc-orders-page.test.js
 page of the list First and Previous work and Next and Last do not". A mutant that left First always
 disabled survived both the product's tests and this suite. No test was renamed or removed. The suite is
 794 tests in 57 files, and all pass on the landed build of FXL-60.
+
+Second addition the same day: two more tests in `acc-orders-page.test.js` (now 16). "a message with a
+second timeline row says only on its own row whether it was answered" (the bug FXL-60's first review
+proved; no hidden test noticed its return) and "picking an order narrows the timeline to its messages,
+and cards never stand beside the empty line". Found by replaying mutants of the lines FXL-60 changed
+against this suite, each confirmed by hand. No test was renamed or removed. The suite is 796 tests in 57
+files, and all pass on the landed build of FXL-60. Known and left: with an order picked, nothing checks
+that the strip's count of sequence gaps is narrowed too.
