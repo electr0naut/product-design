@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T17:01:34+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T17:15:22+0100. Host-only copy: `state.json`.
 Kit: `959405aef94f30fb5076e185263266203e67eeb4`
 
 ## What changed
-- decision applied D-20261201-21: hold t_06acbf69 placed before RCD-4 triage [commit d0bf36cf93e5, 2026-12-01T15:59:39+00:00, signature: by a listed key]
-- holds now: hold before RCD-4
+- finished: RCD-3
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -67,7 +66,8 @@ Kit: `959405aef94f30fb5076e185263266203e67eeb4`
   - **mutation run errored** (report-only, no result): mutmut checked no mutant (171 not checked): assert str(path) not in source_file_mutation_data_by_path ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError
 - **RCD-2** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): mutmut checked no mutant (236 not checked): assert str(path) not in source_file_mutation_data_by_path ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError
-- **RCD-3** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
+- **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+  - **mutation run errored** (report-only, no result): mutmut checked no mutant (120 not checked): !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! 1 failed, 51 passed, 1 warning in 5.50s failed to collect stats. runner ret
 - **RCD-4** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-5** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -83,10 +83,10 @@ Kit: `959405aef94f30fb5076e185263266203e67eeb4`
 - hold before RCD-4
 
 ## Last hidden-suite result
-{'ticket': 'RCD-2', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': '6cc65eb1c4e3d8ebb25c316cceafb0d75d685054'}
+{'ticket': 'RCD-3', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': 'd653f6721242e5bfbeabcf965b47fd45831a7ae9'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 20:40 +0100: 18 calls, $12.54 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-01 20:40 +0100: 19 calls, $12.63 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
