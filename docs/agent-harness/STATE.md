@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T13:07:44+0100. Host-only copy: `state.json`.
-Kit: `6e0b354170ef93ca79160e7d16c45eccdcb039fb`
+Written by the runner at 2026-12-01T15:41:00+0100. Host-only copy: `state.json`.
+Kit: `959405aef94f30fb5076e185263266203e67eeb4`
 
 ## What changed
-- decision applied D-20261201-17: refreshed the fix-lens copies from 6b68b1792fcd: design sha256 852500cd52c6, 57 hidden test files [commit 42d0a8923b63, 2026-12-01T12:06:29+00:00, signature: by a listed key]
+- kit commit is now 959405aef94f30fb5076e185263266203e67eeb4
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -73,7 +73,7 @@ Kit: `6e0b354170ef93ca79160e7d16c45eccdcb039fb`
 {'ticket': 'FXL-60', 'enabled': True, 'passed': 793, 'total': 793, 'regressions': [], 'trusted_main': '2f613d88da8db3e0977f050798317964580fda06'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 15:40 +0100: 7 calls, $8.29 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
