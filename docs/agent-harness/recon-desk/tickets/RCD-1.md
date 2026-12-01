@@ -9,8 +9,8 @@ Set up the service, following the technical design sections 1, 2, 5 (migrations 
 product is built yet: this ticket proves that the package, the database and the tests work.
 
 `pyproject.toml` (with the dependencies and the ruff and pytest configuration) and `.gitignore` are already in
-the repository from the operator's initial commit; don't change `pyproject.toml`. The package is installed in
-the test environment from `src/`, so `import recondesk` works without changing any path.
+the repository from the operator's initial commit; don't change `pyproject.toml`. It gives pytest
+`pythonpath = ["src"]`, so `import recondesk` works in tests without an install or a path change.
 
 Add:
 - `src/recondesk/__init__.py`.
