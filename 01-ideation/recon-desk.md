@@ -2,7 +2,7 @@
 
 ## Date: 2026-12-01
 ## Author: Drafted by Claude for Ubay Gonzalez
-## Status: Draft
+## Status: Approved by Ubay Gonzalez on 2026-12-01 ("postgres instead of sqlite, the rest is fine")
 
 > Second pilot product for the agent delivery harness. Ubay chose it on 2026-12-01 ("go") from a proposal to
 > test kinds of development that FIX Lens did not: a backend service, a database, an API, background work and
@@ -105,11 +105,13 @@ Durations assume the agent delivery harness builds the tickets, at the rate seen
   with no network. No hosted services.
 
 ## 12. Open Questions
-- Which database: SQLite, which needs nothing installed, or PostgreSQL, which is closer to a real service but
-  must run inside the offline build container?
-- Which file formats for the two sources: CSV for both, or raw FIX execution reports for the broker side,
-  which would reuse what FIX Lens already decodes?
-- How are users identified in a proof of concept: fixed accounts in configuration, or a real login?
-- Is the page part of this product from the start, or does phase 1 to 2 ship with the API only?
+Decided by Ubay Gonzalez on 2026-12-01 ("postgres instead of sqlite, the rest is fine"):
+- **Database:** PostgreSQL. It must run inside the offline build container.
+- **File formats:** CSV for both sources.
+- **Users:** fixed accounts in configuration, one operator and one viewer.
+- **Page:** the API first; the page comes in phase 3.
+
+Still open:
 - The harness gates run JavaScript tests today. A kit change is needed for Python tests, lint, mutation
-  testing and a database; it must be built, reviewed and deployed before the first ticket.
+  testing and PostgreSQL in the build container; it must be built, reviewed and deployed before the first
+  ticket.
