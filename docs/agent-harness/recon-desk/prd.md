@@ -2,7 +2,7 @@
 
 **Product:** Recon Desk
 **Version:** 1.0 (Proof of Concept)
-**Status:** Draft. Not approved.
+**Status:** v1.0 approved by Ubay Gonzalez on 2026-12-01 ("yes"), with the eight decisions of its draft.
 **Idea canvas:** `01-ideation/recon-desk.md`, approved by Ubay Gonzalez on 2026-12-01 ("postgres instead of sqlite, the rest is fine"): PostgreSQL, CSV for both sources, fixed accounts in configuration, the API first and the page in phase 3.
 **Analyses and BRD:** not written. This is an internal proof of concept chosen to test the agent delivery harness on a backend service; the PRD follows the idea canvas directly.
 
@@ -257,4 +257,4 @@ Approving the PRD approves these. Each can be changed.
 
 ## Approvals
 
-None yet.
+- v1.0: Ubay Gonzalez, 2026-12-01 ("yes").
