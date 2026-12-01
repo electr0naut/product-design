@@ -1,13 +1,13 @@
 # Recon Desk - Technical Design
 
 **Version:** 1.0, for PRD v1.0, phase 1 (US-001 to US-004).
-**Status:** v1.0 (phase 1) approved by Ubay Gonzalez on 2026-12-01 ("yes"), with the ten decisions of section 14.
+**Status:** v1.0 (phase 1) approved by Ubay Gonzalez on 2026-12-01 ("yes"), with the ten decisions of section 14. Decision 11 added and approved by Ubay Gonzalez on 2026-12-01 ("yes").
 
 Phases 2 to 4 get their sections when phase 1 has landed. Where a phase 1 choice was made with a later phase in mind, the section says so.
 
 ## 1. Shape
 
-One Python 3.12 package, `recondesk`, in `src/recondesk/`. One process serves the HTTP API and runs the matching worker in a background thread. All state is in PostgreSQL.
+One Python package, `recondesk`, in `src/recondesk/`. It is built and tested on Python 3.14, the Python of the build container, and uses nothing newer than Python 3.12 (ruff target `py312`). One process serves the HTTP API and runs the matching worker in a background thread. All state is in PostgreSQL.
 
 | Module | What it holds | May import |
 |---|---|---|
@@ -262,3 +262,4 @@ Approving the design approves these. Each can be changed.
 8. A repeat is judged by value, so `100` and `100.00` in otherwise equal records are the same record.
 9. A break keeps its id for life: matching updates it, closes it and reopens it, and never deletes it.
 10. Decimals and times travel as JSON strings.
+11. Built and tested on the build container's Python 3.14 instead of installing Python 3.12 there; the code stays compatible with 3.12. Approved by Ubay Gonzalez on 2026-12-01 ("yes").
