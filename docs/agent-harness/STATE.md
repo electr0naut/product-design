@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T11:04:19+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T11:39:17+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- decision applied D-20261201-14: retired 6 hidden test(s) from the fix-lens history [commit 17ca9fc163c4, 2026-12-01T10:02:49+00:00, signature: by a listed key]
+- finished: FXL-60
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -61,7 +61,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-59** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-54** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-60** (open): gatekeeper: todo, implementer: running, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-60** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -70,10 +70,10 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-54', 'enabled': True, 'passed': 780, 'total': 780, 'regressions': ['test/acc-pick.test.js > a half is still found when the whole part has eight, nine or ten digits', 'test/acc-pick.test.js > a thousand averages on a half, each checked against decimal arithmetic', 'test/acc-pick.test.js > an average exactly on a half is rounded away from zero', 'test/acc-pick.test.js > quantities and the net on a half: away from zero on both sides', 'test/acc-pick.test.js > values that are not on a half round as before', 'test/acc-trades.test.js > figures: four decimals at most, no trailing zeros, no thousands separator, zero net without a sign'], 'trusted_main': 'ce931f1cf39a065daedd3bf5fa7f3faa59c67525'}
+{'ticket': 'FXL-60', 'enabled': True, 'passed': 793, 'total': 793, 'regressions': [], 'trusted_main': '2f613d88da8db3e0977f050798317964580fda06'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 15:40 +0100: 1 calls, $1.15 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-01 15:40 +0100: 7 calls, $8.29 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
