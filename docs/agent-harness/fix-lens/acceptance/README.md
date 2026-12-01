@@ -444,3 +444,8 @@ true and its summary strip ends with `0 with findings`. In `acc-findings-page` t
 fixture now says CumQty 140, so that it follows from the report before it and the expectations stay as
 they were. On the landed FXL-57 build 16 tests fail; with the reference change all 774 pass, in 55 files.
 Refresh the copies only once FXL-57 has landed.
+
+FXL-59 (the same execution on two feeds, status requests and their answers, design section 48), written on
+2026-12-01: `acc-order-links.test.js`, 7 tests, is new; no other file changes. On the landed FXL-58 build 5
+of them fail; with the reference change all 781 pass, in 56 files. Refresh the copies only once FXL-58 has
+landed.
