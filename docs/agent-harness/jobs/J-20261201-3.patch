@@ -1,0 +1,395 @@
+diff --git a/eval/recon-desk/harness.recondesk.toml b/eval/recon-desk/harness.recondesk.toml
+new file mode 100644
+index 0000000..78b0e0f
+--- /dev/null
++++ b/eval/recon-desk/harness.recondesk.toml
+@@ -0,0 +1,33 @@
++# Recon Desk: a Python service (FastAPI, psycopg, PostgreSQL from the pixeltable-pgserver package).
++# Its libraries are an installed environment made with the container's own Python, outside work/:
++# work/ stays worker-writable, and the environment is root-owned so that no worker can change it.
++# Nothing is linked into a worktree: the commands name the environment's Python, and the project's
++# pyproject.toml gives pytest `pythonpath = ["src"]`.
++[commands]
++lint = "/srv/lab/agent-harness/deps/recon-desk/venv/bin/python -m ruff check ."
++typecheck = ""
++test_full = "/srv/lab/agent-harness/deps/recon-desk/venv/bin/python -m pytest -q -p no:cacheprovider"
++test_affected = ""
++test_one = "/srv/lab/agent-harness/deps/recon-desk/venv/bin/python -m pytest -q -p no:cacheprovider {id}"
++collect = "/srv/lab/agent-harness/deps/recon-desk/venv/bin/python -m pytest --collect-only -q -p no:cacheprovider"
++collect_regex = '^\S+::\S+'
++test_globs = ["tests/*"]
++
++[review]
++spec_pass = true
++spec_docs = ["~/.local/state/agent-harness/specs/recon-desk/technical-design.md"]
++prove_cmd = "docker exec --user hermes --workdir {cwd} hermes /srv/lab/agent-harness/deps/recon-desk/venv/bin/python -m pytest -q -p no:cacheprovider {{id}} --junitxml={xml}"
++proof_failure_types = ["AssertionError"]
++
++[score]
++# The hidden suite, in its own no-network container. The environment is mounted read-only at its
++# own path (`isolated_mounts`); its Python is a link to the image's Python.
++isolated_cmd = ["/srv/lab/agent-harness/deps/recon-desk/venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml={xml}"]
++isolated_mounts = ["/srv/lab/agent-harness/deps/recon-desk"]
++hidden_glob = "test_acc_*.py"
++tests_dir = "tests"
++cmd = "docker exec --user hermes --workdir {cwd} hermes /srv/lab/agent-harness/deps/recon-desk/venv/bin/python -m pytest -q -p no:cacheprovider --junitxml={xml}"
++
++[mutation]
++engine = "mutmut"
++cmd = "/srv/lab/agent-harness/deps/recon-desk/venv/bin/mutmut"
+diff --git a/harness.host.toml b/harness.host.toml
+index 5775933..5b1f63e 100644
+--- a/harness.host.toml
++++ b/harness.host.toml
+@@ -202,6 +202,9 @@ overlay = "eval/fixture-js/harness.js.toml"
+ [repos.fix-lens]
+ overlay = "eval/fix-lens/harness.fixlens.toml"
+ 
++[repos.recon-desk]
++overlay = "eval/recon-desk/harness.recondesk.toml"
++
+ # D26: one-shot jobs and the proof runner. Both stay off until the folders exist, which the
+ # owner's setup makes (D26-setup.md). Signed decisions have their own switch, a host-only file that
+ # no deploy touches (src/harness/signing.py).
+@@ -246,10 +249,28 @@ reading_copies = [
+     "/opt/data/.hermes/profiles/planner/home/.local/state/agent-harness/specs/fix-lens/technical-design.md",
+ ]
+ 
++[copies.recon-desk]
++design = "docs/agent-harness/recon-desk/technical-design.md"
++design_to = "specs/recon-desk/technical-design.md"
++hidden = "docs/agent-harness/recon-desk/acceptance"
++hidden_to = "acceptance/recon-desk"
++hidden_glob = "test_acc_*.py"
++history = "acceptance-history/recon-desk.json"
++reading_container = "hermes"
++reading_copies = [
++    "/srv/lab/agent-harness/work/specs/recon-desk/technical-design.md",
++    "/opt/data/.local/state/agent-harness/specs/recon-desk/technical-design.md",
++    "/opt/data/.hermes/profiles/implementer/home/.local/state/agent-harness/specs/recon-desk/technical-design.md",
++    "/opt/data/.hermes/profiles/planner/home/.local/state/agent-harness/specs/recon-desk/technical-design.md",
++]
++
+ # D25: where a repository's ticket files are on the [decisions] branch, for `load_tickets`.
+ [tickets.fix-lens]
+ dir = "docs/agent-harness/fix-lens/tickets"
+ 
++[tickets.recon-desk]
++dir = "docs/agent-harness/recon-desk/tickets"
++
+ # D24: ticket -> the hidden test files that must pass in full once it has landed, from
+ # fix-lens/acceptance/README.md. If one does not, the gate stays shut as for a regression, until a
+ # `release` decision. A ticket that is not listed is judged for regressions only. A listed file
+@@ -297,6 +318,17 @@ FXL-52 = ["acc-resend-early.test.js"]
+ # D20: the runner finishes tickets itself. The loader puts an unassigned `accept <KEY>` card after
+ # each ticket's scribe; whatever follows waits on it, and only the runner completes it, after the
+ # hidden suite has run (src/harness/pipeline.py).
++# Recon Desk, from recon-desk/acceptance/README.md. A decision about this repository names it:
++# `"repo": "recon-desk"`; one that names none is about [decisions] work_repo.
++[expected_hidden.recon-desk]
++RCD-1 = ["test_acc_kit.py", "test_acc_health.py"]
++RCD-2 = ["test_acc_accounts.py"]
++RCD-5 = ["test_acc_load.py"]
++RCD-6 = ["test_acc_file.py", "test_acc_read.py"]
++RCD-8 = ["test_acc_days.py", "test_acc_worker.py"]
++RCD-9 = ["test_acc_breaks.py"]
++RCD-10 = ["test_acc_openapi.py"]
++
+ [pipeline]
+ enabled = true
+ 
+@@ -310,6 +342,13 @@ folder = "docs/agent-harness/fix-lens/runs"
+ pr = 47
+ pr_repo = "electr0naut/product-design"
+ 
++[evidence.recon-desk]
++remote = "https://github.com/electr0naut/product-design.git"
++branch = "claude/amazing-gauss-xk4abw"
++folder = "docs/agent-harness/recon-desk/runs"
++pr = 47
++pr_repo = "electr0naut/product-design"
++
+ [state]
+ publish_repo = "fix-lens" # whose [evidence] remote and branch STATE.md goes to
+ path = "docs/agent-harness/STATE.md"
+diff --git a/harness.toml b/harness.toml
+index eb87742..7255a97 100644
+--- a/harness.toml
++++ b/harness.toml
+@@ -159,3 +159,6 @@ overlay = "eval/fixture-js/harness.js.toml"
+ 
+ [repos.fix-lens]
+ overlay = "eval/fix-lens/harness.fixlens.toml"
++
++[repos.recon-desk]
++overlay = "eval/recon-desk/harness.recondesk.toml"
+diff --git a/src/harness/decisions.py b/src/harness/decisions.py
+index 190e54f..8ded28c 100644
+--- a/src/harness/decisions.py
++++ b/src/harness/decisions.py
+@@ -19,7 +19,7 @@ import subprocess
+ import tempfile
+ import time
+ from collections.abc import Callable
+-from dataclasses import dataclass
++from dataclasses import dataclass, replace
+ from pathlib import Path
+ 
+ from . import (
+@@ -32,6 +32,7 @@ from . import (
+     loader,
+     pipeline,
+     queue,
++    repos,
+     rerun,
+     signing,
+     specs,
+@@ -44,6 +45,7 @@ Kanban = Callable[[list[str]], str]
+ Poster = Callable[[str], None]
+ 
+ ID_RE = re.compile(r"D-(\d{8})-([1-9]\d{0,3})")
++REPO_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+ CARD_RE = re.compile(r"t_[0-9a-f]{4,32}")
+ MAX_BYTES = 64_000
+ REF = "refs/heads/decisions"
+@@ -176,7 +178,8 @@ def parse(text: str, decision_id: str) -> dict:
+     missing = [f for f in need if not d.get(f)]
+     if missing:
+         raise HarnessError(f"missing field(s): {', '.join(missing)}")
+-    extra = sorted(set(d) - set(need))
++    # optional: the repository the decision is about, when it is not [decisions] work_repo
++    extra = sorted(set(d) - set(need) - {"repo"})
+     if extra:
+         raise HarnessError(f"unexpected field(s) for {action}: {', '.join(extra)[:80]}")
+     for f in need:
+@@ -185,6 +188,8 @@ def parse(text: str, decision_id: str) -> dict:
+     if d["id"] != decision_id:
+         raise HarnessError(f"id {d['id'][:40]!r} does not match the file name")
+     keys.check_key(d["key"])
++    if "repo" in d and not (isinstance(d["repo"], str) and REPO_RE.fullmatch(d["repo"])):
++        raise HarnessError("repo must be the name of a configured repository")
+     if "card" in d and not CARD_RE.fullmatch(d["card"]):
+         raise HarnessError("card is not a card id")
+     if "head" in d and not re.fullmatch(r"[0-9a-f]{40}", d["head"]):
+@@ -221,6 +226,7 @@ class Applier:
+         docker: rerun.Docker | None = None,
+     ):
+         self.kanban, self.kit, self.s, self.root = kanban, kit, s, root
++        self.default = s  # `s` is replaced for the length of a decision that names a repository
+         self.clear_attempt = clear_attempt
+         self.cfg, self.reading_writer = cfg or {}, reading_writer
+         self.docker = docker or isolated.docker_run
+@@ -229,14 +235,31 @@ class Applier:
+     def _base(self) -> str:
+         return trusted.trusted_main(trusted.trusted_repo(Path(self.s.work_repo), self.root))
+ 
++    def _for(self, d: dict) -> Settings:
++        """The settings with the decision's repository. A name that is not in [repos] is refused:
++        a decision can never point the runner at a folder the reviewed config does not list."""
++        name = d.get("repo")
++        if name is None or name == self.default.work_repo:
++            return self.default
++        if name not in repos.registry(self.cfg):
++            raise HarnessError(f"repo {name!r} is not in [repos] of the reviewed config")
++        return replace(self.default, work_repo=name)
++
+     def apply(self, d: dict) -> str:
+-        return getattr(self, "_" + d["action"])(d)
++        self.s = self._for(d)
++        try:
++            return getattr(self, "_" + d["action"])(d)
++        finally:
++            self.s = self.default
+ 
+     def deferred(self, d: dict) -> str | None:
+         """Why `d` cannot be applied yet (it stays unrecorded and is tried on a later pass)."""
+         if d["action"] != "refresh_copies":
+             return None
+-        name = self.s.work_repo
++        try:
++            name = self._for(d).work_repo
++        except HarnessError:
++            return None  # `apply` refuses it, with the reason
+         busy = [
+             c["title"]
+             for c in _cards(self.kanban)
+diff --git a/src/harness/isolated.py b/src/harness/isolated.py
+index 6497adf..220e3d9 100644
+--- a/src/harness/isolated.py
++++ b/src/harness/isolated.py
+@@ -150,6 +150,11 @@ def score(
+                 shutil.rmtree(link)
+             link.symlink_to(deps)
+             mounted += ["-v", f"{deps.parent}:{deps.parent}:ro"]
++        for extra in cfg.get("score", {}).get("isolated_mounts", []):
++            # a Python repository's installed environment: read-only, at the same path
++            if not (isinstance(extra, str) and extra.startswith("/") and Path(extra).is_dir()):
++                raise HarnessError(f"[score] isolated_mounts: {extra!r} is not an existing folder")
++            mounted += ["-v", f"{extra}:{extra}:ro"]
+         report = f"harness-{uuid.uuid4().hex}.xml"  # a name the commit under test cannot know
+         words = [w.format(xml=f"/w/{report}") for w in template]
+         image = cfg.get("score", {}).get("isolated_image") or default_image(docker)
+diff --git a/tests/test_config_files.py b/tests/test_config_files.py
+index a0cb7ab..0bf6fad 100644
+--- a/tests/test_config_files.py
++++ b/tests/test_config_files.py
+@@ -67,6 +67,25 @@ def test_trusted_dependency_folders_do_not_live_under_the_worker_writable_work_f
+         assert "/work/" not in p and p.startswith("/srv/lab/agent-harness/deps/"), p
+ 
+ 
++def test_recon_desk_runs_from_an_environment_no_worker_can_write():
++    cfg = tomllib.loads((KIT / "eval/recon-desk/harness.recondesk.toml").read_text())
++    env = "/srv/lab/agent-harness/deps/recon-desk"
++    assert cfg["score"]["isolated_mounts"] == [env]
++    assert "deps_dir" not in cfg["commands"]  # nothing is linked into a worktree
++    words = [
++        *(cfg["commands"][k].split()[0] for k in ("lint", "test_full", "test_one", "collect")),
++        cfg["score"]["isolated_cmd"][0],
++        cfg["mutation"]["cmd"],
++    ]
++    for word in words:
++        assert word.startswith(env + "/venv/bin/") and "/work/" not in word, word
++    host = tomllib.loads((KIT / "harness.host.toml").read_text())
++    for table in ("repos", "copies", "tickets", "evidence", "expected_hidden"):
++        assert "recon-desk" in host[table], table
++    assert host["copies"]["recon-desk"]["hidden_glob"] == cfg["score"]["hidden_glob"]
++    assert host["decisions"]["work_repo"] == "fix-lens"  # a decision that names no repo
++
++
+ def test_fix_lens_review_card_budget_leaves_room_for_the_proofs():
+     cfg = tomllib.loads((KIT / "eval/fix-lens/harness.fixlens.toml").read_text())
+     assert cfg["review"]["max_usd_per_card"] == 5.0
+diff --git a/tests/test_d20.py b/tests/test_d20.py
+index 73d44f3..7c6439d 100644
+--- a/tests/test_d20.py
++++ b/tests/test_d20.py
+@@ -630,6 +630,31 @@ def test_the_dependency_folder_is_mounted_read_only(tmp_path):
+     assert docker.seen["mounts"][1] == f"{deps.parent}:{deps.parent}:ro"
+ 
+ 
++def test_an_installed_python_environment_is_mounted_read_only_at_its_own_path(tmp_path):
++    w, hidden = score_world(tmp_path)
++    env = tmp_path / "deps" / "recon-desk"
++    env.mkdir(parents=True)
++    docker = FakeDocker(isolated.scratch_root(w.root))
++    cfg = SCORE_CFG | {"host": {"container_mounts": ["/srv/lab"]}}
++    cfg["score"] = cfg["score"] | {"isolated_mounts": [str(env)]}
++    isolated.score(cfg, w.repo, hidden, w.root, docker)
++    tree = docker.seen["tree"]
++    assert docker.seen["mounts"] == [f"{tree}:/w", f"{env}:{env}:ro"]
++    assert not (tree / "node_modules").exists()  # nothing is linked into the checkout
++
++
++@pytest.mark.parametrize("bad", ["relative/path", "/no/such/folder/anywhere", 7])
++def test_an_extra_mount_that_is_not_an_existing_folder_stops_the_run(tmp_path, bad):
++    w, hidden = score_world(tmp_path)
++    docker = FakeDocker(isolated.scratch_root(w.root))
++    cfg = SCORE_CFG | {"host": {"container_mounts": ["/srv/lab"]}}
++    cfg["score"] = cfg["score"] | {"isolated_mounts": [bad]}
++    with pytest.raises(HarnessError, match="isolated_mounts"):
++        isolated.score(cfg, w.repo, hidden, w.root, docker)
++    assert not any(c[1] == "run" for c in docker.calls)
++    assert list(isolated.scratch_root(w.root).iterdir()) == []
++
++
+ def test_a_scratch_folder_the_worker_container_mounts_is_refused(tmp_path):
+     w, hidden = score_world(tmp_path)
+     docker = FakeDocker(isolated.scratch_root(w.root))
+diff --git a/tests/test_d24.py b/tests/test_d24.py
+index 026be95..f4cc989 100644
+--- a/tests/test_d24.py
++++ b/tests/test_d24.py
+@@ -180,7 +180,7 @@ def test_an_expecting_ticket_cannot_pass_without_a_hidden_suite(w, monkeypatch):
+ 
+ def test_the_reviewed_table_matches_the_order():
+     cfg = tomllib.loads((TOP / "harness.host.toml").read_text())
+-    assert cfg["expected_hidden"] == {REPO: {
++    assert cfg["expected_hidden"][REPO] == {
+         "FXL-14": ["acc-presentation.test.js"], "FXL-15": ["acc-order-story.test.js"],
+         "FXL-16": ["acc-trades.test.js"], "FXL-17": [MINE],
+         "FXL-19": [
+@@ -208,4 +208,4 @@ def test_the_reviewed_table_matches_the_order():
+         "FXL-50": ["acc-rejects.test.js"],
+         "FXL-51": ["acc-sessions-step4-page.test.js", "acc-sessions-page.test.js"],
+         "FXL-52": ["acc-resend-early.test.js"],
+-    }}  # fmt: skip
++    }  # fmt: skip
+diff --git a/tests/test_d25.py b/tests/test_d25.py
+index 35cfb0b..07e70c2 100644
+--- a/tests/test_d25.py
++++ b/tests/test_d25.py
+@@ -175,6 +175,74 @@ def test_without_a_configured_folder_nothing_is_loaded(p):
+     assert "no [tickets.fix-lens] dir" in p.run()[0] and p.board.cards == {}
+ 
+ 
++# --- a decision about another repository ---
++
++OTHER = "recon-desk"
++
++
++def other_repo(p):
++    """A second work repository, listed in [repos], with its own ticket folder."""
++    repo = p.w.kit / "work" / OTHER
++    repo.mkdir(parents=True)
++    git(repo, "init", "-q", "-b", "main")
++    (repo / "a.txt").write_text("base\n")
++    git(repo, "add", "-A")
++    git(repo, "commit", "-qm", "base")
++    p.cfg = p.cfg | {
++        "repos": {OTHER: {"overlay": "eval/no-overlay.toml"}},
++        "tickets": {REPO: {"dir": TICKETS}, OTHER: {"dir": "docs/other-tickets"}},
++    }
++    return repo
++
++
++def test_a_decision_that_names_a_repository_loads_that_repositorys_tickets(p):
++    repo = other_repo(p)
++    commit = p.commit({"docs/other-tickets/RCD-1.md": ticket("RCD-1")})
++    p.decide("load_tickets", key="RCD-1", tickets=["RCD-1"], commit=commit, repo=OTHER)
++    (line,) = p.run()
++    assert line.startswith("applied D-20261127-1: loaded 1 ticket(s)"), line
++    assert [(e["key"], Path(e["repo"]).name) for e in pipeline.read_registry(p.w.root)] == [
++        ("RCD-1", OTHER)
++    ]
++    assert (p.w.kit / "work" / "runs" / "RCD-1" / "repo.txt").read_text().strip() == str(repo)
++
++
++def test_the_next_decision_without_a_repository_is_about_the_default_one_again(p):
++    other_repo(p)
++    first = p.commit({"docs/other-tickets/RCD-1.md": ticket("RCD-1")})
++    p.decide("load_tickets", key="RCD-1", tickets=["RCD-1"], commit=first, repo=OTHER)
++    second = p.tickets(FXL_14=ticket("FXL-14"))
++    p.decide("load_tickets", tickets=["FXL-14"], commit=second)
++    lines = p.run()
++    assert all(line.startswith("applied") for line in lines), lines
++    assert [(e["key"], Path(e["repo"]).name) for e in pipeline.read_registry(p.w.root)] == [
++        ("RCD-1", OTHER), ("FXL-14", REPO),
++    ]  # fmt: skip
++
++
++def test_a_ticket_folder_is_never_shared_between_repositories(p):
++    other_repo(p)
++    commit = p.tickets(FXL_14=ticket("FXL-14"))  # in the default repository's folder
++    p.decide("load_tickets", tickets=["FXL-14"], commit=commit, repo=OTHER)
++    assert "rejected" in p.run()[0] and p.board.cards == {}
++
++
++@pytest.mark.parametrize("name", ["nowhere", "../fix-lens", "Fix-Lens", "", 3, ["recon-desk"]])
++def test_a_repository_that_is_not_in_the_reviewed_config_is_refused(p, name):
++    other_repo(p)
++    commit = p.commit({"docs/other-tickets/RCD-1.md": ticket("RCD-1")})
++    p.decide("load_tickets", key="RCD-1", tickets=["RCD-1"], commit=commit, repo=name)
++    (line,) = p.run()
++    assert "rejected" in line and "repo" in line, line
++    assert p.board.cards == {} and pipeline.read_registry(p.w.root) == []
++
++
++def test_naming_the_default_repository_changes_nothing(p):
++    commit = p.tickets(FXL_14=ticket("FXL-14"))
++    p.decide("load_tickets", tickets=["FXL-14"], commit=commit, repo=REPO)
++    assert p.run()[0].startswith("applied")
++
++
+ def test_a_load_that_fails_part_way_says_what_was_made(p):
+     real = p.board
+ 
