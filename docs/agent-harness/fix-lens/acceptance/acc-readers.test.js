@@ -74,7 +74,10 @@ test("the FIX reader looks at the first 4,096 characters only", () => {
 
 test("the FIX reader's read gives what analyse gives for a FIX log", () => {
   const fix = READERS.find((r) => r.id === "fix");
-  expect(fix.read(FIX, {})).toEqual(analyse(FIX));
+  // FXL-57: analyse adds the orders to what the reader gives.
+  const { orders, ...reading } = analyse(FIX);
+  expect(fix.read(FIX, {})).toEqual(reading);
+  expect(orders).toEqual([]);
   expect(analyse(FIX, {}, "fix")).toEqual(analyse(FIX));
   expect(analyse(FIX).reader).toMatchObject({ id: "fix", name: "FIX log" });
   expect(analyse(FIX).timeline.map((e) => e.name)).toContain("SequenceGap");
@@ -175,7 +178,7 @@ const source = (name) => readFileSync(`src/${name}.js`, "utf8");
 const imports = (text) => [...text.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)].map((m) => m[1]);
 
 test("the layers: analyse reaches the readers through readers/index, which imports the two readers", () => {
-  expect(imports(source("analyse"))).toEqual(["./readers/index.js"]);
+  expect(imports(source("analyse")).sort()).toEqual(["./orderbook.js", "./orders.js", "./readers/index.js"]);
   expect(imports(source("readers/index")).sort()).toEqual(["./delimited.js", "./fix.js"]);
 });
 

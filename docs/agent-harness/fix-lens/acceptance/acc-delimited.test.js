@@ -71,7 +71,7 @@ test("analyse chooses the reader by the text, and by name whatever the text", ()
 
 test("the reading: keys, what it has, its filters, and the empty lists", () => {
   const r = analyse(FILE);
-  expect(Object.keys(r).sort()).toEqual(["decoded", "errors", "filters", "has", "limit", "messages", "ok", "pairs", "reader", "sessions", "timeline"]);
+  expect(Object.keys(r).sort()).toEqual(["decoded", "errors", "filters", "has", "limit", "messages", "ok", "orders", "pairs", "reader", "sessions", "timeline"]);
   expect(r.ok).toBe(true);
   expect(r.reader).toEqual({ id: "delimited", name: "Order history (delimited)", noun: ["row", "rows"], empty: "No rows found in the pasted text." });
   expect(r.has).toEqual({ sequence: false, sessions: false, findings: false, groups: false });

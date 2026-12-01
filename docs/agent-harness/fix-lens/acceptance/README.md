@@ -430,3 +430,10 @@ FXL-56 (more order facts and the OrderStatusRequest event, design section 46), w
 `acc-order-facts.test.js`, 9 tests, is new. In `acc-facts` a 35=H now has the kind `statusRequest`, and in
 `acc-delimited` the whole order facts gain the five new keys, all null. On the landed FXL-55 build 10 tests
 fail; with the reference change all 734 pass, in 53 files.
+
+FXL-57 (the order book without its checks, design section 47), written on 2026-12-01:
+`acc-orderbook.test.js`, 23 tests, is new. In `acc-delimited` and `acc-sessions` the Reading's keys gain
+`orders`; in `acc-readers` the FIX reader's own read is compared with `analyse` without `orders`, and
+`src/analyse.js` now imports `orders.js` and `orderbook.js` too. On the landed FXL-56 build these four fail
+and the new file cannot be read; with the reference change all 757 pass, in 54 files. Refresh the copies
+only once FXL-56 has landed.
