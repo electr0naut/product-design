@@ -477,3 +477,9 @@ and cards never stand beside the empty line". Found by replaying mutants of the 
 against this suite, each confirmed by hand. No test was renamed or removed. The suite is 796 tests in 57
 files, and all pass on the landed build of FXL-60. Known and left: with an order picked, nothing checks
 that the strip's count of sequence gaps is narrowed too.
+
+Third addition the same day: one more test in `acc-orders-page.test.js` (now 17), "three other copies of
+an execution are named with commas and one and; an order in two sessions names both". The suite is 797
+tests in 57 files, all passing on the landed build of FXL-60. Left after hand checks, as harmless or
+cosmetic: the `type` of the list's buttons, guards for handlers or records that are always there, and
+the start values of the page state in `main.js`.

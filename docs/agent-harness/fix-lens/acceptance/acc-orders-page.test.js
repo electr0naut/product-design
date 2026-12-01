@@ -299,6 +299,21 @@ test("picking an order narrows the timeline to its messages, and cards never sta
   expect(all("#decode p.empty").length).toBe(0);
 });
 
+test("three other copies of an execution are named with commas and one and; an order in two sessions names both", () => {
+  const r = read(
+    /* 1 */ order("C1"),
+    /* 2 */ fill("C1", "CLI", "E1", "40", "10"),
+    /* 3 */ fill("C1", "DROP", "E1", "40", "10"),
+    /* 4 */ fill("C1", "AUDIT", "E1", "40", "10"),
+    /* 5 */ fill("C1", "RISK", "E1", "40", "10"),
+  );
+  draw(r);
+  expect(texts("#decode p.also")[0]).toBe("The same execution is in messages #3 (to DROP), #4 (to AUDIT) and #5 (to RISK).");
+  const sessions = r.orders[0].sessions;
+  expect(sessions.length).toBeGreaterThan(1);
+  expect(rowsOf()[0][1]).toBe(sessions.join(", "));
+});
+
 test("the strip counts the messages with order findings, and the list counts them per order", () => {
   const r = read(order("C1"), fill("C1", "CLI", "E1", "100", "10", [39, "2"], [14, "90"]), order("C2"));
   const flagged = r.decoded.filter((d) => d.findings.length > 0).length;
