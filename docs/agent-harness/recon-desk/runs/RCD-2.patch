@@ -1,0 +1,739 @@
+From 8e347fdea0b92f15d0a5eab1659c2e4719c40bcd Mon Sep 17 00:00:00 2001
+From: Implementer <implementer@example.invalid>
+Date: Tue, 1 Dec 2026 16:29:33 +0100
+Subject: [PATCH 1/2] RCD-2: one error shape for every error, and the two
+ accounts
+
+---
+ src/recondesk/api/whoami.py |  15 ++++
+ src/recondesk/app.py        | 100 +++++++++++++++++++++-
+ src/recondesk/auth.py       |  70 ++++++++++++++++
+ src/recondesk/errors.py     |  53 ++++++++++++
+ tests/test_auth.py          | 163 ++++++++++++++++++++++++++++++++++++
+ tests/test_errors.py        | 123 +++++++++++++++++++++++++++
+ 6 files changed, 521 insertions(+), 3 deletions(-)
+ create mode 100644 src/recondesk/api/whoami.py
+ create mode 100644 src/recondesk/auth.py
+ create mode 100644 src/recondesk/errors.py
+ create mode 100644 tests/test_auth.py
+ create mode 100644 tests/test_errors.py
+
+diff --git a/src/recondesk/api/whoami.py b/src/recondesk/api/whoami.py
+new file mode 100644
+index 0000000..488980c
+--- /dev/null
++++ b/src/recondesk/api/whoami.py
+@@ -0,0 +1,15 @@
++"""``GET /api/v1/whoami`` (technical design, section 9)."""
++
++from __future__ import annotations
++
++from fastapi import APIRouter, Depends
++
++from recondesk.auth import authenticate
++
++router = APIRouter()
++
++
++@router.get("/api/v1/whoami")
++def whoami(account: str = Depends(authenticate)) -> dict[str, str]:
++    """Answer which account the request proved."""
++    return {"account": account}
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index 40608b6..cd96e08 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -1,16 +1,81 @@
+-"""The FastAPI application (technical design, sections 1 and 12)."""
++"""The FastAPI application (technical design, sections 1, 9, 10 and 12)."""
+ 
+ from __future__ import annotations
+ 
+ from collections.abc import AsyncIterator
+ from contextlib import asynccontextmanager
+ 
+-from fastapi import FastAPI
++from fastapi import FastAPI, Request
++from fastapi.exceptions import RequestValidationError
++from fastapi.responses import JSONResponse
++from starlette.exceptions import HTTPException as StarletteHTTPException
++from starlette.types import ASGIApp, Receive, Scope, Send
+ 
+ from recondesk import migrate
+-from recondesk.api import health
++from recondesk.api import health, whoami
++from recondesk.auth import CHALLENGE, VIEWER, authenticate
++from recondesk.errors import (
++    FORBIDDEN,
++    INTERNAL,
++    INTERNAL_MESSAGE,
++    METHOD_NOT_ALLOWED,
++    NOT_FOUND,
++    PARAMETER_INVALID,
++    UNAUTHENTICATED,
++    ApiError,
++    error_response,
++)
+ from recondesk.settings import Settings
+ 
++#: The methods a viewer may use; every other method under ``/api/`` is 403 (section 9).
++READ_METHODS = frozenset({"GET", "HEAD"})
++
++#: The code and message of the HTTP errors the framework raises on its own.
++_HTTP_ERRORS: dict[int, tuple[str, str]] = {
++    401: (UNAUTHENTICATED, "Authentication required."),
++    403: (FORBIDDEN, "Forbidden."),
++    404: (NOT_FOUND, "Not found."),
++    405: (METHOD_NOT_ALLOWED, "Method not allowed."),
++    422: (PARAMETER_INVALID, "A parameter is invalid."),
++}
++
++
++class AuthMiddleware:
++    """Check the accounts before routing chooses between 404 and 405 (section 9)."""
++
++    def __init__(self, app: ASGIApp) -> None:
++        self.app = app
++
++    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
++        if scope["type"] != "http" or not under_api(scope["path"]):
++            await self.app(scope, receive, send)
++            return
++        request = Request(scope)
++        try:
++            account = authenticate(request)
++        except ApiError as error:
++            await error.to_response(headers=CHALLENGE)(scope, receive, send)
++            return
++        if account == VIEWER and scope["method"] not in READ_METHODS:
++            forbidden = error_response(403, FORBIDDEN, "The viewer may only read.")
++            await forbidden(scope, receive, send)
++            return
++        await self.app(scope, receive, send)
++
++
++def under_api(path: str) -> bool:
++    """Whether ``path`` belongs to the API, where the check runs before routing."""
++    return path == "/api" or path.startswith("/api/")
++
++
++def _first_parameter(exc: RequestValidationError) -> str:
++    """The name of the first parameter FastAPI found at fault."""
++    errors = exc.errors()
++    if not errors:
++        return ""
++    location = errors[0].get("loc") or ()
++    return str(location[-1]) if location else ""
++
+ 
+ def create_app(settings: Settings) -> FastAPI:
+     """Build the app. Starting it applies the pending migrations; no worker yet."""
+@@ -22,5 +87,34 @@ def create_app(settings: Settings) -> FastAPI:
+ 
+     app = FastAPI(title="Recon Desk", lifespan=lifespan)
+     app.state.settings = settings
++
++    @app.exception_handler(ApiError)
++    async def api_error(request: Request, exc: ApiError) -> JSONResponse:
++        headers = CHALLENGE if exc.status == 401 else None
++        return exc.to_response(headers=headers)
++
++    @app.exception_handler(RequestValidationError)
++    async def invalid_parameter(request: Request, exc: RequestValidationError) -> JSONResponse:
++        return error_response(
++            422,
++            PARAMETER_INVALID,
++            "A parameter is invalid.",
++            details={"parameter": _first_parameter(exc)},
++        )
++
++    @app.exception_handler(StarletteHTTPException)
++    async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
++        code, message = _HTTP_ERRORS.get(exc.status_code, (str(exc.status_code), str(exc.detail)))
++        headers = dict(exc.headers or {})
++        if exc.status_code == 401:
++            headers.update(CHALLENGE)
++        return error_response(exc.status_code, code, message, headers=headers)
++
++    @app.exception_handler(Exception)
++    async def internal_error(request: Request, exc: Exception) -> JSONResponse:
++        return error_response(500, INTERNAL, INTERNAL_MESSAGE)
++
++    app.add_middleware(AuthMiddleware)
+     app.include_router(health.router)
++    app.include_router(whoami.router)
+     return app
+diff --git a/src/recondesk/auth.py b/src/recondesk/auth.py
+new file mode 100644
+index 0000000..b505cb6
+--- /dev/null
++++ b/src/recondesk/auth.py
+@@ -0,0 +1,70 @@
++"""HTTP Basic accounts (technical design, section 9)."""
++
++from __future__ import annotations
++
++import base64
++import binascii
++import hmac
++
++from fastapi import Request
++
++from recondesk.errors import UNAUTHENTICATED, ApiError
++from recondesk.settings import Settings
++
++OPERATOR = "operator"
++VIEWER = "viewer"
++REALM = "recondesk"
++
++#: The challenge every 401 carries (section 9).
++CHALLENGE = {"WWW-Authenticate": f'Basic realm="{REALM}"'}
++
++UNAUTHENTICATED_MESSAGE = "Authentication required."
++
++
++def authenticate(request: Request) -> str:
++    """Return the account the request names and proves, or raise a 401 ``ApiError``.
++
++    The account is kept on the request, so a route that asks again does not compare
++    the passwords a second time: the number of comparisons is part of the design.
++    """
++    cached = getattr(request.state, "account", None)
++    if cached is not None:
++        return cached
++    settings: Settings = request.app.state.settings
++    credentials = _basic_credentials(request.headers.get("authorization"))
++    if credentials is None:
++        raise ApiError(401, UNAUTHENTICATED, UNAUTHENTICATED_MESSAGE)
++    username, password = credentials
++    # Both accounts are compared on every request, so the time taken does not tell
++    # which user exists (section 9).
++    operator_ok = hmac.compare_digest(password, settings.operator_password.encode("utf-8"))
++    viewer_ok = hmac.compare_digest(password, settings.viewer_password.encode("utf-8"))
++    if username == OPERATOR and operator_ok:
++        account = OPERATOR
++    elif username == VIEWER and viewer_ok:
++        account = VIEWER
++    else:
++        raise ApiError(401, UNAUTHENTICATED, UNAUTHENTICATED_MESSAGE)
++    request.state.account = account
++    return account
++
++
++def _basic_credentials(header: str | None) -> tuple[str, bytes] | None:
++    """Split ``Authorization: Basic ...`` into a user name and the password's bytes."""
++    if not header:
++        return None
++    scheme, _, value = header.strip().partition(" ")
++    if scheme.lower() != "basic" or not value.strip():
++        return None
++    try:
++        decoded = base64.b64decode(value.strip(), validate=True)
++    except (binascii.Error, ValueError):
++        return None
++    username, separator, password = decoded.partition(b":")
++    if not separator:
++        return None
++    try:
++        name = username.decode("utf-8")
++    except UnicodeDecodeError:
++        return None
++    return name, password
+diff --git a/src/recondesk/errors.py b/src/recondesk/errors.py
+new file mode 100644
+index 0000000..68eea51
+--- /dev/null
++++ b/src/recondesk/errors.py
+@@ -0,0 +1,53 @@
++"""The one error shape every failed answer uses (technical design, section 10)."""
++
++from __future__ import annotations
++
++from collections.abc import Mapping
++from typing import Any
++
++from fastapi.responses import JSONResponse
++
++NOT_FOUND = "NOT_FOUND"
++METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
++PARAMETER_INVALID = "PARAMETER_INVALID"
++UNAUTHENTICATED = "UNAUTHENTICATED"
++FORBIDDEN = "FORBIDDEN"
++INTERNAL = "INTERNAL"
++
++#: The message of a 500: the fault's own text never reaches the answer.
++INTERNAL_MESSAGE = "Internal error."
++
++
++class ApiError(Exception):
++    """A fault that answers with the one error shape."""
++
++    def __init__(
++        self,
++        status: int,
++        code: str,
++        message: str,
++        details: Mapping[str, Any] | None = None,
++    ) -> None:
++        super().__init__(message)
++        self.status = status
++        self.code = code
++        self.message = message
++        self.details: dict[str, Any] = dict(details) if details else {}
++
++    def to_response(self, headers: Mapping[str, str] | None = None) -> JSONResponse:
++        """Answer with this fault, as the one error shape."""
++        return error_response(self.status, self.code, self.message, self.details, headers=headers)
++
++
++def error_response(
++    status: int,
++    code: str,
++    message: str,
++    details: Mapping[str, Any] | None = None,
++    headers: Mapping[str, str] | None = None,
++) -> JSONResponse:
++    """Build an answer whose body is ``{"error": {"code", "message", "details"}}``."""
++    body = {"error": {"code": code, "message": message, "details": dict(details or {})}}
++    return JSONResponse(
++        status_code=status, content=body, headers=dict(headers) if headers else None
++    )
+diff --git a/tests/test_auth.py b/tests/test_auth.py
+new file mode 100644
+index 0000000..c8def2b
+--- /dev/null
++++ b/tests/test_auth.py
+@@ -0,0 +1,163 @@
++"""AC1 to AC4 and AC9: the two accounts (technical design, section 9)."""
++
++from __future__ import annotations
++
++import base64
++import hmac
++
++import pytest
++from fastapi.testclient import TestClient
++from httpx import Response
++
++from recondesk.app import create_app
++from recondesk.settings import Settings
++
++OPERATOR_PASSWORD = "op-secret"
++VIEWER_PASSWORD = "view-secret"
++WHOAMI = "/api/v1/whoami"
++CHALLENGE = 'Basic realm="recondesk"'
++
++
++def app_settings(
++    operator_password: str = OPERATOR_PASSWORD,
++    viewer_password: str = VIEWER_PASSWORD,
++) -> Settings:
++    """Settings for an app whose routes never reach the database."""
++    return Settings(
++        database_url="postgresql://recondesk@127.0.0.1:1/recondesk_unused",
++        operator_password=operator_password,
++        viewer_password=viewer_password,
++        worker_enabled=False,
++    )
++
++
++def client_for(settings: Settings) -> TestClient:
++    """An in-process client that does not start the app: no migrations, no database."""
++    return TestClient(create_app(settings))
++
++
++def basic(user: str, password: str) -> dict[str, str]:
++    token = base64.b64encode(f"{user}:{password}".encode()).decode()
++    return {"Authorization": f"Basic {token}"}
++
++
++@pytest.fixture
++def client() -> TestClient:
++    return client_for(app_settings())
++
++
++def assert_unauthenticated(response: Response) -> None:
++    assert response.status_code == 401
++    assert response.headers.get("www-authenticate") == CHALLENGE
++    assert response.json()["error"]["code"] == "UNAUTHENTICATED"
++
++
++def unauthenticated_responses(client: TestClient) -> list[Response]:
++    """The five ways a request can name no valid account (AC2)."""
++    return [
++        client.get(WHOAMI),
++        client.get(WHOAMI, headers={"Authorization": "Bearer token"}),
++        client.get(WHOAMI, headers={"Authorization": "Basic !!!not-base64!!!"}),
++        client.get(WHOAMI, headers=basic("nobody", "whatever")),
++        client.get(WHOAMI, headers=basic("operator", "wrong-password")),
++    ]
++
++
++def test_whoami_operator_returns_account(client: TestClient) -> None:
++    response = client.get(WHOAMI, headers=basic("operator", OPERATOR_PASSWORD))
++    assert response.status_code == 200
++    assert response.json() == {"account": "operator"}
++
++
++def test_whoami_viewer_returns_account(client: TestClient) -> None:
++    response = client.get(WHOAMI, headers=basic("viewer", VIEWER_PASSWORD))
++    assert response.status_code == 200
++    assert response.json() == {"account": "viewer"}
++
++
++def test_no_authorization_returns_401(client: TestClient) -> None:
++    assert_unauthenticated(client.get(WHOAMI))
++
++
++def test_non_basic_authorization_returns_401(client: TestClient) -> None:
++    assert_unauthenticated(client.get(WHOAMI, headers={"Authorization": "Bearer token"}))
++
++
++def test_malformed_basic_returns_401(client: TestClient) -> None:
++    not_base64 = {"Authorization": "Basic !!!not-base64!!!"}
++    no_colon = {"Authorization": "Basic " + base64.b64encode(b"nocolonhere").decode()}
++    assert_unauthenticated(client.get(WHOAMI, headers=not_base64))
++    assert_unauthenticated(client.get(WHOAMI, headers=no_colon))
++
++
++def test_unknown_user_returns_401(client: TestClient) -> None:
++    assert_unauthenticated(client.get(WHOAMI, headers=basic("nobody", "whatever")))
++
++
++def test_wrong_password_returns_401(client: TestClient) -> None:
++    assert_unauthenticated(client.get(WHOAMI, headers=basic("operator", "wrong-password")))
++
++
++def test_unauthenticated_bodies_are_identical(client: TestClient) -> None:
++    responses = unauthenticated_responses(client)
++    for response in responses:
++        assert response.status_code == 401
++        assert response.headers.get("www-authenticate") == CHALLENGE
++    assert len({response.content for response in responses}) == 1
++
++
++def test_password_with_colon_works() -> None:
++    client = client_for(app_settings(operator_password="op:sec:ret"))
++    response = client.get(WHOAMI, headers=basic("operator", "op:sec:ret"))
++    assert response.status_code == 200
++    assert response.json() == {"account": "operator"}
++
++
++def test_password_with_non_ascii_works() -> None:
++    client = client_for(app_settings(viewer_password="p\u00e4ssw\u00f6rd"))
++    response = client.get(WHOAMI, headers=basic("viewer", "p\u00e4ssw\u00f6rd"))
++    assert response.status_code == 200
++    assert response.json() == {"account": "viewer"}
++
++
++def test_viewer_post_returns_403(client: TestClient) -> None:
++    response = client.post(WHOAMI, headers=basic("viewer", VIEWER_PASSWORD))
++    assert response.status_code == 403
++    assert response.json()["error"]["code"] == "FORBIDDEN"
++
++
++def test_viewer_put_patch_delete_return_403(client: TestClient) -> None:
++    for method in ("put", "patch", "delete"):
++        response = getattr(client, method)(WHOAMI, headers=basic("viewer", VIEWER_PASSWORD))
++        assert response.status_code == 403, method
++        assert response.json()["error"]["code"] == "FORBIDDEN"
++
++
++def test_viewer_unknown_api_path_returns_403(client: TestClient) -> None:
++    response = client.post("/api/v1/does-not-exist", headers=basic("viewer", VIEWER_PASSWORD))
++    assert response.status_code == 403
++    assert response.json()["error"]["code"] == "FORBIDDEN"
++
++
++def test_operator_post_unknown_api_path_returns_404(client: TestClient) -> None:
++    response = client.post("/api/v1/does-not-exist", headers=basic("operator", OPERATOR_PASSWORD))
++    assert response.status_code == 404
++    assert response.json()["error"]["code"] == "NOT_FOUND"
++
++
++def test_compare_digest_called_twice_per_request(
++    client: TestClient, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    real = hmac.compare_digest
++    calls: list[tuple[bytes, bytes]] = []
++
++    def counting(left: bytes, right: bytes) -> bool:
++        calls.append((left, right))
++        return real(left, right)
++
++    monkeypatch.setattr(hmac, "compare_digest", counting)
++    for user, password in (("operator", OPERATOR_PASSWORD), ("viewer", VIEWER_PASSWORD)):
++        calls.clear()
++        response = client.get(WHOAMI, headers=basic(user, password))
++        assert response.status_code == 200
++        assert len(calls) == 2, user
+diff --git a/tests/test_errors.py b/tests/test_errors.py
+new file mode 100644
+index 0000000..7936ddd
+--- /dev/null
++++ b/tests/test_errors.py
+@@ -0,0 +1,123 @@
++"""AC5 to AC8: one error shape for every error (technical design, section 10)."""
++
++from __future__ import annotations
++
++import base64
++
++import pytest
++from fastapi.testclient import TestClient
++from httpx import Response
++
++from recondesk.app import create_app
++from recondesk.settings import Settings
++
++OPERATOR_PASSWORD = "op-secret"
++VIEWER_PASSWORD = "view-secret"
++WHOAMI = "/api/v1/whoami"
++BOOM = "/api/v1/boom"
++
++
++def app_settings() -> Settings:
++    """Settings for an app whose routes never reach the database."""
++    return Settings(
++        database_url="postgresql://recondesk@127.0.0.1:1/recondesk_unused",
++        operator_password=OPERATOR_PASSWORD,
++        viewer_password=VIEWER_PASSWORD,
++        worker_enabled=False,
++    )
++
++
++def basic(user: str, password: str) -> dict[str, str]:
++    token = base64.b64encode(f"{user}:{password}".encode()).decode()
++    return {"Authorization": f"Basic {token}"}
++
++
++def operator() -> dict[str, str]:
++    return basic("operator", OPERATOR_PASSWORD)
++
++
++def viewer() -> dict[str, str]:
++    return basic("viewer", VIEWER_PASSWORD)
++
++
++@pytest.fixture
++def client() -> TestClient:
++    """The app plus the two routes the test registers: one raises, one validates."""
++    app = create_app(app_settings())
++
++    @app.get(BOOM)
++    def boom() -> dict[str, str]:
++        raise ValueError("boom 123")
++
++    @app.get("/api/v1/paged")
++    def paged(page: int = 1) -> dict[str, int]:
++        return {"page": page}
++
++    return TestClient(app, raise_server_exceptions=False)
++
++
++def error_responses(client: TestClient) -> list[Response]:
++    """One answer for each kind of error the ticket names."""
++    return [
++        client.get(WHOAMI),
++        client.post(WHOAMI, headers=viewer()),
++        client.get("/api/v1/nothing-here", headers=operator()),
++        client.get("/nothing"),
++        client.delete("/health"),
++        client.get("/api/v1/paged?page=not-a-number", headers=operator()),
++        client.get(BOOM, headers=operator()),
++    ]
++
++
++def test_unknown_api_path_with_credentials_returns_404(client: TestClient) -> None:
++    response = client.get("/api/v1/nothing-here", headers=operator())
++    assert response.status_code == 404
++    assert response.json()["error"]["code"] == "NOT_FOUND"
++
++
++def test_unknown_api_path_without_credentials_returns_401(client: TestClient) -> None:
++    response = client.get("/api/v1/nothing-here")
++    assert response.status_code == 401
++    assert response.json()["error"]["code"] == "UNAUTHENTICATED"
++
++
++def test_delete_health_returns_405(client: TestClient) -> None:
++    response = client.delete("/health")
++    assert response.status_code == 405
++    assert response.json()["error"]["code"] == "METHOD_NOT_ALLOWED"
++
++
++def test_get_outside_api_without_credentials_returns_404(client: TestClient) -> None:
++    response = client.get("/nothing")
++    assert response.status_code == 404
++    assert response.json()["error"]["code"] == "NOT_FOUND"
++    assert "www-authenticate" not in response.headers
++
++
++def test_unhandled_exception_returns_500_internal(client: TestClient) -> None:
++    response = client.get(BOOM, headers=operator())
++    assert response.status_code == 500
++    error = response.json()["error"]
++    assert error["code"] == "INTERNAL"
++    assert error["message"] == "Internal error."
++    assert error["details"] == {}
++    assert "boom" not in response.text
++    assert "ValueError" not in response.text
++
++
++def test_error_body_has_exactly_code_message_details(client: TestClient) -> None:
++    responses = error_responses(client)
++    assert {response.status_code for response in responses} == {401, 403, 404, 405, 422, 500}
++    for response in responses:
++        body = response.json()
++        assert set(body) == {"error"}, response.status_code
++        error = body["error"]
++        assert set(error) == {"code", "message", "details"}, response.status_code
++        assert isinstance(error["code"], str) and error["code"]
++        assert isinstance(error["message"], str)
++        assert isinstance(error["details"], dict)
++
++
++def test_error_content_type_is_application_json(client: TestClient) -> None:
++    for response in error_responses(client):
++        assert response.headers["content-type"] == "application/json", response.status_code
+-- 
+2.43.0
+
+
+From 6cc65eb1c4e3d8ebb25c316cceafb0d75d685054 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@example.invalid>
+Date: Tue, 1 Dec 2026 16:43:25 +0100
+Subject: [PATCH 2/2] RCD-2 fix 1: the documentation routes take an account too
+
+---
+ src/recondesk/app.py     | 35 ++++++++++++++++++++++++++++--
+ tests/test_route_auth.py | 47 ++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 80 insertions(+), 2 deletions(-)
+ create mode 100644 tests/test_route_auth.py
+
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index cd96e08..e39382a 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -30,6 +30,9 @@ from recondesk.settings import Settings
+ #: The methods a viewer may use; every other method under ``/api/`` is 403 (section 9).
+ READ_METHODS = frozenset({"GET", "HEAD"})
+ 
++#: The only route that answers without an account (section 9).
++OPEN_PATHS = frozenset({"/health"})
++
+ #: The code and message of the HTTP errors the framework raises on its own.
+ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
+     401: (UNAUTHENTICATED, "Authentication required."),
+@@ -41,13 +44,18 @@ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
+ 
+ 
+ class AuthMiddleware:
+-    """Check the accounts before routing chooses between 404 and 405 (section 9)."""
++    """Check the accounts before routing chooses between 404 and 405 (section 9).
++
++    Every route but ``GET /health`` is checked, FastAPI's own documentation routes
++    included. A path that belongs to no route is left to the router's own 404, so a
++    request outside ``/api/`` answers 404 without credentials.
++    """
+ 
+     def __init__(self, app: ASGIApp) -> None:
+         self.app = app
+ 
+     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+-        if scope["type"] != "http" or not under_api(scope["path"]):
++        if scope["type"] != "http" or not requires_account(scope):
+             await self.app(scope, receive, send)
+             return
+         request = Request(scope)
+@@ -68,6 +76,22 @@ def under_api(path: str) -> bool:
+     return path == "/api" or path.startswith("/api/")
+ 
+ 
++def requires_account(scope: Scope) -> bool:
++    """Whether the request must name a valid account before routing runs.
++
++    ``/api`` paths always do, whatever the method and whether or not a route exists.
++    Outside it only the paths the app registered do, so an unknown path still answers
++    the router's 404 without credentials.
++    """
++    path = scope["path"]
++    if path in OPEN_PATHS:
++        return False
++    if under_api(path):
++        return True
++    registered: frozenset[str] = getattr(scope["app"].state, "account_paths", frozenset())
++    return path in registered
++
++
+ def _first_parameter(exc: RequestValidationError) -> str:
+     """The name of the first parameter FastAPI found at fault."""
+     errors = exc.errors()
+@@ -117,4 +141,11 @@ def create_app(settings: Settings) -> FastAPI:
+     app.add_middleware(AuthMiddleware)
+     app.include_router(health.router)
+     app.include_router(whoami.router)
++    # Every registered path but the health check takes an account, the framework's own
++    # documentation routes included, so none of them answers an anonymous request.
++    app.state.account_paths = frozenset(
++        route.path
++        for route in app.routes
++        if getattr(route, "path", None) and route.path not in OPEN_PATHS
++    )
+     return app
+diff --git a/tests/test_route_auth.py b/tests/test_route_auth.py
+new file mode 100644
+index 0000000..dc65136
+--- /dev/null
++++ b/tests/test_route_auth.py
+@@ -0,0 +1,47 @@
++"""Review finding F1: every route except ``GET /health`` takes an account."""
++
++from __future__ import annotations
++
++from fastapi.testclient import TestClient
++
++from recondesk.app import create_app
++from recondesk.settings import Settings
++
++#: The routes FastAPI registers on its own; none of them may answer anonymously.
++FRAMEWORK_PATHS = ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc")
++
++
++def app_settings() -> Settings:
++    """Settings for an app whose routes never reach the database."""
++    return Settings(
++        database_url="postgresql://recondesk@127.0.0.1:1/recondesk_unused",
++        operator_password="op-secret",
++        viewer_password="view-secret",
++        worker_enabled=False,
++    )
++
++
++def test_framework_routes_require_an_account() -> None:
++    client = TestClient(create_app(app_settings()))
++
++    statuses = {path: client.get(path).status_code for path in FRAMEWORK_PATHS}
++
++    # Each must require an account (401) or not exist (404).
++    assert {path: code for path, code in statuses.items() if code not in (401, 404)} == {}
++
++
++def test_every_get_route_except_health_requires_an_account() -> None:
++    app = create_app(app_settings())
++    client = TestClient(app)
++
++    checked = []
++    for route in app.routes:
++        path = getattr(route, "path", "")
++        methods = getattr(route, "methods", None) or set()
++        if not path or path == "/health" or "GET" not in methods:
++            continue
++        response = client.get(path)
++        checked.append(path)
++        assert response.status_code == 401, (path, response.status_code)
++
++    assert checked
+-- 
+2.43.0
+
