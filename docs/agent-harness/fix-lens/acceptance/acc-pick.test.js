@@ -141,72 +141,57 @@ test("on the page: two clients with the same ClOrdID, each button opens its own 
 const draw = (lines) => { page(); render(analyse(textOf(lines))); };
 const fill = (n, symbol, sideOf, qty, px) => `35=8 49=BRK 56=CLI 34=${n} 37=O${n} 17=E${n} 150=F 55=${symbol} 54=${sideOf} 32=${qty} 31=${px}`;
 
-test("an average exactly on a half is rounded away from zero", () => {
-  // TIE: (1 x 1.005 + 1 x 1.0001) / 2 = 1.00255. ELEVEN: (10 x 3.1 + 1 x 3.17865) / 11 = 3.10715.
-  draw([fill(1, "TIE", 1, 1, 1.005), fill(2, "TIE", 1, 1, 1.0001), fill(3, "ELEVEN", 2, 10, 3.1), fill(4, "ELEVEN", 2, 1, 3.17865)]);
+test("an average is exact up to eight decimals; beyond, a half goes away from zero and the figure is marked", () => {
+  // TIE: (1.005 + 1.0001) / 2 = 1.00255. ELEVEN: (10 x 3.1 + 3.17865) / 11 = 3.10715. Both are exact.
+  // NINTH: (1.00000001 + 1.00000002) / 2 = 1.000000015. MINUS: the same below zero.
+  draw([fill(1, "TIE", 1, 1, "1.005"), fill(2, "TIE", 1, 1, "1.0001"), fill(3, "ELEVEN", 2, 10, "3.1"), fill(4, "ELEVEN", 2, 1, "3.17865"),
+    fill(5, "NINTH", 1, 1, "1.00000001"), fill(6, "NINTH", 1, 1, "1.00000002"), fill(7, "MINUS", 2, 1, "-1.00000001"), fill(8, "MINUS", 2, 1, "-1.00000002")]);
   expect(rows()).toEqual([
-    ["ELEVEN", "0", "0", "–", "0", "11", "3.1072", "-11"],
-    ["TIE", "0", "2", "1.0026", "0", "0", "–", "+2"],
+    ["ELEVEN", "0", "0", "–", "0", "11", "3.10715", "-11"],
+    ["MINUS", "0", "0", "–", "0", "2", "≈-1.00000002", "-2"],
+    ["NINTH", "0", "2", "≈1.00000002", "0", "0", "–", "+2"],
+    ["TIE", "0", "2", "1.00255", "0", "0", "–", "+2"],
   ]);
 });
 
-test("quantities and the net on a half: away from zero on both sides", () => {
-  draw([fill(1, "BUY", 1, 2.00005, 1), fill(2, "SELL", 2, 10.00005, 1), fill(3, "TINY", 1, 0.00015, 1), fill(4, "WIDE", 2, 100000.00005, 1)]);
+test("quantities and the net: exact up to eight decimals, marked and away from zero beyond", () => {
+  draw([fill(1, "BUY", 1, "2.00005", 1), fill(2, "SELL", 2, "10.00005", 1), fill(3, "TINY", 1, "0.000000015", 1), fill(4, "WIDE", 2, "100000.000000005", 1),
+    fill(5, "GONE", 1, "0.000000004", 1), fill(6, "ZEROS", 2, "5.1000000000", 1)]);
   expect(rows()).toEqual([
-    ["BUY", "0", "2.0001", "1", "0", "0", "–", "+2.0001"],
-    ["SELL", "0", "0", "–", "0", "10.0001", "1", "-10.0001"],
-    ["TINY", "0", "0.0002", "1", "0", "0", "–", "+0.0002"],
-    ["WIDE", "0", "0", "–", "0", "100000.0001", "1", "-100000.0001"],
+    ["BUY", "0", "2.00005", "1", "0", "0", "–", "+2.00005"],
+    ["GONE", "0", "≈0", "1", "0", "0", "–", "≈0"],
+    ["SELL", "0", "0", "–", "0", "10.00005", "1", "-10.00005"],
+    ["TINY", "0", "≈0.00000002", "1", "0", "0", "–", "≈+0.00000002"],
+    ["WIDE", "0", "0", "–", "0", "≈100000.00000001", "1", "≈-100000.00000001"],
+    ["ZEROS", "0", "0", "–", "0", "5.1", "1", "-5.1"],
   ]);
 });
 
-test("a half is still found when the whole part has eight, nine or ten digits", () => {
-  // Fifteen significant digits reach the fifth decimal of a number with up to ten digits before the point.
-  draw([fill(1, "EIGHT", 1, "87654321.00005", 1), fill(2, "NINE", 2, "123456789.12345", 1), fill(3, "TEN", 1, "9876543210.50005", 1), fill(4, "TENUP", 2, "1234567890.99995", 1)]);
+test("figures beyond what a binary number holds are still exact", () => {
+  draw([fill(1, "EIGHT", 1, "87654321.00005", 1), fill(2, "LONG", 2, "123456789012345678.12345678", "71.25"), fill(3, "SUM", 1, "0.1", "0.1"), fill(4, "SUM", 1, "0.2", "0.2"),
+    fill(5, "ODD", 2, "9007199254740993", 1), fill(6, "ODD", 2, "2", 1)]);
   expect(rows()).toEqual([
-    ["EIGHT", "0", "87654321.0001", "1", "0", "0", "–", "+87654321.0001"],
-    ["NINE", "0", "0", "–", "0", "123456789.1235", "1", "-123456789.1235"],
-    ["TEN", "0", "9876543210.5001", "1", "0", "0", "–", "+9876543210.5001"],
-    ["TENUP", "0", "0", "–", "0", "1234567891", "1", "-1234567891"],
+    ["EIGHT", "0", "87654321.00005", "1", "0", "0", "–", "+87654321.00005"],
+    ["LONG", "0", "0", "–", "0", "123456789012345678.12345678", "71.25", "-123456789012345678.12345678"],
+    ["ODD", "0", "0", "–", "0", "9007199254740995", "1", "-9007199254740995"],
+    ["SUM", "0", "0.3", "≈0.16666667", "0", "0", "–", "+0.3"],
   ]);
 });
 
-test("values that are not on a half round as before", () => {
-  // BELOW: (1.005 + 1.000098) / 2 = 1.002549. ABOVE: (1.005 + 1.000102) / 2 = 1.002551. THIRD: 4 / 3.
-  draw([
-    fill(1, "BELOW", 1, 1, 1.005), fill(2, "BELOW", 1, 1, 1.000098),
-    fill(3, "ABOVE", 1, 1, 1.005), fill(4, "ABOVE", 1, 1, 1.000102),
-    fill(5, "THIRD", 2, 1, 1), fill(6, "THIRD", 2, 2, 1.5),
-    fill(7, "FRAC", 1, 0.1, 1), fill(8, "FRAC", 1, 0.2, 2),
-    fill(9, "BIG", 1, 1500000, 1234.56789), fill(10, "LONG", 2, 123456789012.5, 71.25),
-    fill(11, "SMALL", 1, 0.00004, 1), fill(12, "SMALLER", 2, 0.00004, 1),
-  ]);
-  expect(rows()).toEqual([
-    ["ABOVE", "0", "2", "1.0026", "0", "0", "–", "+2"],
-    ["BELOW", "0", "2", "1.0025", "0", "0", "–", "+2"],
-    ["BIG", "0", "1500000", "1234.5679", "0", "0", "–", "+1500000"],
-    ["FRAC", "0", "0.3", "1.6667", "0", "0", "–", "+0.3"],
-    ["LONG", "0", "0", "–", "0", "123456789012.5", "71.25", "-123456789012.5"],
-    ["SMALL", "0", "0", "1", "0", "0", "–", "0"],
-    ["SMALLER", "0", "0", "–", "0", "0", "1", "0"],
-    ["THIRD", "0", "0", "–", "0", "3", "1.3333", "-3"],
-  ]);
-});
-
-test("a thousand averages on a half, each checked against decimal arithmetic", () => {
-  // Fills of 1 at a and 1 at b, in ten-thousandths: a = 10000 + i, b = 10001 + i + 2k, so the average is
-  // (20001 + 2i + 2k) / 2 ten-thousandths = 1.xxxx5 exactly, and away from zero is the next ten-thousandth.
+test("a thousand averages on a half at the ninth decimal, each checked against whole-number arithmetic", () => {
+  // Fills of 1 at a and 1 at b, in hundred-millionths: a = 100000000 + i, b = a + 1 + 2k, so the average is
+  // a whole number of hundred-millionths and a half, and away from zero is the next hundred-millionth.
   const lines = [];
   const expected = [];
+  const price = (units) => `${Math.floor(units / 100000000)}.${String(units % 100000000).padStart(8, "0")}`;
   let n = 0;
   for (let i = 0; i < 1000; i++) {
     const k = i % 7;
-    const a = 10000 + i;
-    const b = 10001 + i + 2 * k;
+    const a = 100000000 + i;
+    const b = a + 1 + 2 * k;
     const symbol = `S${String(i).padStart(4, "0")}`;
-    lines.push(fill(++n, symbol, 1, 1, (a / 10000).toFixed(4)), fill(++n, symbol, 1, 1, (b / 10000).toFixed(4)));
-    const up = (a + b + 1) / 2; // in ten-thousandths, a whole number
-    expected.push([symbol, String(Number(`${Math.floor(up / 10000)}.${String(up % 10000).padStart(4, "0")}`))]);
+    lines.push(fill(++n, symbol, 1, 1, price(a)), fill(++n, symbol, 1, 1, price(b)));
+    expected.push([symbol, `≈${price((a + b + 1) / 2).replace(/0+$/, "")}`]);
   }
   draw(lines);
   expect(rows().map((r) => [r[0], r[3]])).toEqual(expected);

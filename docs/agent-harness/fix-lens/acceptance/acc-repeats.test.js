@@ -74,7 +74,7 @@ test("a log that holds every message twice reads like the log once", () => {
   expect(oneAfterTheOther.timeline.filter((e) => ["SequenceGap", "SequenceTooLow", "Resent"].includes(e.name)).map((e) => e.number)).toEqual([7]);
   for (const r of [sideBySide, oneAfterTheOther]) {
     expect(side(r)).toEqual(side(once));
-    expect(side(r)).toEqual([["ACME", 1, 100, 1, 100]]);
+    expect(side(r)).toEqual([["ACME", 1, "100", 1, "100"]]);
     expect([r.sessions[0].gaps, r.sessions[0].tooLow, r.sessions[0].count]).toEqual([1, 0, { ab: 8, ba: 6 }]);
   }
 });
@@ -124,9 +124,9 @@ test("a repeated order is one order in the trading summary (FL-08)", () => {
   const first = order(1, "C1");
   const r = run(first, hb(2), order(1, "C1", DUP), first, order(3, "C2"));
   expect(repeats(r)).toEqual([null, null, 1, 1, null]);
-  expect(side(r)).toEqual([["ACME", 2, 200, 0, 0]]);
+  expect(side(r)).toEqual([["ACME", 2, "200", 0, "0"]]);
   // shown: a repeat that is shown still counts for nothing
-  expect(side(r, new Set([3, 4, 5]))).toEqual([["ACME", 1, 100, 0, 0]]);
+  expect(side(r, new Set([3, 4, 5]))).toEqual([["ACME", 1, "100", 0, "0"]]);
   expect(side(r, new Set([3, 4]))).toEqual([]);
 });
 
@@ -134,10 +134,10 @@ test("a repeated fill is one fill, also when it has no ExecID; a resent fill who
   const noExecId = fill(2, "C1", null, 40);
   const r = run(order(1, "C1"), fill(1, "C1", "E1", 60), noExecId, noExecId, fill(1, "C1", "E9", 60, DUP), hb(2));
   expect(repeats(r)).toEqual([null, null, null, 3, 2, null]);
-  expect(side(r)).toEqual([["ACME", 1, 100, 2, 100]]);
+  expect(side(r)).toEqual([["ACME", 1, "100", 2, "100"]]);
   const alone = run(fill(7, "C1", "E1", 60), fill(5, "C1", "E0", 25, DUP));
   expect(repeats(alone)).toEqual([null, null]);
-  expect(side(alone)).toEqual([["ACME", 0, 0, 2, 85]]);
+  expect(side(alone)).toEqual([["ACME", 0, "0", 2, "85"]]);
 });
 
 test("a repeated trade cancel or correction is not applied or counted twice", () => {
@@ -146,7 +146,7 @@ test("a repeated trade cancel or correction is not applied or counted twice", ()
   const r = run(order(1, "C1"), fill(1, "C1", "E1", 60), fill(2, "C1", "E2", 40), cancel, cancel, stray, stray);
   expect(repeats(r)).toEqual([null, null, null, null, 4, null, 6]);
   const s = tradeSummary(r.decoded);
-  expect(s.rows.map((row) => [row.buy.fills, row.buy.filledQty])).toEqual([[1, 40]]);
+  expect(s.rows.map((row) => [row.buy.fills, row.buy.filledQty])).toEqual([[1, '40']]);
   expect(s.unmatched).toBe(1);
 });
 
@@ -154,7 +154,7 @@ test("a repeat stays in its order's group and is summed once", () => {
   const first = order(1, "C1");
   const r = run(first, first, fill(1, "C1", "E1", 100));
   expect(orderGroups(r.decoded).map((g) => g.numbers)).toEqual([[1, 2, 3]]);
-  expect(tradeSummary(r.decoded).rows.map((row) => [row.buy.orders, row.buy.orderedQty])).toEqual([[1, 100]]);
+  expect(tradeSummary(r.decoded).rows.map((row) => [row.buy.orders, row.buy.orderedQty])).toEqual([[1, '100']]);
 });
 
 // The five retired tests of acc-restart.test.js, with a SendingTime on every message.

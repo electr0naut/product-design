@@ -96,7 +96,7 @@ test("a fill with an accented account name, counted one byte per character, is i
   const r = analyse(build(latin1, fill));
   expect(r.errors).toEqual([]);
   const s = tradeSummary(r.decoded);
-  expect([s.rows.length, s.rows[0].buy.filledQty, s.rows[0].buy.notional]).toEqual([1, 100, 1000]);
+  expect([s.rows.length, s.rows[0].buy.filledQty, s.rows[0].buy.notional]).toEqual([1, '100', '1000']);
 });
 
 test("the neighbours of a malformed single-byte message are untouched", () => {

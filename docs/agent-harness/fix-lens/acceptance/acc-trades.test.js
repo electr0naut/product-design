@@ -100,7 +100,7 @@ test("the notes: the fixed note, and the unmatched note in plural and singular",
   expect(texts("#summary .trades p.note").length).toBe(1);
 });
 
-test("figures: four decimals at most, no trailing zeros, no thousands separator, zero net without a sign", () => {
+test("figures: exact up to eight decimals, a rounded one marked, no trailing zeros, no thousands separator, zero net without a sign", () => {
   draw(textOf([
     "35=8 37=O1 17=E1 150=F 55=BIG 54=1 32=1500000 31=1234.56789",
     "35=8 37=O2 17=E2 150=F 55=FRAC 54=1 32=0.1 31=1",
@@ -110,9 +110,9 @@ test("figures: four decimals at most, no trailing zeros, no thousands separator,
     "35=8 37=O4 17=E6 150=F 55=THIRD 54=2 32=2 31=1.5",
   ]));
   expect(rows()).toEqual([
-    ["BIG", "0", "1500000", "1234.5679", "0", "0", "–", "+1500000"],
-    ["FRAC", "0", "0.3", "1.6667", "0", "0.3", "3", "0"],
-    ["THIRD", "0", "0", "–", "0", "3", "1.3333", "-3"],
+    ["BIG", "0", "1500000", "1234.56789", "0", "0", "–", "+1500000"],
+    ["FRAC", "0", "0.3", "≈1.66666667", "0", "0.3", "3", "0"],
+    ["THIRD", "0", "0", "–", "0", "3", "≈1.33333333", "-3"],
   ]);
 });
 

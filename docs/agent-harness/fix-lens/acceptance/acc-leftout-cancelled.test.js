@@ -18,7 +18,7 @@ const both = (lines, shown, begin = "FIX.4.4") => {
   expect(r.decoded.length).toBe(lines.length);
   return { ...tradeSummary(r.decoded, shown), leftOut: leftOutFills(r.decoded, shown) };
 };
-const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty, fills, filledQty, notional, pricedQty });
+const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty: String(orderedQty), fills, filledQty: String(filledQty), notional: String(notional), pricedQty: String(pricedQty) });
 const ZERO = side(0, 0, 0, 0, 0, 0);
 const row = (buy) => [{ symbol: "ACME", buy, sell: ZERO }];
 const REST = "55=ACME 54=1";

@@ -449,3 +449,10 @@ FXL-59 (the same execution on two feeds, status requests and their answers, desi
 2026-12-01: `acc-order-links.test.js`, 7 tests, is new; no other file changes. On the landed FXL-58 build 5
 of them fail; with the reference change all 781 pass, in 56 files. Refresh the copies only once FXL-58 has
 landed.
+
+FXL-54 (the trading summary on exact decimals): no new file; 87 tests in twelve files held sums as numbers
+or figures at four decimals and were rewritten (`acc-summary`, `acc-executions`, `acc-leftout`,
+`acc-leftout-cancelled`, `acc-core-facts`, `acc-repeats`, `acc-delimited`, `acc-single-byte`,
+`acc-performance`, `acc-trades`, `acc-pick`, `acc-reader-page`). The five rounding tests of `acc-pick`
+became four, so the suite is 780 tests. On the reference build of FXL-54 all 780 pass; on the build before
+it (FXL-59) 87 fail.

@@ -1410,8 +1410,9 @@ and exports with one line per order instead of one per event. They wait for a re
 New `src/decimal.js`, a pure module. No quantity, price or sum of theirs is held as a JavaScript number
 any more.
 
-- `parse(text)` returns a **Decimal** for exactly the strings `isDecimal` (section 18) accepts, otherwise
-  null. A Decimal is a whole number of units (a `BigInt`) and a scale: the number of digits after the point
+- `isDecimal` (section 18) lives here from FXL-54 on, and `src/validate.js` takes it from here: the module
+  imports nothing, so the core can use it without reaching a FIX module (section 38).
+- `parse(text)` returns a **Decimal** for exactly the strings `isDecimal` accepts, otherwise null. A Decimal is a whole number of units (a `BigInt`) and a scale: the number of digits after the point
   **as written**, so `100.50` has scale 2 and `100` has scale 0. The rest of the code treats it as opaque.
 - `add(a, b)`, `subtract(a, b)`, `multiply(a, b)`: exact. `compare(a, b)`: -1, 0 or 1 by value (`1.50` and
   `1.5` compare 0). `ZERO` is the Decimal of `0`.
@@ -1661,7 +1662,7 @@ become eight); its ticket names them. The hidden tests that hold the old figures
 | Where a FOK finding stands | On the order's last fill |
 | The same execution on two feeds | The first in the log counts; the others say where it is too, and are not checked again |
 | How a rounded figure is marked (AC-097) | `≈` before it; exact figures up to 8 decimals are written in full |
-| The figures of the trading summary | Exact too: four decimals become up to eight, so `3.1072` becomes `≈3.10715091` only when the value really has more than 8 decimals |
+| The figures of the trading summary | Exact too: four decimals become up to eight, and only a value with more than eight is rounded and marked. PRD AC-045 was reworded to say so on 2026-12-01, on Ubay Gonzalez's answer "ok on recommended" |
 | Where the order list stands, and its paging | In `#summary` after the trading summary, with its own pager of 200 orders |
 | The order checks and the delimited reader | They run for every reader; a reader that gives no `state` gets the checks that need none |
 | A check that cannot be made | A note on the card, not a finding: it is not counted in `N with findings` |

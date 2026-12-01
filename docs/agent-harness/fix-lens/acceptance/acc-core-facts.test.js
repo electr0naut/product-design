@@ -14,7 +14,7 @@ const NONE = {
 // rec(number, facts): a record as any reader could give it. No `fields`.
 const rec = (number, order) => ({ number, label: `Row ${number}`, order: order === null ? null : { ...NONE, ...order } });
 const P = { client: "CLI", executor: "BRK" };
-const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty, fills, filledQty, notional, pricedQty });
+const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty: String(orderedQty), fills, filledQty: String(filledQty), notional: String(notional), pricedQty: String(pricedQty) });
 const ZERO = side(0, 0, 0, 0, 0, 0);
 
 test("orderGroups: records are grouped by the identifiers in their order facts", () => {

@@ -23,7 +23,7 @@ const both = (lines, shown, begin) => {
   const decoded = decodedOf(lines, begin);
   return { ...tradeSummary(decoded, shown), leftOut: leftOutFills(decoded, shown) };
 };
-const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty, fills, filledQty, notional, pricedQty });
+const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty: String(orderedQty), fills, filledQty: String(filledQty), notional: String(notional), pricedQty: String(pricedQty) });
 const ZERO = side(0, 0, 0, 0, 0, 0);
 const row = (buy) => [{ symbol: "ACME", buy, sell: ZERO }];
 const FILL = "150=F 55=ACME 54=1";

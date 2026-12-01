@@ -41,8 +41,8 @@ const A = [
   "35=8 37=O1 11=C1 17=E14 19=E2 150=G 55=VOD.L 54=1 32=999 31=1",
   "35=8 37=O3 11=C4 17=E15 150=0 55=AZN.L 54=1 32=5 31=100",
 ];
-const ZERO = { orders: 0, orderedQty: 0, fills: 0, filledQty: 0, notional: 0, pricedQty: 0 };
-const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty, fills, filledQty, notional, pricedQty });
+const ZERO = { orders: 0, orderedQty: '0', fills: 0, filledQty: '0', notional: '0', pricedQty: '0' };
+const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty: String(orderedQty), fills, filledQty: String(filledQty), notional: String(notional), pricedQty: String(pricedQty) });
 // Compare numbers to 6 decimal places.
 const same = (got, want) => {
   expect(got.rows.map((r) => r.symbol)).toEqual(want.rows.map((r) => r.symbol));
@@ -157,7 +157,7 @@ test("a resent unmatched report is counted once", () => {
 
 test("a report that names an unmatched report which made no execution is unmatched too (design v1.2.2)", () => {
   // Worked by hand from section 13. The cancel in line 1 names an execution that is not in the log.
-  const zero = { orders: 0, orderedQty: 0, fills: 0, filledQty: 0, notional: 0, pricedQty: 0 };
+  const zero = { orders: 0, orderedQty: '0', fills: 0, filledQty: '0', notional: '0', pricedQty: '0' };
   const r = tradeSummary(decodedOf("FIX.4.4", [
     "35=8 37=O1 11=C1 17=E2 19=E1 150=H 55=VOD.L 54=1",
     "35=8 37=O1 11=C1 17=E3 19=E2 150=G 55=VOD.L 54=1 32=100 31=71.5",
@@ -167,7 +167,7 @@ test("a report that names an unmatched report which made no execution is unmatch
   ]));
   // 1, 2 and 3 are unmatched; 4 is a resend of 3; 5 corrects the execution that 2 made from its own fields.
   expect(r.unmatched).toBe(3);
-  expect(r.rows).toEqual([{ symbol: "VOD.L", buy: { ...zero, fills: 1, filledQty: 120, notional: 8640, pricedQty: 120 }, sell: zero }]);
+  expect(r.rows).toEqual([{ symbol: "VOD.L", buy: { ...zero, fills: 1, filledQty: '120', notional: '8640', pricedQty: '120' }, sell: zero }]);
 
   // The same after an unmatched correction with no usable quantity.
   const q = tradeSummary(decodedOf("FIX.4.4", [
@@ -175,7 +175,7 @@ test("a report that names an unmatched report which made no execution is unmatch
     "35=8 37=O2 11=C2 17=F3 19=F2 150=G 55=BARC.L 54=2 32=50 31=2.5",
   ]));
   expect(q.unmatched).toBe(2);
-  expect(q.rows).toEqual([{ symbol: "BARC.L", buy: zero, sell: { ...zero, fills: 1, filledQty: 50, notional: 125, pricedQty: 50 } }]);
+  expect(q.rows).toEqual([{ symbol: "BARC.L", buy: zero, sell: { ...zero, fills: 1, filledQty: '50', notional: '125', pricedQty: '50' } }]);
 });
 
 test("an empty Symbol or ExecID counts as missing", () => {

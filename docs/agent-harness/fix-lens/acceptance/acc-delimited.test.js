@@ -217,9 +217,9 @@ test("the core groups the rows into orders and sums them, as it does for FIX", (
   expect(unmatched).toBe(0);
   expect(rows.map((row) => row.symbol)).toEqual(["BP.L", "VOD.L"]);
   const vod = rows[1].buy;
-  expect([vod.orders, vod.orderedQty, vod.fills, vod.filledQty, vod.notional]).toEqual([1, 100, 2, 120, 12200]);
+  expect([vod.orders, vod.orderedQty, vod.fills, vod.filledQty, vod.notional]).toEqual([1, '100', 2, '120', '12200']);
   const bp = rows[0].sell;
-  expect([bp.orders, bp.orderedQty, bp.fills, bp.filledQty, bp.notional]).toEqual([1, 50, 0, 0, 0]);
+  expect([bp.orders, bp.orderedQty, bp.fills, bp.filledQty, bp.notional]).toEqual([1, '50', 0, '0', '0']);
 });
 
 test("the filters narrow the rows; the account filter keeps the whole order", () => {

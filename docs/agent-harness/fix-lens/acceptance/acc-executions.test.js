@@ -19,7 +19,7 @@ const decodedOf = (begin, lines) => {
   return r.decoded;
 };
 const summary = (lines, shown, begin = "FIX.4.4") => tradeSummary(decodedOf(begin, lines), shown);
-const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty, fills, filledQty, notional, pricedQty });
+const side = (orders, orderedQty, fills, filledQty, notional, pricedQty) => ({ orders, orderedQty: String(orderedQty), fills, filledQty: String(filledQty), notional: String(notional), pricedQty: String(pricedQty) });
 const ZERO = side(0, 0, 0, 0, 0, 0);
 const FILL = "150=F 55=ACME 54=1";
 
@@ -135,9 +135,9 @@ test("an execution not in the log is still unmatched, and the list stays in log 
   const s = summary(lines);
   expect(s.unmatched).toBe(2);
   expect(s.rows[0].buy.fills).toBe(2);
-  expect(s.rows[0].buy.filledQty).toBe(150);
+  expect(s.rows[0].buy.filledQty).toBe('150');
   // summed in log order: 50 * 0.1 first, then 100 * 0.2
-  expect(s.rows[0].buy.notional).toBe(50 * 0.1 + 100 * 0.2);
+  expect(s.rows[0].buy.notional).toBe('25');
   expect(summary(lines, new Set([1]))).toEqual({ rows: [], unmatched: 1 });
   expect(summary(lines, new Set([2]))).toEqual({ rows: [{ symbol: "ACME", buy: side(0, 0, 1, 50, 50 * 0.1, 50), sell: ZERO }], unmatched: 1 });
   expect(summary(lines, new Set([3]))).toEqual({ rows: [{ symbol: "ACME", buy: side(0, 0, 1, 100, 100 * 0.2, 100), sell: ZERO }], unmatched: 0 });

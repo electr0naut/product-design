@@ -55,11 +55,11 @@ test("10,000 mixed messages: analyse under 5 seconds, each view under 1 second, 
   // 2,000 orders over six (symbol, side) cells: o mod 6 of 0 and 1 hold 334 orders, the others 333
   expect(summary.unmatched).toBe(0);
   expect(summary.rows.map((row) => [row.symbol, row.buy.orders, row.buy.filledQty, row.sell.orders, row.sell.filledQty])).toEqual([
-    ["AZN.L", 333, 99900, 333, 99900],
-    ["BARC.L", 333, 99900, 334, 100200],
-    ["VOD.L", 334, 100200, 333, 99900],
+    ["AZN.L", 333, "99900", 333, "99900"],
+    ["BARC.L", 333, "99900", 334, "100200"],
+    ["VOD.L", 334, "100200", 333, "99900"],
   ]);
-  expect(summary.rows[2].buy.notional).toBeCloseTo(100200 * 71.25, 4);
+  expect(summary.rows[2].buy.notional).toBe("7139250");
   expect(summaryMs).toBeLessThan(1000);
 
   const [passing, filterMs] = timed(() => applyFilters(r.decoded, { account: "ACC1", senderCompId: null, senderSubId: null, targetCompId: null, targetSubId: null }));
