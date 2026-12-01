@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T20:52:57+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T20:56:32+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- decision applied D-20261201-30: hold t_d509105f placed before RCD-6 triage [commit cf15899752f6, 2026-12-01T19:51:06+00:00, signature: by a listed key]
-- holds now: hold before RCD-6
+- finished: RCD-5
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -67,7 +66,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-2** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-4** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **RCD-5** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: running, triage: done
+- **RCD-5** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-7** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-8** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -81,7 +80,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - hold before RCD-6
 
 ## Last hidden-suite result
-{'ticket': 'RCD-4', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': '75c0fad9eae3cf1282a5056e7f79b9a6611a00da'}
+{'ticket': 'RCD-5', 'enabled': True, 'passed': 59, 'total': 183, 'regressions': [], 'trusted_main': '3dec9dd4e7a3ae0b8f21b3f5089500db32e3509a'}
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-02 01:40 +0100: 1 calls, $0.12 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
