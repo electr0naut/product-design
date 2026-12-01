@@ -1,0 +1,36 @@
+diff --git a/src/harness/reviewer.py b/src/harness/reviewer.py
+index 8e1d863..34c1651 100644
+--- a/src/harness/reviewer.py
++++ b/src/harness/reviewer.py
+@@ -545,8 +545,9 @@ def proof_outcome(
+         return True, "assertion failed"
+     if re.match(r"(Failed:\s*)?DID NOT RAISE\b", first):
+         return True, "expected exception not raised"
+-    exc = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(Error|Exception)\b", first)
+-    if exc and exc.group(0) in finding_failure:
++    # the name may carry its module: Python prints `_csv.Error` where a finding says `csv.Error`
++    exc = re.match(r"(?:(?:[A-Za-z_]\w*\.)+\w*|[A-Za-z_]\w*)(Error|Exception)\b", first)
++    if exc and (exc.group(0) in finding_failure or exc.group(0).lstrip("_") in finding_failure):
+         return True, f"{exc.group(0)} named in the finding"
+     return None, f"test failed with {first[:80]!r}, not an assertion"
+ 
+diff --git a/tests/test_reviewer.py b/tests/test_reviewer.py
+index e8f21fe..011f903 100644
+--- a/tests/test_reviewer.py
++++ b/tests/test_reviewer.py
+@@ -550,6 +550,15 @@ def test_did_not_raise_is_proof_but_bare_fail_is_not(tmp_path):
+     assert proof_outcome(_junit(tmp_path, "Failed: boom"), "x")[0] is None
+ 
+ 
++def test_an_exception_the_finding_names_with_its_module_is_proof(tmp_path):
++    xml = _junit(tmp_path, "_csv.Error: field larger than field limit (131072)")
++    ok, why = proof_outcome(xml, "read raises csv.Error on a long field")
++    assert ok is True and why == "_csv.Error named in the finding"
++    assert proof_outcome(xml, "read raises `_csv.Error`")[0] is True
++    assert proof_outcome(xml, "read returns the wrong count")[0] is None
++    assert proof_outcome(_junit(tmp_path, "Error: boom"), "an Error is raised")[0] is None
++
++
+ def test_refuter_gets_read_only_tools_and_a_checkout_of_head(world):
+     seen = {}
+     inner = fake_claude()
