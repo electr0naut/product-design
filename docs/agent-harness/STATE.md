@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T19:29:00+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T19:30:02+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- RCD-5: the review is waiting for Claude's usage limit since 2026-12-01 19:28 +0100, next try 2026-12-01 20:41 +0100
+- decision applied D-20261201-28: hold t_681a2f8f placed before RCD-6 triage [commit 2794667dd7ed, 2026-12-01T18:15:53+00:00, signature: by a listed key]
+- holds now: hold before RCD-6
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -78,7 +79,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - none
 
 ## Holds
-- none
+- hold before RCD-6
 
 ## Last hidden-suite result
 {'ticket': 'RCD-4', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': '75c0fad9eae3cf1282a5056e7f79b9a6611a00da'}
