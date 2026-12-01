@@ -1,10 +1,14 @@
 # Harness state
 
-Written by the runner at 2026-12-01T17:48:54+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T17:55:36+0100. Host-only copy: `state.json`.
 Kit: `ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c`
 
 ## What changed
-- kit commit is now ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c
+- decision applied D-20261201-22: mutation rerun of RCD-1 on 17654edcacf9..5f08c7847f5b: no counts. Raw report in the host records: none [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
+- decision applied D-20261201-23: mutation rerun of RCD-2 on 5f08c7847f5b..6cc65eb1c4e3: no counts. Raw report in the host records: none [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
+- decision applied D-20261201-24: mutation rerun of RCD-3 on 6cc65eb1c4e3..d653f6721242: the mutation run errored: mutmut checked no mutant (114 not checked): !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! 1 failed, 51 passed, 1 warning in 4.32s failed to collect stats. runner returned 1. Raw report in the host records: none [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
+- decision applied D-20261201-25: released hold t_06acbf69 before RCD-4 [commit 9e469568cacc, 2026-12-01T16:48:13+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -63,12 +67,10 @@ Kit: `ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c`
 - **FXL-54** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-60** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-1** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-  - **mutation run errored** (report-only, no result): mutmut checked no mutant (171 not checked): assert str(path) not in source_file_mutation_data_by_path ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError
 - **RCD-2** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-  - **mutation run errored** (report-only, no result): mutmut checked no mutant (236 not checked): assert str(path) not in source_file_mutation_data_by_path ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError
 - **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-  - **mutation run errored** (report-only, no result): mutmut checked no mutant (120 not checked): !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! 1 failed, 51 passed, 1 warning in 5.50s failed to collect stats. runner ret
-- **RCD-4** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+  - **mutation run errored** (report-only, no result): mutmut checked no mutant (114 not checked): !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! 1 failed, 51 passed, 1 warning in 4.32s failed to collect stats. runner ret
+- **RCD-4** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 - **RCD-5** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-7** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -80,7 +82,7 @@ Kit: `ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c`
 - none
 
 ## Holds
-- hold before RCD-4
+- none
 
 ## Last hidden-suite result
 {'ticket': 'RCD-3', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': 'd653f6721242e5bfbeabcf965b47fd45831a7ae9'}
