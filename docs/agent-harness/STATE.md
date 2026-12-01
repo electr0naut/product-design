@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T02:23:05+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T02:26:32+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- finished: FXL-58
+- decision applied D-20261201-5: refreshed the fix-lens copies from 37b6e4a51183: design sha256 6d807d5edc81, 56 hidden test files [commit 131eb6e24ff8, 2026-12-01T01:25:17+00:00, signature: by a listed key]
+- decision applied D-20261201-6: loaded 1 ticket(s) from 37b6e4a51183. FXL-59: triage t_1e7a9bed, gate t_bdbda920, triage waits on accept FXL-58 [commit 131eb6e24ff8, 2026-12-01T01:25:17+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -59,6 +60,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - **FXL-57** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-58** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
+- **FXL-59** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 
 ## Blocks
 - none
