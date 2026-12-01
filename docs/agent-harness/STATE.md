@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T18:33:24+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T18:39:53+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- kit commit is now eb23f5a13ea07f0a69472670af3b6306216df31a
+- decision applied D-20261201-26: mutation rerun of RCD-3 on 6cc65eb1c4e3..d653f6721242: killed 97, survived 10, timeout 0, no tests 0; 1 test(s) that read source text left out. Raw report in the host records: none [commit 3b4859ed650d, 2026-12-01T17:33:02+00:00, signature: by a listed key]
+- decision applied D-20261201-27: unblocked t_418f688e (RCD-4 · reviewer) [commit 3b4859ed650d, 2026-12-01T17:33:02+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -65,8 +66,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-1** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-2** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-  - **mutation run errored** (report-only, no result): mutmut checked no mutant (114 not checked): !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!! 1 failed, 51 passed, 1 warning in 4.32s failed to collect stats. runner ret
-- **RCD-4** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
+- **RCD-4** (open): gatekeeper: done, gatekeeper (fix 1): todo, implementer: done, implementer (fix 1): ready, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
 - **RCD-5** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-7** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -75,7 +75,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-10** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
-- RCD-4 · reviewer (`t_418f688e`), head `6c47f6c8654d8509229503ed565e90f54a619374`: RCD-4: 0 proven, 1 blocking-unproven, 2 notes, 0 skipped for budget; $4.5204 (see review.json)
+- none
 
 ## Holds
 - none
@@ -84,7 +84,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 {'ticket': 'RCD-3', 'enabled': True, 'passed': 31, 'total': 183, 'regressions': [], 'trusted_main': 'd653f6721242e5bfbeabcf965b47fd45831a7ae9'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 20:40 +0100: 24 calls, $17.15 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-01 20:40 +0100: 29 calls, $20.98 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
