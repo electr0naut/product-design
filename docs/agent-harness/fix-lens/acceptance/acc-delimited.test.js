@@ -74,7 +74,7 @@ test("the reading: keys, what it has, its filters, and the empty lists", () => {
   expect(Object.keys(r).sort()).toEqual(["decoded", "errors", "filters", "has", "limit", "messages", "ok", "orders", "pairs", "reader", "sessions", "timeline"]);
   expect(r.ok).toBe(true);
   expect(r.reader).toEqual({ id: "delimited", name: "Order history (delimited)", noun: ["row", "rows"], empty: "No rows found in the pasted text." });
-  expect(r.has).toEqual({ sequence: false, sessions: false, findings: false, groups: false });
+  expect(r.has).toEqual({ sequence: false, sessions: false, findings: true, groups: false });
   expect(r.filters).toEqual([{ key: "account", label: "Account" }, { key: "client", label: "Client" }, { key: "executor", label: "Executor" }]);
   expect([r.messages, r.errors, r.timeline, r.pairs, r.sessions]).toEqual([[], [], [], [], []]);
   expect(r.decoded.map((d) => d.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
@@ -231,7 +231,7 @@ test("the filters narrow the rows; the account filter keeps the whole order", ()
 
 test("the page: the strip, one card per row with a row per column, no tag, no sessions, no timeline rows", () => {
   draw(analyse(FILE));
-  expect(texts("div.stats > span")).toEqual(["Order history (delimited)", "12 rows", "12 valid", "0 malformed", "2 orders"]);
+  expect(texts("div.stats > span")).toEqual(["Order history (delimited)", "12 rows", "12 valid", "0 malformed", "2 orders", "0 with findings"]);
   expect(all("#decode > article.card").length).toBe(12);
   const first = all("#decode > article.card")[0];
   expect(first.querySelector(".card-head .num").textContent).toBe("#1");
@@ -241,7 +241,7 @@ test("the page: the strip, one card per row with a row per column, no tag, no se
   expect(first.querySelectorAll("button.order-link").length).toBe(1);
   expect(document.querySelector(".sessions")).toBeNull();
   draw(analyse(FILE), { executor: "XPAR" });
-  expect(texts("div.stats > span")).toEqual(["Order history (delimited)", "5 of 12 rows", "1 order"]);
+  expect(texts("div.stats > span")).toEqual(["Order history (delimited)", "5 of 12 rows", "1 order", "0 with findings"]);
 });
 
 test("a malformed row is shown in its place among the cards", () => {

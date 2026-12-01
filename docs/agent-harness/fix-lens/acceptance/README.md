@@ -437,3 +437,10 @@ FXL-57 (the order book without its checks, design section 47), written on 2026-1
 `src/analyse.js` now imports `orders.js` and `orderbook.js` too. On the landed FXL-56 build these four fail
 and the new file cannot be read; with the reference change all 757 pass, in 54 files. Refresh the copies
 only once FXL-56 has landed.
+
+FXL-58 (the order checks, design section 47 step 4), written on 2026-12-01:
+`acc-order-checks.test.js`, 17 tests, is new. In `acc-delimited` the delimited reader's `has.findings` is
+true and its summary strip ends with `0 with findings`. In `acc-findings-page` the second fill of the
+fixture now says CumQty 140, so that it follows from the report before it and the expectations stay as
+they were. On the landed FXL-57 build 16 tests fail; with the reference change all 774 pass, in 55 files.
+Refresh the copies only once FXL-57 has landed.
