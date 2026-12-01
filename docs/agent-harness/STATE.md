@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-01T19:01:23+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T19:29:00+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- finished: RCD-4
+- RCD-5: the review is waiting for Claude's usage limit since 2026-12-01 19:28 +0100, next try 2026-12-01 20:41 +0100
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -66,7 +66,8 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-2** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-4** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **RCD-5** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **RCD-5** (open): gatekeeper: done, implementer: done, planner: done, reviewer: scheduled, scribe: todo, triage: done
+  - **waiting for Claude's usage limit since 2026-12-01 19:28 +0100, next try 2026-12-01 20:41 +0100**
 - **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-7** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-8** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
