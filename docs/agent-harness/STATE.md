@@ -1,11 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-01T21:02:57+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T21:32:45+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- decision applied D-20261201-32: released hold t_d509105f before RCD-6 [commit a877d28d25da, 2026-12-01T20:01:06+00:00, signature: by a listed key]
-- holds now: none
+- hold: expected hidden tests not passing: test_acc_file.py 67 of 70, test_acc_read.py 19 of 20 after RCD-6
+- finished: RCD-6
+- holds now: accept RCD-6 (expected hidden tests not passing: test_acc_file.py 67 of 70, test_acc_read.py 19 of 20 after RCD-6)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -68,7 +69,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-3** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-4** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **RCD-5** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-6** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **RCD-6** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-7** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-8** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-9** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -78,13 +79,13 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - none
 
 ## Holds
-- none
+- accept RCD-6 (expected hidden tests not passing: test_acc_file.py 67 of 70, test_acc_read.py 19 of 20 after RCD-6)
 
 ## Last hidden-suite result
-{'ticket': 'RCD-5', 'enabled': True, 'passed': 59, 'total': 183, 'regressions': [], 'trusted_main': '3dec9dd4e7a3ae0b8f21b3f5089500db32e3509a'}
+{'ticket': 'RCD-6', 'enabled': True, 'passed': 144, 'total': 183, 'regressions': [], 'trusted_main': '96b47db765c1bbdd68780060520984ed01248002'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-02 01:40 +0100: 1 calls, $0.12 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-02 01:40 +0100: 3 calls, $1.96 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
