@@ -219,7 +219,7 @@ test("the order banner reads its state from the messages that are not repeats (F
   expect(state).toContain("100 filled @ 10");
   expect(state).not.toContain("60 filled");
   expect(texts("#summary .trades table.trade-table tbody td").slice(0, 3)).toEqual(["ACME", "1", "100"]);
-  expect(kids(q("#summary"))).toEqual(["div.order-story", "div.stats", "div.trades", "div.filters", "div.sessions"]);
+  expect(kids(q("#summary"))).toEqual(["div.order-story", "div.stats", "div.trades", "div.order-list", "div.filters", "div.sessions"]);
 });
 
 test("with more than one page the pager stands between the filters and the sessions panel", () => {

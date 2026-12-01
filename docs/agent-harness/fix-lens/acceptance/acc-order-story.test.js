@@ -97,7 +97,7 @@ test("the banner: ids, terms from the first NewOrder, state from the last Execut
   expect(q("#summary").firstElementChild).toBe(b);
   expect(b.querySelector("strong").textContent).toBe("C1 · O1");
   expect(b.querySelector(".order-terms").textContent).toBe("Buy 500 VOD.L @ 71.25 Limit");
-  expect(b.querySelector(".order-state").textContent).toBe("Filled · 500 filled @ 71.25");
+  expect(b.querySelector(".order-state").textContent).toBe("Filled · 500 filled @ 71.25 · as of message 4");
   const back = b.querySelector("button.show-all");
   expect([back.textContent, back.type]).toEqual(["Show all messages", "button"]);
   back.click();
@@ -110,7 +110,7 @@ test("the banner of a replaced order: every id, no price, and a state without fi
   const b = q("#summary .order-story");
   expect(b.querySelector("strong").textContent).toBe("C2 · C3 · O2");
   expect(b.querySelector(".order-terms").textContent).toBe("Sell 200 BARC.L Market");
-  expect(b.querySelector(".order-state").textContent).toBe("New");
+  expect(b.querySelector(".order-state").textContent).toBe("New · as of message 6");
 });
 
 test("an order with no ExecutionReport has no state, and empty terms make no span", () => {
@@ -128,10 +128,10 @@ test("missing parts of the terms and the state leave no stray separator", () => 
   page();
   render(analyse(text), { orderId: "P1", filters: NOFILTER }, calls());
   expect(q("#summary .order-story .order-terms").textContent).toBe("10 VOD.L");
-  expect(q("#summary .order-story .order-state").textContent).toBe("10 filled @ 7.5");
+  expect(q("#summary .order-story .order-state").textContent).toBe("10 filled @ 7.5 · as of message 2");
   render(analyse(text), { orderId: "P2", filters: NOFILTER }, calls());
   expect(q("#summary .order-story .order-terms").textContent).toBe("Buy VOD.L");
-  expect(q("#summary .order-story .order-state").textContent).toBe("Filled · 4 filled");
+  expect(q("#summary .order-story .order-state").textContent).toBe("Filled · 4 filled · as of message 4");
 });
 
 test("the summary strip is narrowed while an order is selected", () => {

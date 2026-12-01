@@ -102,7 +102,7 @@ test("depths above 4 use depth-4, and the classes come from a fixed list", () =>
   const m = RESULT.decoded[1];
   const places = [0, 1, 2, 3, 4, 5, 6, 40].map((depth, i) => ({ depth, entry: depth === 0 ? null : i, starts: depth > 0 }));
   expect(m.fields.length).toBe(places.length);
-  draw({ ...RESULT, decoded: [RESULT.decoded[0], { ...m, groups: places }] });
+  draw({ ...RESULT, orders: [], decoded: [RESULT.decoded[0], { ...m, groups: places }] });
   expect(rows(2).map(classes)).toEqual(["", ...["depth-1", "depth-2", "depth-3", "depth-4", "depth-4", "depth-4", "depth-4"].map((c) => `${c} entry-start`)]);
   expect(rows(2).slice(1).map((tr) => tr.cells[0].firstElementChild.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
   expect(all("[class*=depth-5], [class*=depth-6], [class*=depth-40]").length).toBe(0);

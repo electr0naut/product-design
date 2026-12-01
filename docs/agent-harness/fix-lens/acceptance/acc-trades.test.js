@@ -71,9 +71,9 @@ const choose = (i, optionText) => {
 test("the summary holds the strip, then the trades, then the filters, then the sessions", () => {
   draw(A);
   const kids = [...q("#summary").children].map((n) => n.className.split(/\s+/)[0]);
-  expect(kids).toEqual(["stats", "trades", "filters", "sessions"]);
+  expect(kids).toEqual(["stats", "trades", "order-list", "filters", "sessions"]);
   draw(A, { orderId: "C1" });
-  expect([...q("#summary").children].map((n) => n.className.split(/\s+/)[0])).toEqual(["order-story", "stats", "trades", "filters", "sessions"]);
+  expect([...q("#summary").children].map((n) => n.className.split(/\s+/)[0])).toEqual(["order-story", "stats", "trades", "order-list", "filters", "sessions"]);
 });
 
 test("the trading table: heads and the figures of log A", () => {

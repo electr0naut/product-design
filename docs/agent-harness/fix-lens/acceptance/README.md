@@ -456,3 +456,11 @@ or figures at four decimals and were rewritten (`acc-summary`, `acc-executions`,
 `acc-performance`, `acc-trades`, `acc-pick`, `acc-reader-page`). The five rounding tests of `acc-pick`
 became four, so the suite is 780 tests. On the reference build of FXL-54 all 780 pass; on the build before
 it (FXL-59) 87 fail.
+
+FXL-60 (orders on the page): `acc-orders-page.test.js` is new (13 tests). Ten tests in six files were
+changed for it: the banner's state gains `as of message <n>` (`acc-order-story`, `acc-reader-page`), the
+children of `#summary` gain the order list (`acc-trades`, `acc-sessions-page`), a card with a note has it
+after its findings (`acc-findings-page`), and results made by hand are given `orders` that match their
+records (`acc-findings-page`, `acc-groups-page`, `acc-reader-page`). The suite is 793 tests in 57 files.
+On the reference build of FXL-60 all 793 pass; on the reference build of FXL-54 21 fail. **These copies
+must not be refreshed before FXL-54 has landed**, or its run would be held for tests it cannot pass.

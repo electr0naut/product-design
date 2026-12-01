@@ -65,7 +65,8 @@ test("the log used here: seven messages, one malformed, four with the findings l
 test("a card with findings lists them between its head and its field table, one item each, in order", () => {
   draw(RESULT);
   for (const n of [2, 3, 4, 7]) {
-    expect(shape(card(n)), `card ${n}`).toEqual(["header.card-head", "ul.findings", "table.fields"]);
+    // #7 has a LastQty that is no number, so its order check leaves a note (FXL-58), drawn after the list (FXL-60).
+    expect(shape(card(n)), `card ${n}`).toEqual(["header.card-head", "ul.findings", ...(n === 7 ? ["p.check-note"] : []), "table.fields"]);
     const list = card(n).querySelector("ul.findings");
     expect(shape(list)).toEqual(FINDINGS[n].map(() => "li.finding"));
     expect([...list.children].map((li) => li.textContent)).toEqual(FINDINGS[n]);
@@ -93,7 +94,7 @@ test("a card without findings is as before: no list and no marked row", () => {
 });
 
 test("a message decoded without findings (no findings key) draws as one with none", () => {
-  const bare = { ...RESULT, decoded: RESULT.decoded.map(({ findings, ...rest }) => rest) };
+  const bare = { ...RESULT, orders: [], decoded: RESULT.decoded.map(({ findings, ...rest }) => rest) };
   draw(bare);
   expect(all(".findings, .finding, .flagged").length).toBe(0);
   expect(q("#summary .stats").lastElementChild.textContent).toBe("0 with findings");

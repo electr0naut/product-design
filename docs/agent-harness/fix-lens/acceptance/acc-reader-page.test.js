@@ -8,6 +8,8 @@ import { analyse } from "../src/analyse.js";
 import { filterOptions, applyFilters } from "../src/filters.js";
 import { pageLabel } from "../src/paging.js";
 import { render } from "../src/render.js";
+import { orderGroups } from "../src/orders.js";
+import { orderBook } from "../src/orderbook.js";
 
 const HTML = readFileSync("index.html", "utf8");
 const page = () => { document.documentElement.innerHTML = HTML.replace(/^[\s\S]*?<html[^>]*>/i, "").replace(/<\/html>[\s\S]*$/i, ""); };
@@ -116,7 +118,7 @@ test("a FIX log: card heads, id buttons and the order story are as before", () =
   draw(r, {}, {}, "C1");
   expect(q("#summary .order-story strong").textContent).toBe("C1 · O1");
   expect(q("#summary .order-story .order-terms").textContent).toBe("Buy 100 VOD.L @ 101.5 Limit");
-  expect(q("#summary .order-story .order-state").textContent).toBe("PartiallyFilled · 40 filled @ 101.5");
+  expect(q("#summary .order-story .order-state").textContent).toBe("PartiallyFilled · 40 filled @ 101.5 · as of message 2");
 });
 
 test("another reader: the strip names it and counts with its noun; what it does not have is not drawn", () => {
@@ -198,11 +200,12 @@ test("another reader: a value is an order button when the reader marks it, never
 });
 
 test("another reader: the order story is drawn from the order facts", () => {
-  draw(READING, {}, {}, "V9");
+  // The banner reads the order book (FXL-60), which analyse adds to a reading.
+  draw({ ...READING, orders: orderBook(RECORDS, orderGroups(RECORDS)).orders }, {}, {}, "V9");
   expect(cardNums()).toEqual(["#1", "#2"]);
   expect(q("#summary .order-story strong").textContent).toBe("K1 · V9");
   expect(q("#summary .order-story .order-terms").textContent).toBe("Buy 100 VOD.L @ 101.5 Limit");
-  expect(q("#summary .order-story .order-state").textContent).toBe("Partially filled · 40 filled @ 101.5");
+  expect(q("#summary .order-story .order-state").textContent).toBe("Partially filled · 40 filled @ 101.5 · as of message 2");
   expect(texts("#summary .stats .stat")).toEqual(["2 of 3 rows", "1 order"]);
 });
 
