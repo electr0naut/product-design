@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-01T03:10:20+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-01T10:22:33+0100. Host-only copy: `state.json`.
 Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 
 ## What changed
-- finished: FXL-59
+- decision applied D-20261201-9: refreshed the fix-lens copies from c3c284526e2d: design sha256 852500cd52c6, 56 hidden test files [commit 2d6797f8080e, 2026-12-01T09:21:24+00:00, signature: by a listed key]
+- decision applied D-20261201-10: loaded 1 ticket(s) from c3c284526e2d. FXL-54: triage t_2a3452bd, gate t_65ccc701, triage waits on accept FXL-53 [commit 2d6797f8080e, 2026-12-01T09:21:24+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -60,6 +61,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 - **FXL-58** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-59** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
+- **FXL-54** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 
 ## Blocks
 - none
@@ -71,7 +73,7 @@ Kit: `d831dcc8551dac57c4d800c8081b5c0d145de8a9`
 {'ticket': 'FXL-59', 'enabled': True, 'passed': 781, 'total': 781, 'regressions': [], 'trusted_main': '3fcad826b254998bc575e57d2200bc15af5ae0f2'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-01 05:40 +0100: 10 calls, $10.71 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
