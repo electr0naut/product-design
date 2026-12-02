@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T20:08:53+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T20:20:16+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- block: FXL-64 · reviewer
+- decision applied D-20261202-12: unblocked t_98c567f4 (FXL-64 · reviewer) [commit 4a8b0ad708da, 2026-12-02T19:09:23+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -76,11 +76,11 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-61** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-62** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-63** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-64** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
+- **FXL-64** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: ready, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 
 ## Blocks
-- FXL-64 · reviewer (`t_98c567f4`), head `1f47c5816180de17585727e4b85e46b1f08c3973`: reviewer runner failed: Command '['docker', 'exec', '-u', 'hermes', 'hermes', 'hermes', '-p', 'reviewer', 'chat', '-q', 'Review this diff against the acceptance criteria.\n\nAC0: Opening a small file posts, in this order, `Reading` (0 bytes), `Reading` (all bytes), `Sessions`, `Orders`, `Preparing the page`, `ready`, each with exactly the values named above.\nAC1: For generated logs (orders, fills
+- none
 
 ## Holds
 - none
@@ -90,7 +90,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-02 21:40 +0100: 1 calls, $1.14 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
-- `seven_day`, resets 2026-12-04 19:00 +0100: 2 calls, $2.64 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.75, utilization 0.77)
+- `seven_day`, resets 2026-12-04 19:00 +0100: 3 calls, $3.93 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.75, utilization 0.78)
 
 ## Profiles
 | profile | default | fallbacks |
