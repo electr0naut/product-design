@@ -538,3 +538,9 @@ allows it (the worker kept after a `failed` answer).
 
 The copies were refreshed after FXL-61 landed (D-20261202-6). The files of tickets that have not landed
 cannot load until they do; that is expected and is not a regression.
+
+After FXL-64 landed, the runner's hidden run failed two older tests that pass on the same code alone and
+in a full run elsewhere (879 of 900; the 21 others are FXL-65's): the one-second order book test and the
+order pager page test. They now run beside tests that read files of 900,000 messages. Neither rule
+changed: the order book test takes the best of three turns against the same second, and both tests have a
+60-second limit in place of the default five.

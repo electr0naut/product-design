@@ -223,7 +223,7 @@ test("on the page: the order pager moves the list only; a filter and Decode go b
   expect(first()).toBe("K401");
   press(q("#decode-button"));
   expect([first(), q("#summary .order-pager .page-info").textContent]).toEqual(["K1", "Orders 1 to 200 of 401"]);
-});
+}, 60000); // 401 orders drawn six times: more than five seconds on a busy machine
 
 test("a card shows the notes of its message after its findings, and where else the same execution is", () => {
   const r = read(
