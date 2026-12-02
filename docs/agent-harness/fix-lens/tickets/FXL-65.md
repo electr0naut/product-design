@@ -74,7 +74,8 @@ the findings box, picking an order or a session, clearing) changes the view as t
 open, asks the worker for it instead; the page keeps showing what it shows until the answer is drawn. Where
 a paste brings the results into view after a change of page, a file does so after the answer is drawn.
 Switching a session rule posts `{ type: 'rules', sessionRules }`, shows `#progress` with `Cancel` again,
-and on the `ready` that follows asks for the first page, as a paste does after `reanalyse`.
+and on the `ready` that follows asks for the first page with no order picked, as a paste does after
+`reanalyse`. The session rules of one file are not carried to the next.
 
 **Cancel** (while reading or while a session rule is worked) ends the worker with `terminate()` and puts
 the page in its empty state in the same turn; the next file gets a new worker. **Close file** puts the page

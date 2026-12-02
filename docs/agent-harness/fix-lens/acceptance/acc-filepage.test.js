@@ -450,6 +450,10 @@ test("a session rule on a file: the rule goes to the worker, progress shows, and
   choose(fileOf(text));
   await settle();
   const w = last();
+  // an order is picked first: the rule leaves it, as it does for a paste
+  q("#summary button.order-pick").click();
+  await settle();
+  expect(q("#summary .order-story")).not.toBe(null);
   const button = q("#summary button.pair-switch");
   expect(button).not.toBe(null);
   button.click();
@@ -469,11 +473,31 @@ test("a session rule on a file: the rule goes to the worker, progress shows, and
   await boot();
   q("#paste").value = text;
   press("#decode-button");
+  q("#summary button.order-pick").click();
   q("#summary button.pair-switch").click();
   const place = (r) => JSON.stringify(r).replace(/ at (position \d+|line \d+, column \d+)/g, " at PLACE");
   expect(place(viaFile)).toBe(place(results()));
   q("#summary button.pair-switch").click();
   expect(place(back)).toBe(place(results()));
+});
+
+test("the session rules of one file are not carried to the next", async () => {
+  await boot({ real: true });
+  const keys = [];
+  for (let seed = 400; seed < 520 && new Set(keys).size < 2; seed++) {
+    const text = generated(seed);
+    if (!analyse(text).pairs.some((p) => p.basis !== "single")) continue;
+    choose(fileOf(text, `${seed}.log`));
+    await settle();
+    q("#summary button.pair-switch").click();
+    const rules = live().at(-1).posted.at(-1);
+    expect(rules.type).toBe("rules");
+    expect(Object.keys(rules.sessionRules).length, `file ${keys.length + 1}`).toBe(1);
+    keys.push(Object.keys(rules.sessionRules)[0]);
+    await settle();
+  }
+  // the files had sessions of different names, so a rule carried over would have been seen
+  expect(new Set(keys).size).toBe(2);
 });
 
 test("Cancel while reading: the worker is ended and the page is empty again at once; the next file gets a new worker", async () => {
