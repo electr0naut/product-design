@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T17:36:00+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T17:43:10+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-8: ticket.md written for FXL-62; card text replaced on: implementer, gatekeeper, reviewer, scribe [commit f53ff4e57ee1, 2026-12-02T16:34:49+00:00, signature: by a listed key]
+- decision applied D-20261202-9: unblocked t_29abec70 (FXL-62 · implementer) [commit da5de57850f4, 2026-12-02T16:42:08+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -74,10 +74,10 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **RCD-10** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-6A** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-61** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-62** (open): gatekeeper: todo, implementer: blocked, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-62** (open): gatekeeper: todo, implementer: ready, planner: done, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- FXL-62 · implementer (`t_29abec70`), head `None`: AC5 conflicts with the required import: the unchanged static test at test/static-checks.test.js:185–203 rejects ./present.js in src/render.js. Authorize a narrow update to that test's allowlist or revise the ticket; candidate df077ec is committed locally and all other 842 tests passed.
+- none
 
 ## Holds
 - none
