@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-02T20:20:16+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T20:52:12+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-12: unblocked t_98c567f4 (FXL-64 · reviewer) [commit 4a8b0ad708da, 2026-12-02T19:09:23+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-64
+- finished: FXL-64
+- holds now: accept FXL-64 (hidden regression after FXL-64)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -76,17 +78,17 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-61** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-62** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-63** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-64** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: ready, triage: done
+- **FXL-64** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-64 (hidden regression after FXL-64)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-63', 'enabled': True, 'passed': 853, 'total': 900, 'regressions': [], 'trusted_main': 'c02bdc1050a92b39120a1b31c2207ee2b3f626c6'}
+{'ticket': 'FXL-64', 'enabled': True, 'passed': 877, 'total': 900, 'regressions': ['test/acc-order-checks.test.js > 9,000 reports of one order are checked in under 1 second', 'test/acc-orders-page.test.js > on the page: the order pager moves the list only; a filter and Decode go back to its first page, a pick does not'], 'trusted_main': '1f47c5816180de17585727e4b85e46b1f08c3973'}
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-02 21:40 +0100: 1 calls, $1.14 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
