@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T03:29:25+0100. Host-only copy: `state.json`.
-Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
+Written by the runner at 2026-12-02T09:58:36+0100. Host-only copy: `state.json`.
+Kit: `8ac9a702bcae84df6e1fbc6b070615dfad601ada`
 
 ## What changed
-- finished: RCD-10
+- kit commit is now 8ac9a702bcae84df6e1fbc6b070615dfad601ada
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -84,7 +84,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 {'ticket': 'RCD-6A', 'enabled': True, 'passed': 148, 'total': 184, 'regressions': [], 'trusted_main': '46a2228e923491eaf532af0dde41d6d240095d71'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-02 06:40 +0100: 4 calls, $2.01 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
