@@ -9,7 +9,7 @@ A file of 500,000 messages cannot be kept as decoded messages with all their fie
 section 55: for each valid message the file path keeps one small **core record**, and the analysis
 (sessions, timeline, order book, order groups, summary, filters) runs on those records and gives exactly
 what it gives for the same log when pasted. **Nothing changes for a pasted log**: `analyse(text)` and
-`reanalyse` give what they give today, and every existing test passes unchanged.
+`reanalyse` give what they give today, and the existing tests pass unchanged (AC9 names the one exception).
 
 **New module `src/core.js`**
 
@@ -99,7 +99,10 @@ Acceptance criteria
 - AC7: A message repeated with others between it is marked as a repeat from the records as when pasted.
 - AC8: `textOf` as described: ASCII, valid UTF-8, a single-byte value, a lone lead byte, and a value that
   is UTF-8 at the start and not at the end.
-- AC9: The speeds above. Every existing test passes without being changed.
+- AC9: The speeds above. Every existing test passes without being changed, except the import checks of `test/static-checks.test.js`, which
+  change only as far as needed to name `core.js` (a module the FIX modules and the FIX reader may import, and
+  held to their rules); no check is removed, and none is loosened for
+  any other module.
 
 Files expected to change: `src/core.js` (new), `src/analyse.js`, `src/readers/fix.js`, `src/sessions.js`,
 `src/timeline.js`, `src/facts.js`, `src/execution.js`, and their tests (`test/core.test.js` new). Not

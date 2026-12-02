@@ -130,7 +130,10 @@ Acceptance criteria
   no more than a tenth larger than for 400.
 - AC12: `src/worker.js` as described; neither it nor `filework.js`, `pieces.js` or `core.js` contains
   `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `importScripts` or any storage.
-- AC13: The speeds above. Every existing test passes without being changed.
+- AC13: The speeds above. Every existing test passes without being changed, except the import checks of `test/static-checks.test.js`, which
+  change only as far as needed to name `filework.js` and `worker.js` and what this ticket lets them and
+  `present.js`, `analyse.js` and `readers/fix.js` import; no check is removed, and none is loosened for
+  any other module.
 
 Files expected to change: `src/filework.js` (new), `src/worker.js` (new), `src/pieces.js` (`column`),
 `src/present.js`, `src/analyse.js`, `src/readers/fix.js`, and their tests (`test/filework.test.js` new).

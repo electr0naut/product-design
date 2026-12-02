@@ -519,7 +519,8 @@ session rules, failures, the order of answers, and speed. `acc-worker.test.js` (
 is a few lines round the file work and nothing in the worker's modules reaches the network or a storage.
 One test changed, not renamed: `plain` in `acc-pieces.test.js` leaves out the new `column` of a candidate.
 The suite is 877 tests in 63 files; all pass on the reference build (FXL-61 to FXL-64). Fifteen mistakes
-were planted in the reference `filework.js`; the outcome is noted below once the run has ended.
+were planted in the reference `filework.js`: fourteen were caught. The one that was not keeps the earlier file
+after an `open` with more or fewer than one file, which the ticket leaves open.
 
 FXL-65 (phase 3, files on the page): `acc-filepage.test.js` is new (23 tests, with a page). `src/main.js`
 runs on the page of `index.html` with a stand-in for `Worker` that either waits for the test or runs the

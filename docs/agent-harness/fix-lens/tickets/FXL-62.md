@@ -58,7 +58,10 @@ Acceptance criteria
 - AC3: `present` for page 1 of a log of 9,000 messages is no more than a tenth larger (as JSON) than for
   page 1 of a log of 500 messages of the same kind.
 - AC4: After the result has been emptied, a copy of what `present` gave before still draws the same page.
-- AC5: Every existing test of the page passes without being changed.
+- AC5: Every existing test passes without being changed, except the import checks of `test/static-checks.test.js`, which
+  change only as far as needed to name `present.js` (a module `render.js` may import, and held to the rules
+  of the modules that read a result, as `render.js` is); no check is removed, and none is loosened for
+  any other module.
 
 Files expected to change: `src/present.js` (new), `src/render.js`, and their tests (`test/present.test.js`
-new; `test/render.test.js` only by additions). Not `src/main.js`, `index.html` or `styles.css`.
+new; `test/render.test.js` only by additions; `test/static-checks.test.js` as AC5 says). Not `src/main.js`, `index.html` or `styles.css`.
