@@ -438,7 +438,7 @@ test("main.js: choosing, changing and clearing a filter each go back to page 1",
   press("#summary .filters button.clear-filters");
   expect(labels()[0]).toBe("Messages 1 to 200 of 450");
   expect(cardNums()[0]).toBe("#1");
-});
+}, 60000); // 450 messages drawn several times: more than five seconds on a busy machine
 
 test("main.js: picking an order, returning to all messages and decoding again each go back to page 1", async () => {
   await decoded(ORDER_TEXT);

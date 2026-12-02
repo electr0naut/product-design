@@ -185,7 +185,7 @@ test("the list is paged on its own: 200 orders a page, a pager after the table, 
   draw(r, { filters: { senderCompId: "CL2" } });
   expect(rowsOf().length).toBe(200);
   expect(q("#summary .order-pager")).toBeNull();
-});
+}, 60000); // 401 orders drawn several times: more than five seconds on a busy machine
 
 test("on the last page of the list First and Previous work and Next and Last do not", () => {
   const r = analyse(MANY(401));

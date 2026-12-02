@@ -522,10 +522,23 @@ test("Cancel while reading: the worker is ended and the page is empty again at o
 });
 
 test("Cancel while a session rule is worked: the same", async () => {
+  let seed = 400;
+  let text;
+  let result;
+  for (; seed < 520; seed++) {
+    text = generated(seed);
+    result = analyse(text);
+    if (result.pairs.some((p) => p.basis !== "single")) break;
+  }
   await boot();
-  choose(fileOf(ORDERS));
+  choose(fileOf(text));
   const w = last();
   w.answer({ type: "ready", file: "session.log", bytes: 1, messages: 750 });
+  const asked = w.posted.at(-1);
+  w.answer({ type: "presented", id: asked.id, presented: present(result, asked.view) });
+  // the rule is switched on the page: only then is a session rule being worked
+  q("#summary button.pair-switch").click();
+  expect(w.posted.at(-1).type).toBe("rules");
   w.answer({ type: "progress", step: "Sessions", bytesRead: 1, bytesTotal: 1, messages: 750 });
   expect(shownEl("#cancel-button")).toBe(true);
   press("#cancel-button");

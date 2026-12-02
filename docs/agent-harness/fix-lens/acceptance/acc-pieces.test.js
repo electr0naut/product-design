@@ -365,4 +365,4 @@ test("a piece of the full size with 20,000 messages is framed in good time", () 
   expect(more.candidates.at(-1).line).toBe(count * 2);
   expect(got.candidates.every((c) => c.error === null)).toBe(true);
   expect(elapsed).toBeLessThan(20_000);
-});
+}, 60000); // the limit is the 20 seconds above, not the runner's five

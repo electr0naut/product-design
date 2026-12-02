@@ -544,3 +544,12 @@ in a full run elsewhere (879 of 900; the 21 others are FXL-65's): the one-second
 order pager page test. They now run beside tests that read files of 900,000 messages. Neither rule
 changed: the order book test takes the best of three turns against the same second, and both tests have a
 60-second limit in place of the default five.
+
+After FXL-65 landed, the runner's hidden run gave 895 of 900. On the landed code elsewhere the full run
+gives 899. The one real failure was a mistake in `acc-filepage.test.js`: "Cancel while a session rule is
+worked" sent a `progress` answer without switching a session rule on the page first, so the page was right
+to ignore it. The test now switches the rule on the page and checks that `rules` is posted; a planted
+Cancel that does nothing while a rule is worked is still caught. The four others pass alone and in the
+full run and were made steady without changing a rule: three have a 60-second limit in place of the
+default five (one of them already measures its own 20 seconds), and the ten-megabyte analyse test takes
+the best of three turns against the same five seconds.
