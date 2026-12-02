@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T21:43:40+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T22:06:06+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-16: approved test/static-checks.test.js at 247a115f729c for FXL-65 [commit 4b41affad745, 2026-12-02T20:42:36+00:00, signature: by a listed key]
+- decision applied D-20261202-17: unblocked t_f5253e61 (FXL-65 · gatekeeper (fix 1)) [commit 158b2258d879, 2026-12-02T20:56:20+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -78,11 +78,11 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-63** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-64** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
-- **FXL-65** (open): gatekeeper: done, gatekeeper (fix 1): blocked, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
+- **FXL-65** (open): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: ready, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 
 ## Blocks
-- FXL-65 · gatekeeper (fix 1) (`t_f5253e61`), head `247a115f729cd6f2a10a7922e04a96a88827cc69`: FXL-65: the fix pass edited or deleted tests that exist on base (test/static-checks.test.js); a person must decide
+- none
 
 ## Holds
 - none
@@ -91,7 +91,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 {'ticket': 'FXL-64', 'enabled': True, 'passed': 877, 'total': 900, 'regressions': ['test/acc-order-checks.test.js > 9,000 reports of one order are checked in under 1 second', 'test/acc-orders-page.test.js > on the page: the order pager moves the list only; a filter and Decode go back to its first page, a pick does not'], 'trusted_main': '1f47c5816180de17585727e4b85e46b1f08c3973'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-04 19:00 +0100: 3 calls, $3.93 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.75, utilization 0.78)
+- `seven_day`, resets 2026-12-04 19:00 +0100: 7 calls, $8.16 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.75, utilization 0.82)
 
 ## Profiles
 | profile | default | fallbacks |
