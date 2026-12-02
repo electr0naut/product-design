@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T16:14:59+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T16:41:30+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-3: refreshed the fix-lens copies from 47c205ab749b: design sha256 047d3e0045b3, 58 hidden test files [commit 2087a7dd5174, 2026-12-02T15:13:31+00:00, signature: by a listed key]
-- decision applied D-20261202-4: loaded 1 ticket(s) from 47c205ab749b. FXL-61: triage t_66d8d3f7, gate t_b7c201af, triage waits on nothing [commit 2087a7dd5174, 2026-12-02T15:13:31+00:00, signature: by a listed key]
+- block: FXL-61 · reviewer
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -74,10 +73,10 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **RCD-9** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-10** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-6A** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-61** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-61** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-61 · reviewer (`t_5ad2eaf4`), head `0858beee45c41373c2b67c56383234dc47c2d0dc`: reviewer runner failed: Command '['docker', 'exec', '-u', 'hermes', 'hermes', 'hermes', '-p', 'reviewer', 'chat', '-q', 'Review this diff against the acceptance criteria.\n\nAC0: `checkMessage` with `{ bytes: true }` on `8=FIX.4.4|9=16|35=0|34=1|58=é|10=<sum>|`, the sum made for UTF-8, gives `Message 1: BodyLength (9) says 16, actual 15 at position 11`; without the option it gives `null` as before
 
 ## Holds
 - none
