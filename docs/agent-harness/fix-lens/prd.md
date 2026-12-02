@@ -1,10 +1,12 @@
 # Product Requirements Document: FIX Lens
 
 **Product:** FIX Lens
-**Version:** 2.0 (phase 2)
-**Status:** v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 is built; v2.0 is built theme by theme (see the delivery plan), and until a theme's tickets land the page behaves as v1.4 for it. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
+**Version:** 3.0 (phase 3)
+**Status:** v3.0 was approved by Ubay Gonzalez on 2026-12-02 ("approved"), with the six decisions of its draft taken as recommended. v2.0 is built (tickets FXL-1 to FXL-60); v3.0 is built step by step (see the delivery plan), and until a step's tickets land the page behaves as v2.0 for it. v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
 **BRD Status:** Approved by Risk Committee (2026-11-24). Refreshed on 2026-11-27 for the phased plan and the limits of v1.3; that refresh was approved by Ubay Gonzalez.
 
+> **Changes in v3.0 (phase 3):** the page opens log files as well as a paste: one file or several, plain or gzip, up to 1,000,000 messages or 1,073,741,824 bytes, with rotated files read as one log, search and paged lists (US-020 to US-022). More input forms are read: data fields by their length, lines with a logging prefix, FIX messages wrapped in JSON, and network captures (US-023 to US-026). Every time says which clock it comes from, and latency figures are given only where the clocks allow (US-027 to US-029). Three checks are added to the validation (AC-154 to AC-156). TR-002, TR-004, TR-005 and TR-006 change. The page still runs entirely in the browser and sends, stores and logs nothing.
+>
 > **Corrected in v2.0 on 2026-11-30 (AC-081):** EndSeqNo `999999` means "to the latest" in FIX 4.2 and the versions before it, not in FIX 4.2 alone. Approved by Ubay Gonzalez on 2026-11-30 ("approved on all suggestions").
 >
 > **Added to v2.0 on 2026-11-29 (theme F, readers):** the page reads its input through a reader, FIX being one, so that the order story, the trading summary, the filters and the paging can be used for inputs that are not FIX (US-019). Asked for and approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"). It is delivered as step 3b, between steps 3 and 4. For a FIX log nothing the user sees changes except a line that names the reader.
@@ -27,9 +29,9 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 
 - **FIX versions:** 4.2 and 4.4, selected by BeginString (tag 8). Any other BeginString is reported as an unsupported version for that message.
 - **Message structure:** repeating groups that the dictionary defines for the message type are read and shown as groups, nested groups included (US-012). Any other repeated tag is listed in order of appearance (AC-072).
-- **Input:** raw FIX logs pasted into a textarea. Fields may be separated by SOH, by `|`, or by the text `^A` or `<SOH>`, as terminals and log viewers show the SOH byte.
+- **Input:** raw FIX logs pasted into a textarea, or opened as files (v3.0, US-020 to US-026). Fields may be separated by SOH, by `|`, or by the text `^A` or `<SOH>`, as terminals and log viewers show the SOH byte.
 - **Output:** a field-by-field decode with the findings of field-level validation, the sessions of the log, a session behaviour timeline, a summary of the log, a trading summary per symbol, filters, and a view of a single order, all viewable in the browser. The timeline and the decode are shown a page of messages at a time.
-- **Max log size:** 10,485,760 bytes (UTF-8) or 10,000 messages.
+- **Max log size:** for a paste, 10,485,760 bytes (UTF-8) or 10,000 messages; for files (v3.0), 1,073,741,824 bytes of log text or 1,000,000 messages over all the files opened together.
 - **Error handling:** malformed messages are rejected gracefully, with clear error messages.
 - **Data handling:** in-memory processing only. No retention, no logging, no caching.
 - **Delivery:** static web app (HTML/JS, no backend), served over HTTP or HTTPS. Opening the file from disk is not supported, and the page says so (AC-024).
@@ -37,12 +39,15 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 ### Out of Scope (Proof of Concept)
 
 - FIX 5.0 support.
-- Reading log files, and logs larger than the limits above. Later phases are outlined in the BRD (refresh of 2026-11-27).
+- Logs larger than the limits above, and anything that runs outside the browser. Later phases are outlined in the BRD (refresh of 2026-11-27).
+- Compressed formats other than gzip, and archives holding several files.
+- Encrypted captures, UDP, and captures that need a key to read.
+- Reading a file that is still being written (following a live log).
 - Export functionality (PDF, CSV).
 - Conditional field rules of the specification ("required when OrdType is Limit"). They are prose in the specification, not data. Required fields, data types, code sets and repeating groups are in scope (US-011, US-012).
 - Repair or resending of anything: the page only reads.
 - Matching one execution seen on several feeds across different executing parties' ids (a drop copy that renumbers ExecIDs). v2.0 tells apart what the ids allow (AC-096) and says when it cannot.
-- JSON, TCP and PCAP input, venue dictionaries, time zones and latency, market data (phases 3 and 4).
+- FIX 5.0 SP2 over FIXT 1.1, venue dictionaries, market data (phase 4).
 - Network connectivity or FIX engine functionality.
 - Data persistence or storage, including remembering the theme, the filters or the selected order between visits.
 - Length-prefixed data fields (for example RawData 95/96 and XmlData 212/213) whose content contains a delimiter. Pasted text cannot carry binary content reliably. Such a field is read like any other value.
@@ -410,6 +415,230 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
   a corpus of hostile values in every field that is displayed, in a real browser, under a Content Security
   Policy that forbids inline script and style.
 
+## Phase 3 (v3.0)
+
+Decisions taken with the approval of v3.0 (Ubay Gonzalez, 2026-12-02, as recommended in the draft):
+
+1. The tool stays a page that runs entirely in the browser.
+2. The limit for files is 1,000,000 messages or 1,073,741,824 bytes of log text, over all the files opened together. A paste stays at 10,000 messages. The analysis as built in v2.0 does not fit a browser tab at that size (measurement below), so the limit depends on the redesign of step 1; if the redesign cannot hold it, the limit comes back to Ubay before any ticket.
+3. Compressed files: gzip only.
+4. Network captures are in phase 3, as the last step, for unencrypted TCP only.
+5. A log time that names no time zone is shown as written and is not compared with FIX times until the technician names its zone.
+6. Delivery order: files and size, then input forms, then time and latency, captures last.
+
+### The measurement behind decision 2
+
+The logic of v2.0 as landed (FXL-60), with the limit lifted in a scratch copy, under Node 22 on a 4-core
+machine. A generated log of orders, each with its acknowledgement and its fill, SOH-delimited:
+
+| messages | bytes | analysis | memory held by the result |
+|---:|---:|---:|---:|
+| 10,000 | 1,860,385 | 1.1 s | 56 MB |
+| 100,000 | 18,938,219 | 9.2 s | 557 MB |
+| 1,000,000 | 192,716,553 | 153 s | 5,572 MB |
+
+- **About 5.6 KB of memory per message,** thirty times the size of the log itself. A browser tab stops at
+  about 4,000 MB, so today's analysis reaches roughly 500,000 messages and no further.
+- **Time is close to linear** up to 100,000 messages (about 0.1 ms per message) and slower at a million,
+  where memory pressure adds to it.
+- So a million messages needs the result kept as the file's bytes and an index, with a message decoded only
+  when it is shown. That is step 1 of the delivery plan. The page figures (AC-110, AC-123) are still to be
+  measured in a real browser once step 1 has a design.
+- **The cheaper alternative:** a limit of 250,000 messages needs no such redesign of the analysis, only
+  reading off the main thread (about 25 s, 1,400 MB). I still recommend a million: rotated files of a whole
+  day are the case theme A exists for.
+
+**Theme A: large logs and files**
+
+### US-020: Open log files
+
+**As a** support technician
+**I want to** open a log file from my machine instead of pasting it
+**So that** I can read the logs I actually have, which are files too large to paste
+
+- AC-106: The page takes files by a file chooser and by dropping them on the page. Pasting works as before,
+  with the limits of v2.0.
+- AC-107: A file is read inside the page. No part of it is sent anywhere or written to any browser storage;
+  the privacy check of AC-098 covers files.
+- AC-108: The limit for files is 1,000,000 messages or 1,073,741,824 bytes of log text, counted over all the
+  files opened together and after decompression. A log over either limit is refused with the measured size,
+  as AC-016 to AC-018 say for a paste, and the refusal comes as soon as the limit is passed, not at the end.
+- AC-109: While a log is read and analysed the page shows how far it is (bytes read of the total, and the
+  step it is on) and offers Cancel. Cancel returns the page to its empty state within 1 second.
+- AC-110: The page answers to input throughout: scrolling, the theme switch and Cancel respond within 200
+  milliseconds while a log of the limit size is being read.
+- AC-111: A file is read as bytes. Lengths in bytes (BodyLength, the length fields of AC-124) are checked
+  against the bytes of the file, not against decoded text.
+- AC-112: A file that is not text (a binary file that is neither gzip nor a capture) is refused with a
+  message that names the file. Nothing of it is shown.
+
+### US-021: Several files as one log
+
+**As a** support technician
+**I want to** open a day's rotated log files together
+**So that** an order or a session that crosses a rotation is read as one
+
+- AC-113: Several files opened together are read as one log, in an order the page works out: by the first
+  time found in each file, and by the file names where the times do not decide. The page lists the files in
+  the order used, with the messages and the time range of each.
+- AC-114: The technician can change the order of the files; the log is read again in the new order.
+- AC-115: A message that starts at the end of one file and ends at the start of the next is read as one
+  message. A line cut at the end of the last file is malformed, as today.
+- AC-116: Every result is the same as for the same messages in a single file: sessions, sequence events,
+  orders, the trading summary and the findings do not depend on where the files were cut.
+- AC-117: Each message says which file it came from and its line there. The filters can be narrowed to one
+  file.
+- AC-118: A gzip file is decompressed inside the page and then read as any other file. A gzip file that is
+  damaged is refused with a message that names it; the other files are still read when the technician
+  confirms.
+- AC-119: The same file opened twice in one set is named and read once.
+
+### US-022: Find my way in a large log
+
+**As a** support technician
+**I want to** search a log of a million messages and move through its results a page at a time
+**So that** the answer I am after is not buried
+
+- AC-120: A search box finds messages by text in the raw message, by `tag=value`, and by message number. The
+  result is a filter like the others (US-009): it narrows the timeline and the cards and combines with them.
+- AC-121: The list of orders, the list of sessions, the findings and the trading summary are each shown a
+  page at a time when they are longer than 200 rows, with the page line of AC-058.
+- AC-122: The list of orders can be sorted by first message, by last message and by state, and searched by
+  any of its ids.
+- AC-123: TR-005 holds at the limit size, with these figures: the first page is on screen within 60 seconds
+  of opening a log of 1,000,000 messages; changing the page, a filter, the search or the selected order
+  redraws within 2 seconds. Both are confirmed or corrected by the measurement of decision 2 before approval
+  of the technical design.
+
+**Theme B: more input forms**
+
+### US-023: Data fields read by their length
+
+**As a** client onboarding technician
+**I want** a field that carries raw data to be read by its length
+**So that** a delimiter byte inside the data does not break the message
+
+- AC-124: A data field that the dictionary pairs with a length field (RawData 96 with 95, XmlData 213 with
+  212, EncodedText 355 with 354 and the others of its kind) is read for exactly the number of bytes its
+  length field gives, whatever bytes it holds.
+- AC-125: When the length field is absent, not a number, or the field does not end at a delimiter after that
+  many bytes, the message is read as today and gets a finding that says which.
+- AC-126: The card shows such data as text when it is printable and as a byte count with its first bytes in
+  hexadecimal when it is not.
+
+### US-024: Lines with a logging prefix
+
+**As a** support technician
+**I want** a log whose lines start with a timestamp, a level or a direction marker to be read
+**So that** I do not have to strip an application's log format by hand
+
+- AC-127: Text before the `8=FIX` of a message on its line, and after its checksum field, is kept as the
+  line's prefix and suffix and shown on the card. It never changes how the message is read.
+- AC-128: A timestamp in the prefix is recognised in the common forms (ISO 8601, `YYYYMMDD-HH:MM:SS` with or
+  without fractions, time only, epoch seconds and milliseconds) and becomes the message's log time (US-026).
+  A prefix with no recognisable time gives no log time, without an error.
+- AC-129: A direction marker in the prefix (in, out, sent, received, arrows) is shown as written. It is not
+  used to decide anything.
+
+### US-025: FIX messages wrapped in JSON
+
+**As a** support technician
+**I want** a log of JSON records that each hold a FIX message to be read
+**So that** logs exported from a log platform can be analysed without conversion
+
+- AC-130: The JSON reader takes one JSON object per line, or one JSON array of objects. It finds the member
+  that holds the FIX message (the string that starts with `8=FIX`, at any depth), and says which member it
+  used.
+- AC-131: Escapes are undone before the message is read: `\u0001` and the JSON escapes become the bytes they
+  stand for.
+- AC-132: The other members of a record are shown on the card as its context. A member that holds a time in
+  the forms of AC-128 becomes the log time; with several, the page says which it took and lets the
+  technician choose another.
+- AC-133: A line that is not valid JSON, or a record with no FIX message, is a malformed entry that says why,
+  and the rest of the log is read.
+
+### US-026: Network captures
+
+**As a** network or connectivity engineer
+**I want to** open a packet capture of a FIX connection
+**So that** I can see what was on the wire, with the times of the capture
+
+- AC-134: The capture reader takes pcap and pcapng files with Ethernet, IPv4 or IPv6, and TCP. Each TCP
+  connection is rebuilt in sequence order in each direction: retransmitted bytes are used once, segments out
+  of order are put in order, and a FIX message that spans segments is read as one.
+- AC-135: Each message gets the capture time of the packet that carried its last byte as its log time, and
+  the address and port pair of its connection. The direction of a message is the direction it travelled in.
+- AC-136: Bytes missing from a connection (a segment not in the capture) are reported as a gap in that
+  connection, with the number of bytes; reading resumes at the next `8=FIX`.
+- AC-137: A connection whose bytes are not FIX is listed with its addresses and its byte count and is not
+  read. When it starts with a TLS handshake the page says that it is encrypted.
+- AC-138: Other link types, UDP and fragmented IP packets are counted and named, not read.
+
+**Theme G: time and latency**
+
+### US-027: Say which clock a time comes from
+
+**As a** support technician
+**I want** every time on the page to say which clock it was read from
+**So that** I do not compare two clocks without knowing it
+
+- AC-139: The page keeps four kinds of time apart and names each wherever it is shown: SendingTime (52) and
+  OrigSendingTime (122), each the clock of its sender; TransactTime (60), the clock of whoever set it; and
+  the log time, the clock of whatever wrote the log or took the capture.
+- AC-140: A time is shown with the precision it was written in (seconds, milliseconds, microseconds,
+  nanoseconds). Nothing is rounded or padded.
+- AC-141: FIX times are UTC. A log time that names its zone or offset is converted to UTC and shown with what
+  was written. A log time with no zone is shown as written and takes part in no comparison with FIX times
+  until the technician names its zone; the page says so once, where the times are shown.
+- AC-142: A log time that has no date takes its date from the first SendingTime of the log, and moves to the
+  next day each time the time of day goes back by more than 12 hours. The page says where it did this.
+- AC-143: A time that cannot be read (wrong form, impossible date) is a finding on its message and takes part
+  in no figure.
+- AC-144: Messages whose log times go backwards, and messages of one sender whose SendingTime goes backwards,
+  are pointed out, with by how much. The order of the log is never changed.
+
+### US-028: Latency figures that can be trusted
+
+**As a** network or connectivity engineer
+**I want** latency figures that only compare times a comparison is sound for
+**So that** a difference between two machines' clocks is not reported as a delay
+
+- AC-145: For each order the page gives, where the log has log times, the time from the order to its first
+  acknowledgement or rejection, and from each request to cancel or replace to its answer, measured on the
+  log time alone.
+- AC-146: For each session and for the log the page gives the count, the smallest, the median, the 99th
+  percentile and the largest of those figures.
+- AC-147: A figure between two different clocks (a SendingTime against the other party's SendingTime, a
+  SendingTime against the log time) is given only under the heading "across two clocks", with a line that
+  names the two clocks and says the figure includes their difference. It is never mixed into AC-146.
+- AC-148: With no log time the page gives no single-clock latency and says why. It does not fall back on
+  SendingTime.
+- AC-149: For each sender the page gives the difference between its SendingTime and the log time (smallest,
+  median, largest), as an indication of clock offset and logging delay, under the same heading as AC-147.
+- AC-150: A negative figure is shown as negative and pointed out. It is not set to zero or left out.
+
+### US-029: Midnight and the trading day
+
+**As a** support technician
+**I want** a log that runs over midnight or over several days to keep its results right
+**So that** a nightly restart is not read as a fault, nor a fault as a nightly restart
+
+- AC-151: The heartbeat and timeout results of US-016 hold over midnight UTC: an interval is the true
+  difference of two times, whatever their dates.
+- AC-152: The page lists the days the log covers, by SendingTime, and the filters can be narrowed to one day
+  or to a range of time on a named clock.
+- AC-153: The trading summary can be shown per day as well as for the whole log. The day of an execution is
+  the date of its TransactTime, or of its SendingTime where it has none; the page says which it used.
+
+### Checks added to the validation in phase 3
+
+- AC-154 (partition): for every log of the ground truth, cutting it into files at any message boundary, and
+  at any byte, gives the same results as the single file (AC-115, AC-116). Checked with generated cuts.
+- AC-155 (forms): the same messages as a plain log, with a prefix, wrapped in JSON, gzip-compressed and as a
+  capture give the same FIX results; only the log times and the context differ.
+- AC-156 (size): the figures of AC-110 and AC-123 are measured in a real browser at the limit size as part of
+  the acceptance suite.
+
 ## Technical Requirements
 
 ### TR-001: FIX Field Dictionary
@@ -439,6 +668,8 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
 - **Positions:** character positions in error messages (AC-012) are positions in the pasted text, whatever the delimiter.
 - **Routing:** the message type (tag 35) selects the decoder and the timeline handling.
 
+- **v3.0:** files are read as bytes; data fields with a length field are read by their length (AC-124); a message may span two files or two TCP segments (AC-115, AC-134).
+
 ### TR-003: Session Behaviour Detection
 
 - **v2.0:** sessions are identified as US-014 says, and sequence numbers, resends, heartbeats, restarts and rejects follow US-015 and US-016, per session and direction. Where a rule below differs from those stories, the stories apply once their tickets are built; until then the rules below describe the page.
@@ -463,6 +694,7 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
 - **Page:** a single-page static web app (HTML/JS, no backend), with a textarea and a "Decode" button.
 - **Layout:** as US-006 describes.
 - **Browsers:** current desktop Chrome, Firefox, Safari and Edge.
+- **v3.0:** a file chooser and a drop area, the list of files, progress and Cancel, search, and paged lists (US-020 to US-022).
 - **Code structure:** the parsing, decoding and timeline logic, order grouping, the trading summary and the filters are plain JavaScript modules with no DOM access, so they can be tested without a browser.
 
 ### TR-005: Performance
@@ -472,6 +704,7 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
 - **The page:** in a current desktop browser, the first page of a 10,000-message log is on screen within 3 seconds of pressing Decode, and changing the page, a filter or the selected order redraws within 1 second. This is measured in a real browser at acceptance.
 - **Baseline (2026-11-27, v1.2 with the limit lifted):** analysing 10,000 messages took 0.3 to 0.6 seconds and each view under 0.03 seconds on the logic modules; drawing all 10,000 messages at once took 11 seconds, which is why the page shows 200 at a time.
 - **v2.0:** every result of v2.0 on a log of 10,000 messages stays within the limits above; field-level validation and the quantity cross-checks together add no more than half a second to Decode on the reference machine.
+- **v3.0:** for a log of 1,000,000 messages opened as files, AC-110 and AC-123 hold. The figures at 10,000 messages stay as they are.
 - **Limits:** logs up to the limits in Scope are handled without crashing. Larger logs are refused, as AC-016 to AC-018 describe.
 
 ### TR-006: Security
@@ -482,6 +715,7 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
 - **Page:** no inline script or style, and no HTML attribute is ever set from pasted text (AC-033). The automated checks of AC-023 also fail the build on an inline `<script>` or `style` attribute in the page, and on `setAttribute` with a value that comes from pasted text.
 - **Input:** input is framed and validated (TR-002) before decoding.
 - **v2.0:** the privacy check (AC-098) and the markup check (AC-099) run in a real browser as part of the acceptance suite.
+- **v3.0:** the same rules hold for files: no request, no storage, no third-party code (AC-107). The analysis may run in a worker of the page's own origin; the Content Security Policy names it.
 
 ## Success Metrics
 
@@ -545,7 +779,24 @@ Phase 2 (v2.0) is delivered in six steps and step 3b (added 2026-11-29), in this
 | 5. Order state and cross-checks | US-017, US-018 | 6 to 8 |
 | 6. Privacy and markup checks | AC-098, AC-099 | 1 to 2 |
 
-The test of v1.4 with real FIX logs and a deployment have not happened. Ubay started phase 2 before them (2026-11-28, "v2.0 approved, start phase 2").
+Phase 3 (v3.0) is delivered in these steps, in this order. Each step gets its part of the technical design approved, its ground truth and hidden acceptance tests
+written, and then its tickets, numbered from FXL-61 as they are written.
+
+| Step | Stories | Tickets (estimate) |
+| --- | --- | --- |
+| 0. Measurement in a real browser once step 1 is designed (no ticket; reviewer's work) | decision 2 | 0 |
+| 1. Reading files in pieces, off the main thread, with progress and Cancel | US-020 | 4 to 5 |
+| 2. Several files, rotation, gzip | US-021 | 3 to 4 |
+| 3. Search and paged lists | US-022 | 3 |
+| 4. Data fields by length; logging prefixes | US-023, US-024 | 2 to 3 |
+| 5. JSON | US-025 | 2 |
+| 6. Clocks and precision | US-027, US-029 | 3 to 4 |
+| 7. Latency | US-028 | 2 to 3 |
+| 8. Network captures | US-026 | 3 to 4 |
+
+About 22 to 28 tickets. At the pace of phase 2 that is roughly two to three days of queue time.
+
+The test with real FIX logs and a deployment have not happened. Ubay started phase 2 before them (2026-11-28, "v2.0 approved, start phase 2") and phase 3 as well (2026-12-02).
 
 ## Risks and Mitigations
 
@@ -599,6 +850,26 @@ The test of v1.4 with real FIX logs and a deployment have not happened. Ubay sta
 - **Risk:** most pasted logs start mid-session, so a check would report a difference that is only missing history.
 - **Mitigation:** AC-094 and AC-095 say what was not checked instead of inventing a finding.
 
+### Risk 11: Memory at the Limit
+
+- **Risk:** A million messages held as objects do not fit a browser tab (measured: 5,572 MB).
+- **Mitigation:** the design keeps the file's bytes and an index, not an object per field; step 0 measures it in a real browser, and the limit falls if that says so.
+
+### Risk 12: The Hidden Tests Assume a Paste
+
+- **Risk:** The acceptance suite calls the logic modules with one string.
+- **Mitigation:** the reading in pieces is added beside the present entry point, which stays and keeps its tests.
+
+### Risk 13: Latency Read as Fact
+
+- **Risk:** A figure across two clocks looks as exact as one on a single clock.
+- **Mitigation:** AC-147 keeps them under separate headings and AC-148 refuses the fallback.
+
+### Risk 14: Capture Formats Are Wide
+
+- **Risk:** Capture formats are wide.
+- **Mitigation:** AC-138 names what is not read instead of guessing, and the step is last.
+
 ## Dependencies
 
 - **FIX Trading Community Orchestra files** (`OrchestraFIX42.xml` and `OrchestraFIX44.xml`, in github.com/FIXTradingCommunity/orchestrations, Apache-2.0): the source for the field dictionary
@@ -614,4 +885,5 @@ The test of v1.4 with real FIX logs and a deployment have not happened. Ubay sta
 - **PRD v1.4:** approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"). Scope approved by Ubay Gonzalez on 2026-11-27 ("as recommended", in answer to the recommendation to fix FL-01, FL-02, FL-03, FL-04, FL-05, FL-13 and FL-15 in phase 1).
 - **PRD v2.0:** approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), in answer to the draft of the same day with its six decisions recommended. The phasing (themes C, D and E in phase 2) he had agreed on 2026-11-27.
 - **PRD v2.0, theme F (US-019, step 3b):** approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"), in answer to the draft of the same day. He had asked for it the same day: "lets decouple the frontend from the backend from the best of our ability to plug other protocols formats of input and even stuff that isnt FIX so that we can reuse pieces for decoding and summarising orders history files".
+- **PRD v3.0:** approved by Ubay Gonzalez on 2026-12-02 ("approved"), in answer to the request of the same day to approve or correct the draft and its six decisions, each with a recommendation. The phasing (themes A, B and G in phase 3) he had agreed on 2026-11-27; he chose to continue with FIX Lens on 2026-12-02 ("1").
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.
