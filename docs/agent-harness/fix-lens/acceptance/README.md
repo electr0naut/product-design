@@ -483,3 +483,10 @@ an execution are named with commas and one and; an order in two sessions names b
 tests in 57 files, all passing on the landed build of FXL-60. Left after hand checks, as harmless or
 cosmetic: the `type` of the list's buttons, guards for handlers or records that are always there, and
 the start values of the page state in `main.js`.
+
+FXL-61 (phase 3, reading in pieces): `acc-pieces.test.js` is new (26 tests): the candidates of a log cut
+into pieces against the whole log framed at once (325 generated logs, cut at one byte and at generated
+sizes), numbers, offsets, lines, the carriage return at the end of a piece, every byte value, `checkMessage`
+with `bytes: true`, and both limits. No other file changed. The suite is 823 tests in 58 files. On the
+reference build of FXL-61 all 823 pass (the tests caught a mistake in the first reference: a window of one
+carriage return was cut); on the landed build of FXL-60 the new file cannot load and the other 797 pass.
