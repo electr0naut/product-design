@@ -152,9 +152,9 @@ Worker to page:
 - Above the textarea: a button `Open a log file` (a file input) and the line `or drop a file anywhere on
   this page`. While a file is dragged over the page the whole page shows a dashed frame.
 - When a file is opened the textarea is emptied and disabled, and a line under the button names the file,
-  its size and, once known, its messages: `session.log, 91.6 MB, 500,000 messages`. A button `Close file`
+  its size and, once known, its messages: `session.log, 95.9 MB, 500,000 messages`. A button `Close file`
   returns the page to its empty state and enables the textarea.
-- While the worker reads: a progress bar with the step and the figures (`Reading: 41.2 MB of 91.6 MB,
+- While the worker reads: a progress bar with the step and the figures (`Reading: 41.2 MB of 95.9 MB,
   224,000 messages`) and a `Cancel` button. The results of an earlier log are cleared when reading starts.
 - More than one file chosen or dropped in step 1: `FIX Lens reads one file at a time for now`, and nothing
   is read. Step 2 replaces this with the file list.
@@ -164,7 +164,7 @@ Worker to page:
 ## 59. Measurement (PRD v3.0, delivery step 0)
 
 A scratch prototype of sections 53 and 55 (kept fields only, the v2.0 modules otherwise unchanged), a
-generated log of 500,000 messages (91.6 MB: orders, each with its acknowledgement and fill), headless Chromium,
+generated log of 500,000 messages (95.9 MB: orders, each with its acknowledgement and fill), headless Chromium,
 4 cores, 2026-12-02:
 
 | | in a worker | on the page itself |
