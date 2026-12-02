@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T21:30:26+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T21:43:40+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- block: FXL-65 · gatekeeper (fix 1)
+- decision applied D-20261202-16: approved test/static-checks.test.js at 247a115f729c for FXL-65 [commit 4b41affad745, 2026-12-02T20:42:36+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -91,7 +91,6 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 {'ticket': 'FXL-64', 'enabled': True, 'passed': 877, 'total': 900, 'regressions': ['test/acc-order-checks.test.js > 9,000 reports of one order are checked in under 1 second', 'test/acc-orders-page.test.js > on the page: the order pager moves the list only; a filter and Decode go back to its first page, a pick does not'], 'trusted_main': '1f47c5816180de17585727e4b85e46b1f08c3973'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-02 21:40 +0100: 5 calls, $5.37 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.9, utilization 0.99)
 - `seven_day`, resets 2026-12-04 19:00 +0100: 3 calls, $3.93 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.75, utilization 0.78)
 
 ## Profiles
