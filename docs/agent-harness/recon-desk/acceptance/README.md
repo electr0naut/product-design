@@ -23,6 +23,7 @@ Files for features not built yet fail; that is expected. A test that passed once
 | `test_acc_breaks.py` | RCD-9 | 16 |
 | `test_acc_openapi.py` | RCD-10 | 3 |
 
-Status 2026-12-01: 185 tests. A second agent built phase 1 from the design and tickets alone, without this
-folder; all 185 pass against that build (run twice, Python 3.12, in a throwaway container). Not yet run on
-Python 3.14 or on the VM.
+Status 2026-12-02: 184 tests (the table above; pytest collects the same). A second agent built phase 1 from
+the design and tickets alone, without this folder, and the suite passed against that build on Python 3.12 in
+a throwaway container. On the VM all 184 pass on the trusted main after RCD-10 (`runs/RCD-10.md`). An earlier
+version of this line said 185; that was a miscount, the suite then held 183. Not yet run on Python 3.14.
