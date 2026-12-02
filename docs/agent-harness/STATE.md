@@ -1,11 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-02T11:55:08+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T16:14:59+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-2: mutation rerun of RCD-9 on 706352bf4bb8..7137a02a3cc3: killed 203, survived 27, timeout 0, no tests 6. Raw report in the host records: none [commit a5e6a7c2a172, 2026-12-02T10:27:05+00:00, signature: by a listed key]
-- kit commit is now b0628756f1389b0e04563bc21659f5bedc1ab6ce
+- decision applied D-20261202-3: refreshed the fix-lens copies from 47c205ab749b: design sha256 047d3e0045b3, 58 hidden test files [commit 2087a7dd5174, 2026-12-02T15:13:31+00:00, signature: by a listed key]
+- decision applied D-20261202-4: loaded 1 ticket(s) from 47c205ab749b. FXL-61: triage t_66d8d3f7, gate t_b7c201af, triage waits on nothing [commit 2087a7dd5174, 2026-12-02T15:13:31+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -74,6 +74,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **RCD-9** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-10** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-6A** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
+- **FXL-61** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
