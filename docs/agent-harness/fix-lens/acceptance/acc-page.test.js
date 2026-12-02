@@ -54,9 +54,13 @@ test("no network, storage, logging or unsafe-markup API anywhere in src", () => 
     /\bconsole\s*\./, /innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /DOMParser/,
     /createContextualFragment/, /setHTMLUnsafe/, /srcdoc/, /\beval\s*\(/, /new\s+Function/,
   ];
+  // FXL-65: the one worker allowed is the page's own module worker, made in main.js (acc-filepage.test.js
+  // checks that there is exactly one). Any other worker stays banned.
+  const ownWorker = /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(['"])\.\/worker\.js\1\s*,\s*import\.meta\.url\s*\)\s*,\s*\{\s*type\s*:\s*(['"])module\2\s*,?\s*\}\s*\)/;
   for (const f of srcFiles()) {
-    const code = stripComments(readFileSync(f, "utf8"));
-    for (const re of banned) expect([f, re.test(code)]).toEqual([f, false]);
+    let code = stripComments(readFileSync(f, "utf8"));
+    if (f.replaceAll("\\", "/") === "src/main.js") code = code.replace(ownWorker, "");
+    for (const re of banned) expect([f, String(re), re.test(code)]).toEqual([f, String(re), false]);
   }
 });
 

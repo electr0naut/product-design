@@ -49,7 +49,8 @@ function read(text, sizes, limits) {
   results.push(reader.end());
   return { reader, results, candidates: results.flatMap((r) => r.candidates) };
 }
-const plain = (candidates) => candidates.map(({ line, ...rest }) => rest);
+// `column` comes with FXL-64 and is tested there
+const plain = (candidates) => candidates.map(({ line, column, ...rest }) => rest);
 
 function random(seed) {
   let s = seed >>> 0;
