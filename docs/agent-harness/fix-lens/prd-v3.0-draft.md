@@ -19,11 +19,33 @@ depend on either.
 | # | Question | Recommendation | Why |
 |---|---|---|---|
 | 1 | Does the tool stay a page that runs entirely in the browser? | Yes | The promise "nothing you paste is sent, stored or logged" is what the Risk Committee approved. A browser can read local files in pieces without uploading them. A companion program would need a new BRD basis, an installer and a security review |
-| 2 | How large a log? | 1,000,000 messages or 1,073,741,824 bytes of log text, over all the files opened together. Paste stays at 10,000 messages | It is the size a browser tab can plausibly hold. **Not measured yet:** the technical design starts with a measurement, as v1.3 did, and if the figure has to fall I come back before any ticket |
+| 2 | How large a log? | 1,000,000 messages or 1,073,741,824 bytes of log text, over all the files opened together. Paste stays at 10,000 messages | A day of a busy session fits in it. **Measured on 2026-12-02 (below): today's analysis does not fit a browser tab at that size,** so the limit is reachable only with the redesign of step 1. If the redesign cannot hold it, I come back before any ticket |
 | 3 | Which compressed files? | gzip (`.gz`) only | The browser decompresses gzip itself, so no library is added. zip, bzip2 and zstd would each bring third-party code into a page whose rule is to carry none |
 | 4 | PCAP captures in phase 3? | Yes, as the last step, for unencrypted TCP only | It is the largest single item of theme B and the only one with a binary format. Last means it can be dropped without touching the rest. An encrypted stream is named as such and not read |
 | 5 | A log's own timestamp that names no time zone | Shown as written, and not compared with FIX times until the technician names its zone | FIX times are UTC. Guessing the zone of a log line gives latencies that are wrong by whole hours and look precise |
 | 6 | Order of delivery | Files and size first (A), then input forms (B), then time (G), PCAP last | A changes how the page works inside; B and G both build on it. G needs the timestamps that B's forms bring |
+
+### The measurement behind decision 2
+
+The logic of v2.0 as landed (FXL-60), with the limit lifted in a scratch copy, under Node 22 on a 4-core
+machine. A generated log of orders, each with its acknowledgement and its fill, SOH-delimited:
+
+| messages | bytes | analysis | memory held by the result |
+|---:|---:|---:|---:|
+| 10,000 | 1,860,385 | 1.1 s | 56 MB |
+| 100,000 | 18,938,219 | 9.2 s | 557 MB |
+| 1,000,000 | 192,716,553 | 153 s | 5,572 MB |
+
+- **About 5.6 KB of memory per message,** thirty times the size of the log itself. A browser tab stops at
+  about 4,000 MB, so today's analysis reaches roughly 500,000 messages and no further.
+- **Time is close to linear** up to 100,000 messages (about 0.1 ms per message) and slower at a million,
+  where memory pressure adds to it.
+- So a million messages needs the result kept as the file's bytes and an index, with a message decoded only
+  when it is shown. That is step 1 of the delivery plan. The page figures (AC-110, AC-123) are still to be
+  measured in a real browser once step 1 has a design.
+- **The cheaper alternative:** a limit of 250,000 messages needs no such redesign of the analysis, only
+  reading off the main thread (about 25 s, 1,400 MB). I still recommend a million: rotated files of a whole
+  day are the case theme A exists for.
 
 ## What changes for the technician
 
@@ -253,7 +275,7 @@ written, and then its tickets, numbered from FXL-61 as they are written.
 
 | Step | Stories | Tickets (estimate) |
 | --- | --- | --- |
-| 0. Measurement at 100,000 and 1,000,000 messages (no ticket; reviewer's work) | decision 2 | 0 |
+| 0. Measurement in a real browser once step 1 is designed (no ticket; reviewer's work) | decision 2 | 0 |
 | 1. Reading files in pieces, off the main thread, with progress and Cancel | US-020 | 4 to 5 |
 | 2. Several files, rotation, gzip | US-021 | 3 to 4 |
 | 3. Search and paged lists | US-022 | 3 |
@@ -267,9 +289,9 @@ About 22 to 28 tickets. At the pace of phase 2 that is roughly two to three days
 
 ## Risks added
 
-- **Memory at the limit.** A million messages held as objects may not fit a browser tab. Mitigation: step 0
-  measures before anything is fixed; the design keeps the file's bytes and an index, not an object per
-  field, and the limit falls if the measurement says so.
+- **Memory at the limit.** A million messages held as objects do not fit a browser tab (measured: 5,572 MB).
+  Mitigation: the design keeps the file's bytes and an index, not an object per field; step 0 measures it in
+  a real browser, and the limit falls if that says so.
 - **The hidden tests assume a paste.** The acceptance suite calls the logic modules with one string.
   Mitigation: the reading in pieces is added beside the present entry point, which stays and keeps its
   tests.
