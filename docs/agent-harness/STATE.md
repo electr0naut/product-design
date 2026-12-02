@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-02T22:06:06+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T22:14:50+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-17: unblocked t_f5253e61 (FXL-65 · gatekeeper (fix 1)) [commit 158b2258d879, 2026-12-02T20:56:20+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-65
+- finished: FXL-65
+- holds now: accept FXL-65 (hidden regression after FXL-65)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -78,17 +80,17 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-63** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-64** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
-- **FXL-65** (open): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: ready, triage: done
+- **FXL-65** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-65 (hidden regression after FXL-65)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-64', 'enabled': True, 'passed': 877, 'total': 900, 'regressions': ['test/acc-order-checks.test.js > 9,000 reports of one order are checked in under 1 second', 'test/acc-orders-page.test.js > on the page: the order pager moves the list only; a filter and Decode go back to its first page, a pick does not'], 'trusted_main': '1f47c5816180de17585727e4b85e46b1f08c3973'}
+{'ticket': 'FXL-65', 'enabled': True, 'passed': 895, 'total': 900, 'regressions': ['test/acc-orders-page.test.js > the list is paged on its own: 200 orders a page, a pager after the table, and setOrderPage', 'test/acc-pager.test.js > main.js: choosing, changing and clearing a filter each go back to page 1', 'test/acc-performance.test.js > 10,000 messages padded to just under 10,485,760 bytes: analyse under 5 seconds', 'test/acc-pieces.test.js > a piece of the full size with 20,000 messages is framed in good time'], 'trusted_main': '247a115f729cd6f2a10a7922e04a96a88827cc69'}
 
 ## Claude's usage windows
 - `seven_day`, resets 2026-12-04 19:00 +0100: 7 calls, $8.16 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.75, utilization 0.82)
