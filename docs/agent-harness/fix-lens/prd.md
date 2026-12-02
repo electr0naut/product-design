@@ -5,7 +5,7 @@
 **Status:** v3.0 was approved by Ubay Gonzalez on 2026-12-02 ("approved"), with the six decisions of its draft taken as recommended. v2.0 is built (tickets FXL-1 to FXL-60); v3.0 is built step by step (see the delivery plan), and until a step's tickets land the page behaves as v2.0 for it. v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
 **BRD Status:** Approved by Risk Committee (2026-11-24). Refreshed on 2026-11-27 for the phased plan and the limits of v1.3; that refresh was approved by Ubay Gonzalez.
 
-> **Changes in v3.0 (phase 3):** the page opens log files as well as a paste: one file or several, plain or gzip, up to 1,000,000 messages or 1,073,741,824 bytes, with rotated files read as one log, search and paged lists (US-020 to US-022). More input forms are read: data fields by their length, lines with a logging prefix, FIX messages wrapped in JSON, and network captures (US-023 to US-026). Every time says which clock it comes from, and latency figures are given only where the clocks allow (US-027 to US-029). Three checks are added to the validation (AC-154 to AC-156). TR-002, TR-004, TR-005 and TR-006 change. The page still runs entirely in the browser and sends, stores and logs nothing.
+> **Changes in v3.0 (phase 3):** the page opens log files as well as a paste: one file or several, plain or gzip, up to 500,000 messages or 1,073,741,824 bytes, with rotated files read as one log, search and paged lists (US-020 to US-022). More input forms are read: data fields by their length, lines with a logging prefix, FIX messages wrapped in JSON, and network captures (US-023 to US-026). Every time says which clock it comes from, and latency figures are given only where the clocks allow (US-027 to US-029). Three checks are added to the validation (AC-154 to AC-156). TR-002, TR-004, TR-005 and TR-006 change. The page still runs entirely in the browser and sends, stores and logs nothing.
 >
 > **Corrected in v2.0 on 2026-11-30 (AC-081):** EndSeqNo `999999` means "to the latest" in FIX 4.2 and the versions before it, not in FIX 4.2 alone. Approved by Ubay Gonzalez on 2026-11-30 ("approved on all suggestions").
 >
@@ -31,7 +31,7 @@ FIX Lens is a static web application that lets FIX support and client onboarding
 - **Message structure:** repeating groups that the dictionary defines for the message type are read and shown as groups, nested groups included (US-012). Any other repeated tag is listed in order of appearance (AC-072).
 - **Input:** raw FIX logs pasted into a textarea, or opened as files (v3.0, US-020 to US-026). Fields may be separated by SOH, by `|`, or by the text `^A` or `<SOH>`, as terminals and log viewers show the SOH byte.
 - **Output:** a field-by-field decode with the findings of field-level validation, the sessions of the log, a session behaviour timeline, a summary of the log, a trading summary per symbol, filters, and a view of a single order, all viewable in the browser. The timeline and the decode are shown a page of messages at a time.
-- **Max log size:** for a paste, 10,485,760 bytes (UTF-8) or 10,000 messages; for files (v3.0), 1,073,741,824 bytes of log text or 1,000,000 messages over all the files opened together.
+- **Max log size:** for a paste, 10,485,760 bytes (UTF-8) or 10,000 messages; for files (v3.0), 1,073,741,824 bytes of log text or 500,000 messages over all the files opened together.
 - **Error handling:** malformed messages are rejected gracefully, with clear error messages.
 - **Data handling:** in-memory processing only. No retention, no logging, no caching.
 - **Delivery:** static web app (HTML/JS, no backend), served over HTTP or HTTPS. Opening the file from disk is not supported, and the page says so (AC-024).
@@ -420,7 +420,7 @@ Decisions taken with the approval of v2.0 (Ubay Gonzalez, 2026-11-28, as recomme
 Decisions taken with the approval of v3.0 (Ubay Gonzalez, 2026-12-02, as recommended in the draft):
 
 1. The tool stays a page that runs entirely in the browser.
-2. The limit for files is 1,000,000 messages or 1,073,741,824 bytes of log text, over all the files opened together. A paste stays at 10,000 messages. The analysis as built in v2.0 does not fit a browser tab at that size (measurement below), so the limit depends on the redesign of step 1; if the redesign cannot hold it, the limit comes back to Ubay before any ticket.
+2. The limit for files is 500,000 messages or 1,073,741,824 bytes of log text, over all the files opened together. A paste stays at 10,000 messages. The draft said 1,000,000 messages; the measurements below showed that it does not hold without rewriting the session and order analysis, and Ubay Gonzalez set 500,000 on 2026-12-02 ("go with the recommendation"). If a real browser disagrees with the measurements, the limit falls to 250,000 and comes back to Ubay first.
 3. Compressed files: gzip only.
 4. Network captures are in phase 3, as the last step, for unencrypted TCP only.
 5. A log time that names no time zone is shown as written and is not compared with FIX times until the technician names its zone.
@@ -441,12 +441,21 @@ machine. A generated log of orders, each with its acknowledgement and its fill, 
   about 4,000 MB, so today's analysis reaches roughly 500,000 messages and no further.
 - **Time is close to linear** up to 100,000 messages (about 0.1 ms per message) and slower at a million,
   where memory pressure adds to it.
-- So a million messages needs the result kept as the file's bytes and an index, with a message decoded only
-  when it is shown. That is step 1 of the delivery plan. The page figures (AC-110, AC-123) are still to be
-  measured in a real browser once step 1 has a design.
-- **The cheaper alternative:** a limit of 250,000 messages needs no such redesign of the analysis, only
-  reading off the main thread (about 25 s, 1,400 MB). I still recommend a million: rotated files of a whole
-  day are the case theme A exists for.
+
+A second measurement the same day, with only the fields the analysis needs kept for each message and the rest
+read again from the file when a message is shown (a scratch prototype, same machine, one thread):
+
+| messages | analysis | peak memory |
+|---:|---:|---:|
+| 250,000 | 26 s | about 900 MB |
+| 500,000 | 57 s | about 1,700 MB |
+| 1,000,000 | 131 s | about 3,500 MB |
+
+- A million messages sits at the ceiling of a browser tab and takes more than twice the 60 seconds of
+  AC-123. Holding it would mean rewriting the session and order analysis of v2.0.
+- 500,000 messages needs no such rewrite. Reading the files on several threads should shorten it further;
+  that is not measured.
+- The page figures (AC-110, AC-123) are still to be measured in a real browser once step 1 has a design.
 
 **Theme A: large logs and files**
 
@@ -460,7 +469,7 @@ machine. A generated log of orders, each with its acknowledgement and its fill, 
   with the limits of v2.0.
 - AC-107: A file is read inside the page. No part of it is sent anywhere or written to any browser storage;
   the privacy check of AC-098 covers files.
-- AC-108: The limit for files is 1,000,000 messages or 1,073,741,824 bytes of log text, counted over all the
+- AC-108: The limit for files is 500,000 messages or 1,073,741,824 bytes of log text, counted over all the
   files opened together and after decompression. A log over either limit is refused with the measured size,
   as AC-016 to AC-018 say for a paste, and the refusal comes as soon as the limit is passed, not at the end.
 - AC-109: While a log is read and analysed the page shows how far it is (bytes read of the total, and the
@@ -496,7 +505,7 @@ machine. A generated log of orders, each with its acknowledgement and its fill, 
 ### US-022: Find my way in a large log
 
 **As a** support technician
-**I want to** search a log of a million messages and move through its results a page at a time
+**I want to** search a log of half a million messages and move through its results a page at a time
 **So that** the answer I am after is not buried
 
 - AC-120: A search box finds messages by text in the raw message, by `tag=value`, and by message number. The
@@ -506,7 +515,7 @@ machine. A generated log of orders, each with its acknowledgement and its fill, 
 - AC-122: The list of orders can be sorted by first message, by last message and by state, and searched by
   any of its ids.
 - AC-123: TR-005 holds at the limit size, with these figures: the first page is on screen within 60 seconds
-  of opening a log of 1,000,000 messages; changing the page, a filter, the search or the selected order
+  of opening a log of 500,000 messages; changing the page, a filter, the search or the selected order
   redraws within 2 seconds. Both are confirmed or corrected by the measurement of decision 2 before approval
   of the technical design.
 
@@ -704,7 +713,7 @@ machine. A generated log of orders, each with its acknowledgement and its fill, 
 - **The page:** in a current desktop browser, the first page of a 10,000-message log is on screen within 3 seconds of pressing Decode, and changing the page, a filter or the selected order redraws within 1 second. This is measured in a real browser at acceptance.
 - **Baseline (2026-11-27, v1.2 with the limit lifted):** analysing 10,000 messages took 0.3 to 0.6 seconds and each view under 0.03 seconds on the logic modules; drawing all 10,000 messages at once took 11 seconds, which is why the page shows 200 at a time.
 - **v2.0:** every result of v2.0 on a log of 10,000 messages stays within the limits above; field-level validation and the quantity cross-checks together add no more than half a second to Decode on the reference machine.
-- **v3.0:** for a log of 1,000,000 messages opened as files, AC-110 and AC-123 hold. The figures at 10,000 messages stay as they are.
+- **v3.0:** for a log of 500,000 messages opened as files, AC-110 and AC-123 hold. The figures at 10,000 messages stay as they are.
 - **Limits:** logs up to the limits in Scope are handled without crashing. Larger logs are refused, as AC-016 to AC-018 describe.
 
 ### TR-006: Security
@@ -852,8 +861,8 @@ The test with real FIX logs and a deployment have not happened. Ubay started pha
 
 ### Risk 11: Memory at the Limit
 
-- **Risk:** A million messages held as objects do not fit a browser tab (measured: 5,572 MB).
-- **Mitigation:** the design keeps the file's bytes and an index, not an object per field; step 0 measures it in a real browser, and the limit falls if that says so.
+- **Risk:** Messages held as objects with every field fill a browser tab at about 500,000 messages (measured: 5,572 MB at a million).
+- **Mitigation:** the design keeps the file and, for each message, only the fields the analysis needs (measured: about 1,700 MB at 500,000 messages); step 0 measures it in a real browser, and the limit falls to 250,000 if that says so.
 
 ### Risk 12: The Hidden Tests Assume a Paste
 
@@ -885,5 +894,5 @@ The test with real FIX logs and a deployment have not happened. Ubay started pha
 - **PRD v1.4:** approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"). Scope approved by Ubay Gonzalez on 2026-11-27 ("as recommended", in answer to the recommendation to fix FL-01, FL-02, FL-03, FL-04, FL-05, FL-13 and FL-15 in phase 1).
 - **PRD v2.0:** approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), in answer to the draft of the same day with its six decisions recommended. The phasing (themes C, D and E in phase 2) he had agreed on 2026-11-27.
 - **PRD v2.0, theme F (US-019, step 3b):** approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"), in answer to the draft of the same day. He had asked for it the same day: "lets decouple the frontend from the backend from the best of our ability to plug other protocols formats of input and even stuff that isnt FIX so that we can reuse pieces for decoding and summarising orders history files".
-- **PRD v3.0:** approved by Ubay Gonzalez on 2026-12-02 ("approved"), in answer to the request of the same day to approve or correct the draft and its six decisions, each with a recommendation. The phasing (themes A, B and G in phase 3) he had agreed on 2026-11-27; he chose to continue with FIX Lens on 2026-12-02 ("1").
+- **PRD v3.0:** approved by Ubay Gonzalez on 2026-12-02 ("approved"), in answer to the request of the same day to approve or correct the draft and its six decisions, each with a recommendation. The phasing (themes A, B and G in phase 3) he had agreed on 2026-11-27; he chose to continue with FIX Lens on 2026-12-02 ("1"). The limit of 500,000 messages in place of 1,000,000 he set the same day ("go with the recommendation"), in answer to the measurements and the three limits offered, 500,000 recommended.
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.
