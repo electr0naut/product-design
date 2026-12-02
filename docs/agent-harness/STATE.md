@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T01:02:55+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T02:08:22+0100. Host-only copy: `state.json`.
 Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 
 ## What changed
-- finished: RCD-7
+- finished: RCD-8
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -69,8 +69,8 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 - **RCD-5** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-6** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-7** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-8** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
-- **RCD-9** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-8** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
+- **RCD-9** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 - **RCD-10** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-6A** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 
@@ -84,7 +84,7 @@ Kit: `eb23f5a13ea07f0a69472670af3b6306216df31a`
 {'ticket': 'RCD-6A', 'enabled': True, 'passed': 148, 'total': 184, 'regressions': [], 'trusted_main': '46a2228e923491eaf532af0dde41d6d240095d71'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-02 01:40 +0100: 6 calls, $3.86 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
+- `five_hour`, resets 2026-12-02 06:40 +0100: 1 calls, $0.12 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
