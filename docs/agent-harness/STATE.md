@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-02T09:58:36+0100. Host-only copy: `state.json`.
-Kit: `8ac9a702bcae84df6e1fbc6b070615dfad601ada`
+Written by the runner at 2026-12-02T11:55:08+0100. Host-only copy: `state.json`.
+Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- kit commit is now 8ac9a702bcae84df6e1fbc6b070615dfad601ada
+- decision applied D-20261202-2: mutation rerun of RCD-9 on 706352bf4bb8..7137a02a3cc3: killed 203, survived 27, timeout 0, no tests 6. Raw report in the host records: none [commit a5e6a7c2a172, 2026-12-02T10:27:05+00:00, signature: by a listed key]
+- kit commit is now b0628756f1389b0e04563bc21659f5bedc1ab6ce
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
