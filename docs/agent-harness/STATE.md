@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T16:41:30+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T16:55:08+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- block: FXL-61 · reviewer
+- decision applied D-20261202-5: unblocked t_5ad2eaf4 (FXL-61 · reviewer) [commit ba9abcfbe9e8, 2026-12-02T15:44:25+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -73,10 +73,10 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **RCD-9** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-10** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-6A** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-61** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
+- **FXL-61** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: ready, triage: done
 
 ## Blocks
-- FXL-61 · reviewer (`t_5ad2eaf4`), head `0858beee45c41373c2b67c56383234dc47c2d0dc`: reviewer runner failed: Command '['docker', 'exec', '-u', 'hermes', 'hermes', 'hermes', '-p', 'reviewer', 'chat', '-q', 'Review this diff against the acceptance criteria.\n\nAC0: `checkMessage` with `{ bytes: true }` on `8=FIX.4.4|9=16|35=0|34=1|58=é|10=<sum>|`, the sum made for UTF-8, gives `Message 1: BodyLength (9) says 16, actual 15 at position 11`; without the option it gives `null` as before
+- none
 
 ## Holds
 - none
@@ -85,7 +85,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 {'ticket': 'RCD-6A', 'enabled': True, 'passed': 148, 'total': 184, 'regressions': [], 'trusted_main': '46a2228e923491eaf532af0dde41d6d240095d71'}
 
 ## Claude's usage windows
-- none open (as far as the review calls say)
+- `five_hour`, resets 2026-12-02 21:40 +0100: 1 calls, $1.14 so far; last answer `allowed` (isUsingOverage False, overageDisabledReason org_level_disabled, overageStatus rejected)
 
 ## Profiles
 | profile | default | fallbacks |
