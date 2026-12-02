@@ -1,0 +1,251 @@
+diff --git a/src/harness/decisions.py b/src/harness/decisions.py
+index 44a3e41..a1c79c4 100644
+--- a/src/harness/decisions.py
++++ b/src/harness/decisions.py
+@@ -62,6 +62,8 @@ ACTIONS: dict[str, tuple[str, ...]] = {
+     "rerun_mutation": (),  # D25
+     "refresh_cards": (),
+ }
++# D31: `before` puts a load in front of a ticket that waits in the queue, instead of at its end
++OPTIONAL = {"load_tickets": ("before",)}
+ LISTS = ("files", "tests", "tickets")  # the fields that are lists of strings
+ MAX_LINE = 400
+ LONG_LINE = {"load_tickets": 3000}  # its result names cards for every ticket
+@@ -179,7 +181,7 @@ def parse(text: str, decision_id: str) -> dict:
+     if missing:
+         raise HarnessError(f"missing field(s): {', '.join(missing)}")
+     # optional: the repository the decision is about, when it is not [decisions] work_repo
+-    extra = sorted(set(d) - set(need) - {"repo"})
++    extra = sorted(set(d) - set(need) - {"repo", *OPTIONAL.get(action, ())})
+     if extra:
+         raise HarnessError(f"unexpected field(s) for {action}: {', '.join(extra)[:80]}")
+     for f in need:
+@@ -188,6 +190,10 @@ def parse(text: str, decision_id: str) -> dict:
+     if d["id"] != decision_id:
+         raise HarnessError(f"id {d['id'][:40]!r} does not match the file name")
+     keys.check_key(d["key"])
++    if "before" in d:
++        if not isinstance(d["before"], str):
++            raise HarnessError("before must be a ticket key")
++        keys.check_key(d["before"], "ticket key")
+     if "repo" in d and not (isinstance(d["repo"], str) and REPO_RE.fullmatch(d["repo"])):
+         raise HarnessError("repo must be the name of a configured repository")
+     if "card" in d and not CARD_RE.fullmatch(d["card"]):
+@@ -340,15 +346,60 @@ class Applier:
+             out.append(ticket)
+         return out
+ 
++    def _open_parents(self, card: dict, cards: list[dict], prefix: str) -> list[dict]:
++        """The parents of `card` that are not done and whose title starts with `prefix`."""
++        parents = json.loads(self.kanban(["show", card["id"], "--json"])).get("parents", [])
++        return [
++            c
++            for c in cards
++            if c["id"] in parents
++            and c.get("status") != "done"
++            and str(c.get("title", "")).startswith(prefix)
++        ]
++
++    def _load_place(self, d: dict, gated: bool) -> tuple[dict | None, list[str] | None]:
++        """Where the load goes. With `before`: that ticket's triage card, which must not have
++        started, and the open gates it waits on, which the load's first ticket waits on in its
++        place. Without: the end of the queue, refused when the newest open ticket is not the end
++        (a load was put in front of another), since the load would then start out of turn."""
++        cards = _cards(self.kanban)
++        if "before" in d:
++            triage = _one(cards, f"{d['before']} · triage")
++            if triage is None:
++                raise HarnessError(f"{d['before']} has no triage card on the board")
++            if triage.get("status") != "todo":
++                raise HarnessError(
++                    f"nothing can be loaded before {d['before']}: its triage is "
++                    f"{triage.get('status')}, not todo (hold the ticket first)"
++                )
++            return triage, [c["id"] for c in self._open_parents(triage, cards, "accept ")]
++        if gated:
++            last = pipeline.open_gate(self.s.work_repo, {c["id"]: c for c in cards}, self.root)
++            for c in cards:
++                title = str(c.get("title", ""))
++                if last and title.endswith(" · triage") and c.get("status") == "todo":
++                    if any(g["id"] == last for g in self._open_parents(c, cards, "accept ")):
++                        raise HarnessError(
++                            f"the newest open ticket is not the last in the queue: "
++                            f"{title.split(' · ')[0]} waits on it. Name `before`, or load when "
++                            "that ticket has landed"
++                        )
++        return None, None
++
+     def _load_tickets(self, d: dict) -> str:
+         tickets = self._read_tickets(d)
+         repo = self.kit / "work" / self.s.work_repo
+         before = len(pipeline.read_registry(self.root))
++        gated = bool(self.cfg.get("pipeline", {}).get("enabled", False))
++        ahead_of, first_waits = self._load_place(d, gated)
+         try:
+             cards = loader.load(
+                 tickets, self.kanban, repo, self.kit, trusted_root=self.root,
+-                gate=bool(self.cfg.get("pipeline", {}).get("enabled", False)), as_given=True,
++                gate=gated, as_given=True, first_waits=first_waits,
+             )  # fmt: skip
++            if ahead_of:
++                last = cards[tickets[-1].key]
++                self.kanban(["link", last.get("accept", last["scribe"]), ahead_of["id"]])
+         except (HarnessError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+             done = [e["key"] for e in pipeline.read_registry(self.root)[before:]]
+             raise HarnessError(
+@@ -370,6 +421,8 @@ class Applier:
+                 f"{t.key}: triage {ids['triage']}{gate}, triage waits on "
+                 f"{', '.join(waits) or 'nothing'}"
+             )
++        if ahead_of:
++            out.append(f"{d['before']} now waits on {tickets[-1].key}")
+         return f"loaded {len(tickets)} ticket(s) from {d['commit'][:12]}. " + ". ".join(out)
+ 
+     def _rerun_mutation(self, d: dict) -> str:
+diff --git a/src/harness/loader.py b/src/harness/loader.py
+index 305b899..e8c95a9 100644
+--- a/src/harness/loader.py
++++ b/src/harness/loader.py
+@@ -244,6 +244,7 @@ def load(
+     hold: str | None = None,
+     gate: bool = False,
+     as_given: bool = False,
++    first_waits: list[str] | None = None,
+ ) -> dict[str, dict[str, str]]:
+     """Create the cards. Returns {KEY: {"ticket": id, "triage": id, ..., "scribe": id}}.
+ 
+@@ -258,6 +259,9 @@ def load(
+     scribe. Whatever follows a ticket waits on that card, which only the runner completes, after the
+     hidden suite has run. The first ticket of a load also waits on the last open gate of the
+     repository, so a new load never starts beside an unfinished ticket.
++
++    `first_waits` (D31) replaces that last open gate: the cards the first ticket waits on when the
++    load goes in front of a ticket that is already in the queue.
+     """
+     cards: dict[str, dict[str, str]] = {}
+     cdir = kit / "work" / "cards"
+@@ -278,9 +282,12 @@ def load(
+         (cdir / "hold.md").write_text(f"Hold: {hold}\nComplete this card to let the queue start.\n")
+         prev_scribe = create_card(kanban, f"HOLD: {hold}", cdir / "hold.md", f"hold:{hold}")
+         cards["_hold"] = {"hold": prev_scribe}
+-    before: str | None = None  # an earlier load's open gate, for this load's first ticket
+-    if gate and not dry_run:
+-        before = pipeline.open_gate(repo.name, pipeline.board(kanban), trusted_root)
++    before: list[str] = []  # what an earlier load leaves for this load's first ticket to wait on
++    if first_waits is not None:
++        before = list(first_waits)
++    elif gate and not dry_run:
++        last = pipeline.open_gate(repo.name, pipeline.board(kanban), trusted_root)
++        before = [last] if last else []
+     for t in sequence():  # a blocker may already be on the board
+         tdir = cdir / t.key
+         ids: dict[str, str] = {}
+@@ -304,7 +311,7 @@ def load(
+             parents = [prev]
+             if stage == "triage":
+                 parents += [dep_scribe(kanban, cards, d) for d in t.blocked_by]
+-                for wait in (prev_scribe, before):
++                for wait in (prev_scribe, *before):
+                     if wait and wait not in parents:
+                         parents.append(wait)
+             ids[stage] = create_card(
+@@ -330,7 +337,7 @@ def load(
+             )
+             pipeline.register(t.key, repo.name, ids, trusted_root)  # host-only
+         cards[t.key] = ids
+-        before = None
++        before = []
+         prev_scribe = ids["accept"] if gate else ids["scribe"]
+     return cards
+ 
+diff --git a/tests/test_d25.py b/tests/test_d25.py
+index 07e70c2..859d49d 100644
+--- a/tests/test_d25.py
++++ b/tests/test_d25.py
+@@ -104,6 +104,86 @@ def test_the_list_order_is_kept_and_a_later_load_waits_on_the_open_gate(p):
+     assert "triage waits on accept FXL-14" in second
+ 
+ 
++def queue_of_three(p):
++    """FXL-14 landed; FXL-15 is held and FXL-16 waits behind it."""
++    commit = p.tickets(
++        FXL_14=ticket("FXL-14"), FXL_15=ticket("FXL-15"), FXL_16=ticket("FXL-16", ["FXL-15"])
++    )
++    p.decide("load_tickets", tickets=["FXL-14", "FXL-15", "FXL-16"], commit=commit)
++    p.decide("hold", key="FXL-15")
++    p.run()
++    for stage in ("triage", "planner", "implementer", "gatekeeper", "reviewer", "scribe"):
++        p.board(["complete", p.board.find(f"FXL-14 · {stage}")["id"]])
++    p.board(["complete", p.board.find("accept FXL-14")["id"]])
++
++
++def test_a_load_before_a_waiting_ticket_runs_ahead_of_it(p):
++    # RCD-6A on 2026-12-01: a fix ticket loaded at the end waited on the last ticket, which
++    # waited on a held one, which waited on the fix
++    queue_of_three(p)
++    commit = p.tickets(FXL_14A=ticket("FXL-14A", ["FXL-14"]))
++    p.decide("load_tickets", tickets=["FXL-14A"], commit=commit, before="FXL-15")
++    line = p.run()[-1]
++    assert "FXL-14A: triage" in line and "FXL-15 now waits on FXL-14A" in line, line
++    assert "accept FXL-16" not in line
++    new, old = p.board.find("FXL-14A · triage"), p.board.find("FXL-15 · triage")
++    assert p.board.find("accept FXL-16")["id"] not in new["parents"]
++    assert p.board.find("accept FXL-14A")["id"] in old["parents"]
++    assert p.board.status("FXL-14A · triage") == "ready"
++    assert p.board.status("FXL-15 · triage") == "todo"
++
++
++def test_a_load_before_a_ticket_waits_on_what_that_ticket_waits_on(p):
++    commit = p.tickets(FXL_14=ticket("FXL-14"), FXL_15=ticket("FXL-15"))
++    p.decide("load_tickets", tickets=["FXL-14", "FXL-15"], commit=commit)
++    p.run()
++    commit = p.tickets(FXL_14A=ticket("FXL-14A"), FXL_14B=ticket("FXL-14B"))
++    p.decide("load_tickets", tickets=["FXL-14A", "FXL-14B"], commit=commit, before="FXL-15")
++    line = p.run()[-1]
++    gate = {k: p.board.find(f"accept {k}")["id"] for k in ("FXL-14", "FXL-14A", "FXL-14B")}
++    assert gate["FXL-14"] in p.board.find("FXL-14A · triage")["parents"], line
++    assert gate["FXL-14A"] in p.board.find("FXL-14B · triage")["parents"]
++    assert gate["FXL-14B"] in p.board.find("FXL-15 · triage")["parents"]
++    assert p.board.status("FXL-14A · triage") == "todo"
++
++
++@pytest.mark.parametrize(
++    ("before", "said"),
++    [("FXL-14", "its triage is done, not todo"), ("FXL-99", "FXL-99 has no triage card")],
++)
++def test_a_load_before_a_ticket_that_started_or_is_unknown_loads_nothing(p, before, said):
++    queue_of_three(p)
++    commit = p.tickets(FXL_14A=ticket("FXL-14A"))
++    p.decide("load_tickets", tickets=["FXL-14A"], commit=commit, before=before)
++    line = p.run()[-1]
++    assert line.startswith("rejected") and said in line, line
++    assert "FXL-14A · triage" not in titles(p.board)
++
++
++def test_a_load_at_the_end_is_refused_while_an_inserted_ticket_is_open(p):
++    queue_of_three(p)
++    commit = p.tickets(FXL_14A=ticket("FXL-14A"), FXL_17=ticket("FXL-17"))
++    p.decide("load_tickets", tickets=["FXL-14A"], commit=commit, before="FXL-15")
++    p.decide("load_tickets", tickets=["FXL-17"], commit=commit)
++    first, second = p.run()[-2:]
++    assert first.startswith("applied"), first
++    assert second.startswith("rejected") and "FXL-15 waits on it" in second, second
++    assert "FXL-17 · triage" not in titles(p.board)
++
++
++def test_before_is_a_ticket_key_and_only_a_load_takes_it():
++    base = {"id": "D-20261127-1", "key": "FXL-14", "reason": "r"}
++    load = {"action": "load_tickets", "tickets": ["FXL-14"], "commit": "7" * 40}
++    assert decisions.parse(json.dumps(base | load | {"before": "FXL-15"}), base["id"])
++    for extra in (
++        load | {"before": "not a key"},
++        load | {"before": 7},
++        {"action": "hold", "before": "FXL-15"},
++    ):
++        with pytest.raises(decisions.HarnessError):
++            decisions.parse(json.dumps(base | extra), base["id"])
++
++
+ def test_the_files_come_from_the_named_commit(p):
+     old = p.tickets(FXL_14=ticket("FXL-14"))
+     p.tickets(FXL_14=ticket("FXL-14").replace("title FXL-14", "changed later"))
