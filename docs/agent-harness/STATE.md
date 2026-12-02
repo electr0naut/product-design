@@ -1,12 +1,13 @@
 # Harness state
 
-Written by the runner at 2026-12-02T20:52:12+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T20:58:39+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- hold: hidden regression after FXL-64
-- finished: FXL-64
-- holds now: accept FXL-64 (hidden regression after FXL-64)
+- decision applied D-20261202-13: refreshed the fix-lens copies from 5f5fc3466592: design sha256 047d3e0045b3, 64 hidden test files [commit fb0d25254024, 2026-12-02T19:57:35+00:00, signature: by a listed key]
+- decision applied D-20261202-14: released accept FXL-64 (t_9e068275), held after a hidden regression [commit fb0d25254024, 2026-12-02T19:57:35+00:00, signature: by a listed key]
+- decision applied D-20261202-15: loaded 1 ticket(s) from 5f5fc3466592. FXL-65: triage t_397b38dc, gate t_fc15cebb, triage waits on accept FXL-64 [commit fb0d25254024, 2026-12-02T19:57:35+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -80,12 +81,13 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-63** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-64** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
+- **FXL-65** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
 
 ## Holds
-- accept FXL-64 (hidden regression after FXL-64)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-64', 'enabled': True, 'passed': 877, 'total': 900, 'regressions': ['test/acc-order-checks.test.js > 9,000 reports of one order are checked in under 1 second', 'test/acc-orders-page.test.js > on the page: the order pager moves the list only; a filter and Decode go back to its first page, a pick does not'], 'trusted_main': '1f47c5816180de17585727e4b85e46b1f08c3973'}
