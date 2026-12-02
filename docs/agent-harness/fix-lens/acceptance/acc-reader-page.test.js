@@ -3,7 +3,7 @@
 // design v2.0 sections 34, 35 and 38). The readings are written by hand, as a reader that is not FIX would give them:
 // their fields have no tag unless a test says so. Every figure was worked by hand. Runs from the repo root.
 import { test, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { analyse } from "../src/analyse.js";
 import { filterOptions, applyFilters } from "../src/filters.js";
 import { pageLabel } from "../src/paging.js";
@@ -234,7 +234,8 @@ test("the page line names the records with the reader's noun", () => {
   expect(pageLabel({ from: 1, to: 200, total: 450 }, false)).toBe("Messages 1 to 200 of 450");
 });
 
-const CORE = ["orders", "summary", "filters", "paging", "render", "main"];
+// FXL-62 splits the view from the drawing: `present` is part of the page's layer once it is there.
+const CORE = ["orders", "summary", "filters", "paging", "render", "main"].concat(existsSync("src/present.js") ? ["present"] : []);
 const source = (name) => readFileSync(`src/${name}.js`, "utf8");
 const imports = (text) => [...text.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)].map((m) => m[1]);
 
@@ -249,7 +250,7 @@ test("the layers: orders, summary, filters, paging and the page look up no FIX f
 });
 
 test("the layers: orders, summary, filters, paging and the page import no module that knows FIX", () => {
-  const allowed = new Set(["./limits.js", "./orders.js", "./summary.js", "./filters.js", "./paging.js", "./analyse.js", "./render.js", "./decimal.js"]);
+  const allowed = new Set(["./limits.js", "./orders.js", "./summary.js", "./filters.js", "./paging.js", "./analyse.js", "./render.js", "./decimal.js", "./present.js"]);
   for (const name of CORE) expect([name, imports(source(name)).filter((path) => !allowed.has(path))]).toEqual([name, []]);
   // the decimal module is the core's own: it imports nothing, so no FIX module comes in through it
   expect(imports(source("decimal"))).toEqual([]);

@@ -490,3 +490,17 @@ sizes), numbers, offsets, lines, the carriage return at the end of a piece, ever
 with `bytes: true`, and both limits. No other file changed. The suite is 823 tests in 58 files. On the
 reference build of FXL-61 all 823 pass (the tests caught a mistake in the first reference: a window of one
 carriage return was cut); on the landed build of FXL-60 the new file cannot load and the other 797 pass.
+
+FXL-62 (phase 3, the view split from the drawing): two new files. `acc-present.test.js` (9 tests, with a
+page): for a rich log, every view, each filter value, both session rules, pages of messages and of orders,
+an export, a log over the limit and empty pastes, the page drawn from a `structuredClone` of what `present`
+gave is the page `render` draws, and its controls call the same handlers. `acc-present-data.test.js` (6
+tests, **without a page on purpose**): `present` runs with no `document`, gives plain data, changes nothing,
+and gives one page whatever the size of the log. One test changed, not renamed: in
+`acc-reader-page.test.js`, "the layers ... import no module that knows FIX" now allows `./present.js`, and
+both layer tests read `src/present.js` too once it exists; they pass before and after. That the page did not
+change is checked by every other page file, which call `render` as before. The suite is 838 tests in 60
+files. On the reference build (FXL-61 and FXL-62) all 838 pass; on the reference build of FXL-61 the two
+new files cannot load and the other 823 pass. Tried on the reference: the labels of the whole log added to
+what `present` gives (the size test fails), a `Set` added (the plain-data tests fail).
+**These copies are refreshed only after FXL-61 has landed.**
