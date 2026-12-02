@@ -1,0 +1,1046 @@
+From 83a21df27e65da0a485a22b110a097211b86a3cc Mon Sep 17 00:00:00 2001
+From: harness <harness@local>
+Date: Wed, 2 Dec 2026 01:15:52 +0100
+Subject: [PATCH 1/2] RCD-8: the worker, the days, and a health check that
+ knows the worker
+
+---
+ src/recondesk/api/days.py   | 167 +++++++++++++++++++++++
+ src/recondesk/api/health.py |  20 ++-
+ src/recondesk/api/loads.py  |   8 +-
+ src/recondesk/app.py        |  20 ++-
+ src/recondesk/worker.py     |  85 ++++++++++++
+ tests/test_days.py          | 263 ++++++++++++++++++++++++++++++++++++
+ tests/test_health.py        |  47 ++++++-
+ tests/test_worker.py        | 159 ++++++++++++++++++++++
+ 8 files changed, 760 insertions(+), 9 deletions(-)
+ create mode 100644 src/recondesk/api/days.py
+ create mode 100644 src/recondesk/worker.py
+ create mode 100644 tests/test_days.py
+ create mode 100644 tests/test_worker.py
+
+diff --git a/src/recondesk/api/days.py b/src/recondesk/api/days.py
+new file mode 100644
+index 0000000..b73a2e6
+--- /dev/null
++++ b/src/recondesk/api/days.py
+@@ -0,0 +1,167 @@
++"""``GET /api/v1/days`` and ``GET /api/v1/days/{broker}/{trade_date}`` (sections 8, 10)."""
++
++from __future__ import annotations
++
++from datetime import date
++from typing import Any
++
++from fastapi import APIRouter, Depends, Request
++
++from recondesk import db, values
++from recondesk.api import paging
++from recondesk.auth import authenticate
++from recondesk.csvfile import BROKER
++from recondesk.errors import NOT_FOUND, PARAMETER_INVALID, ApiError
++
++router = APIRouter()
++
++#: The break types a day always counts, whatever breaks it holds.
++BREAK_TYPES = ("MISSING_INTERNAL", "MISSING_BROKER", "MISMATCH")
++
++#: The columns read from ``days``, in the order of the answer's fields.
++COLUMNS = "broker, trade_date, requested_seq, matched_seq, last_matched_at"
++
++#: The order the design states: trade date descending, then broker.
++ORDER = " ORDER BY trade_date DESC, broker ASC LIMIT %s OFFSET %s"
++
++
++@router.get("/api/v1/days")
++def list_days(
++    request: Request,
++    broker: str | None = None,
++    page: str | None = None,
++    page_size: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Days, newest trade date first then broker; the broker filter and paging apply."""
++    broker_value = None if broker is None else _broker(broker)
++    page_number = paging.parse_page(page)
++    size = paging.parse_page_size(page_size)
++    offset, limit = paging.slice_for(page_number, size)
++    return _read_days(
++        request.app.state.settings.database_url,
++        broker_value,
++        page_number,
++        size,
++        offset,
++        limit,
++    )
++
++
++@router.get("/api/v1/days/{broker}/{trade_date}")
++def get_day(
++    request: Request,
++    broker: str,
++    trade_date: str,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """One day with its counts, or 404 ``NOT_FOUND``."""
++    day = _read_day(
++        request.app.state.settings.database_url, _broker(broker), _trade_date(trade_date)
++    )
++    if day is None:
++        raise ApiError(404, NOT_FOUND, "Not found.")
++    return day
++
++
++def _broker(raw: str) -> str:
++    """The broker a path segment or filter writes, or the 422 naming ``broker``."""
++    if BROKER.fullmatch(raw) is None:
++        raise _invalid("broker", "broker must be 1 to 16 uppercase letters, digits or underscores.")
++    return raw
++
++
++def _trade_date(raw: str) -> date:
++    """The trade date a path segment writes, or the 422 naming ``trade_date``."""
++    parsed = values.parse_date(raw)
++    if parsed is None:
++        raise _invalid("trade_date", "trade_date must be a date, YYYY-MM-DD.")
++    return parsed
++
++
++def _invalid(parameter: str, message: str) -> ApiError:
++    """The 422 a value outside its format answers with."""
++    return ApiError(422, PARAMETER_INVALID, message, details={"parameter": parameter})
++
++
++def _read_days(
++    database_url: str,
++    broker: str | None,
++    page: int,
++    page_size: int,
++    offset: int,
++    limit: int,
++) -> dict[str, Any]:
++    """One page of the days, on a connection of this request's own."""
++    where = "" if broker is None else " WHERE broker = %s"
++    params: tuple[Any, ...] = () if broker is None else (broker,)
++    # Only a whole, fixed fragment is joined here; every value travels as a parameter.
++    with db.connect(database_url) as conn:
++        total = conn.execute(f"SELECT count(*) FROM days{where}", params).fetchone()[0]
++        rows = conn.execute(
++            f"SELECT {COLUMNS} FROM days{where}{ORDER}", (*params, limit, offset)
++        ).fetchall()
++        items = [_day_item(conn, row) for row in rows]
++    return paging.answer(items, int(total), page, page_size)
++
++
++def _read_day(database_url: str, broker: str, trade_date: date) -> dict[str, Any] | None:
++    """The day with this key and its counts, or None."""
++    with db.connect(database_url) as conn:
++        row = conn.execute(
++            f"SELECT {COLUMNS} FROM days WHERE broker = %s AND trade_date = %s",
++            (broker, trade_date),
++        ).fetchone()
++        return None if row is None else _day_item(conn, row)
++
++
++def _day_item(conn: Any, row: tuple[Any, ...]) -> dict[str, Any]:
++    """One day, with its counts, as the design writes it."""
++    broker, trade_date, requested_seq, matched_seq, last_matched_at = row
++    return {
++        "broker": broker,
++        "trade_date": values.write_date(trade_date),
++        "matching": int(requested_seq) > int(matched_seq),
++        "last_matched_at": (
++            None if last_matched_at is None else values.write_time(last_matched_at)
++        ),
++        "counts": _counts(conn, broker, trade_date),
++    }
++
++
++def _counts(conn: Any, broker: str, trade_date: date) -> dict[str, Any]:
++    """The day's counts: the executions stored now and the breaks the last match left."""
++    sources = dict(
++        conn.execute(
++            "SELECT source, count(*) FROM executions"
++            " WHERE broker = %s AND trade_date = %s GROUP BY source",
++            (broker, trade_date),
++        ).fetchall()
++    )
++    # A key in both sources with no open break is what the last match agreed on;
++    # the breaks are read as they stand, never worked out again here.
++    agree = conn.execute(
++        "SELECT count(*) FROM ("
++        " SELECT exec_id FROM executions"
++        " WHERE source = 'broker' AND broker = %s AND trade_date = %s"
++        " INTERSECT"
++        " SELECT exec_id FROM executions"
++        " WHERE source = 'internal' AND broker = %s AND trade_date = %s"
++        ") AS paired WHERE NOT EXISTS ("
++        " SELECT 1 FROM breaks WHERE breaks.broker = %s AND breaks.trade_date = %s"
++        " AND breaks.exec_id = paired.exec_id AND breaks.state = 'OPEN')",
++        (broker, trade_date, broker, trade_date, broker, trade_date),
++    ).fetchone()[0]
++    open_breaks: dict[str, int] = {break_type: 0 for break_type in BREAK_TYPES}
++    for break_type, count in conn.execute(
++        "SELECT type, count(*) FROM breaks"
++        " WHERE broker = %s AND trade_date = %s AND state = 'OPEN' GROUP BY type",
++        (broker, trade_date),
++    ).fetchall():
++        open_breaks[break_type] = int(count)
++    return {
++        "broker": int(sources.get("broker", 0)),
++        "internal": int(sources.get("internal", 0)),
++        "agree": int(agree),
++        "open_breaks": open_breaks,
++    }
+diff --git a/src/recondesk/api/health.py b/src/recondesk/api/health.py
+index 5868c34..bf153fc 100644
+--- a/src/recondesk/api/health.py
++++ b/src/recondesk/api/health.py
+@@ -2,6 +2,8 @@
+ 
+ from __future__ import annotations
+ 
++from typing import Any
++
+ import psycopg
+ from fastapi import APIRouter, Request, Response
+ 
+@@ -12,18 +14,28 @@ router = APIRouter()
+ 
+ @router.get("/health")
+ def health(request: Request, response: Response) -> dict[str, object]:
+-    """Answer whether the database answers; no credentials are needed."""
++    """Answer whether the database answers and the worker is alive; no credentials needed."""
+     settings = request.app.state.settings
+     database = _database_reachable(settings.database_url)
+-    if not database:
++    worker = _worker_alive(request.app)
++    healthy = database and worker
++    if not healthy:
+         response.status_code = 503
+     return {
+-        "status": "ok" if database else "degraded",
++        "status": "ok" if healthy else "degraded",
+         "database": database,
+-        "worker": True,
++        "worker": worker,
+     }
+ 
+ 
++def _worker_alive(app: Any) -> bool:
++    """Whether the worker counts as well; a service without one always does."""
++    if not app.state.settings.worker_enabled:
++        return True
++    worker = getattr(app.state, "worker", None)
++    return worker is not None and worker.alive()
++
++
+ def _database_reachable(database_url: str) -> bool:
+     try:
+         with db.connect(database_url) as conn:
+diff --git a/src/recondesk/api/loads.py b/src/recondesk/api/loads.py
+index 2f613b4..3f94421 100644
+--- a/src/recondesk/api/loads.py
++++ b/src/recondesk/api/loads.py
+@@ -44,9 +44,15 @@ async def create_load(
+     # refused file is ever stored, not even a load (section 6, step 3).
+     result = csvfile.read(await _body(request))
+     settings = request.app.state.settings
+-    return await run_in_threadpool(
++    answer = await run_in_threadpool(
+         _store, settings.database_url, source, filename, account, result
+     )
++    # _store's transaction has committed, so a pass the worker runs now sees
++    # the new executions; with no worker enabled there is nothing to wake.
++    worker = getattr(request.app.state, "worker", None)
++    if worker is not None:
++        worker.wake()
++    return answer
+ 
+ 
+ async def _body(request: Request) -> bytes:
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index 41e3aeb..049700a 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.types import ASGIApp, Receive, Scope, Send
+ 
+ from recondesk import migrate
+-from recondesk.api import executions, health, loads, whoami
++from recondesk.api import days, executions, health, loads, whoami
+ from recondesk.auth import CHALLENGE, VIEWER, authenticate
+ from recondesk.errors import (
+     FORBIDDEN,
+@@ -26,6 +26,7 @@ from recondesk.errors import (
+     error_response,
+ )
+ from recondesk.settings import Settings
++from recondesk.worker import Worker
+ 
+ #: The methods a viewer may use; every other method under ``/api/`` is 403 (section 9).
+ READ_METHODS = frozenset({"GET", "HEAD"})
+@@ -102,15 +103,27 @@ def _first_parameter(exc: RequestValidationError) -> str:
+ 
+ 
+ def create_app(settings: Settings) -> FastAPI:
+-    """Build the app. Starting it applies the pending migrations; no worker yet."""
++    """Build the app. Starting it applies the migrations, then the worker."""
+ 
+     @asynccontextmanager
+     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
++        # The schema must exist before the first pass runs.
+         migrate.upgrade(settings.database_url)
+-        yield
++        worker: Worker | None = None
++        if settings.worker_enabled:
++            worker = Worker(settings)
++            worker.start()
++        app.state.worker = worker
++        try:
++            yield
++        finally:
++            if worker is not None:
++                worker.stop()
+ 
+     app = FastAPI(title="Recon Desk", lifespan=lifespan)
+     app.state.settings = settings
++    # Replaced by the lifespan with a running Worker when one is enabled.
++    app.state.worker = None
+ 
+     @app.exception_handler(ApiError)
+     async def api_error(request: Request, exc: ApiError) -> JSONResponse:
+@@ -143,6 +156,7 @@ def create_app(settings: Settings) -> FastAPI:
+     app.include_router(whoami.router)
+     app.include_router(loads.router)
+     app.include_router(executions.router)
++    app.include_router(days.router)
+     # Every registered path but the health check takes an account, the framework's own
+     # documentation routes included, so none of them answers an anonymous request.
+     app.state.account_paths = frozenset(
+diff --git a/src/recondesk/worker.py b/src/recondesk/worker.py
+new file mode 100644
+index 0000000..1e6de2d
+--- /dev/null
++++ b/src/recondesk/worker.py
+@@ -0,0 +1,85 @@
++"""The background worker that matches waiting days (technical design, section 8)."""
++
++from __future__ import annotations
++
++import logging
++import threading
++import time
++
++from recondesk import matching
++from recondesk.settings import Settings
++
++logger = logging.getLogger(__name__)
++
++#: The longest ``stop`` waits for the loop's thread to end, in seconds.
++STOP_TIMEOUT_S = 5.0
++
++#: The shortest window ``alive`` accepts between completed passes, in milliseconds.
++MIN_ALIVE_MS = 5000
++
++#: How many poll intervals a pass may be overdue before the worker is not alive.
++ALIVE_POLL_FACTOR = 10
++
++
++class Worker:
++    """Match waiting days in a daemon thread, one pass at a time.
++
++    A pass calls ``matching.run_pending``; between passes the thread waits for
++    ``wake`` or for ``worker_poll_ms``, whichever comes first. A pass that raises
++    is logged by the exception's class alone and the loop goes on. ``alive``
++    answers whether a pass completed recently enough for the worker to be well.
++    """
++
++    def __init__(self, settings: Settings) -> None:
++        self.settings = settings
++        self._stop = threading.Event()
++        self._wake = threading.Event()
++        self._thread: threading.Thread | None = None
++        self._last_pass = 0.0
++
++    def start(self) -> None:
++        """Start the pass loop in a daemon thread; a running worker is left alone."""
++        if self._thread is not None and self._thread.is_alive():
++            return
++        self._stop.clear()
++        # No pass has completed yet, so the start itself is what ``alive`` measures
++        # from: a worker that has just started is well until a poll interval passes.
++        self._last_pass = time.monotonic()
++        self._thread = threading.Thread(
++            target=self._loop, name="recondesk-worker", daemon=True
++        )
++        self._thread.start()
++
++    def stop(self) -> None:
++        """End the loop and wait for its thread, at most five seconds."""
++        self._stop.set()
++        self._wake.set()
++        if self._thread is not None:
++            self._thread.join(STOP_TIMEOUT_S)
++
++    def wake(self) -> None:
++        """Run a pass now instead of waiting out the poll interval."""
++        self._wake.set()
++
++    def alive(self) -> bool:
++        """Whether the last completed pass ended inside the threshold."""
++        threshold_ms = max(ALIVE_POLL_FACTOR * self.settings.worker_poll_ms, MIN_ALIVE_MS)
++        return (time.monotonic() - self._last_pass) * 1000 < threshold_ms
++
++    def _loop(self) -> None:
++        """Run passes until ``stop``; wait for a wake or the poll interval between them."""
++        interval = self.settings.worker_poll_ms / 1000
++        while not self._stop.is_set():
++            self._run_pass()
++            self._wake.wait(interval)
++            self._wake.clear()
++
++    def _run_pass(self) -> None:
++        """Run one pass, keeping the loop alive whatever it raises."""
++        try:
++            matching.run_pending(self.settings.database_url)
++        except Exception as exc:  # noqa: BLE001 - one bad pass must not end the loop
++            # The class alone: a message could carry a connection string or a value.
++            logger.warning("worker pass failed: %s", type(exc).__name__)
++        finally:
++            self._last_pass = time.monotonic()
+diff --git a/tests/test_days.py b/tests/test_days.py
+new file mode 100644
+index 0000000..fe1efb1
+--- /dev/null
++++ b/tests/test_days.py
+@@ -0,0 +1,263 @@
++"""Tests for the day routes (ticket RCD-8)."""
++
++from __future__ import annotations
++
++import csv
++import io
++
++from fastapi.testclient import TestClient
++
++from recondesk import matching
++
++OPERATOR = ("operator", "op-secret")
++VIEWER = ("viewer", "view-secret")
++
++COLUMNS = [
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++]
++
++
++def _row(**changes: str) -> dict[str, str]:
++    row = {
++        "record_type": "NEW",
++        "broker": "BRK1",
++        "trade_date": "2026-02-03",
++        "exec_id": "E-1",
++        "order_id": "O-1",
++        "side": "BUY",
++        "symbol": "AAPL",
++        "quantity": "100",
++        "price": "72.5",
++        "currency": "USD",
++        "executed_at": "2026-02-03T14:30:00Z",
++        "ref_exec_id": "",
++    }
++    row.update(changes)
++    return row
++
++
++def _text(rows: list[dict[str, str]]) -> bytes:
++    buffer = io.StringIO()
++    writer = csv.writer(buffer, lineterminator="\n")
++    writer.writerow(COLUMNS)
++    for row in rows:
++        writer.writerow([row[column] for column in COLUMNS])
++    return buffer.getvalue().encode("utf-8")
++
++
++def _post(client: TestClient, rows: list[dict[str, str]], source: str = "broker") -> dict:
++    answer = client.post(
++        "/api/v1/loads",
++        params={"source": source, "filename": source + ".csv"},
++        content=_text(rows),
++        auth=OPERATOR,
++    )
++    assert answer.status_code == 201, answer.text
++    return answer.json()
++
++
++def _day(
++    client: TestClient,
++    broker: str = "BRK1",
++    trade_date: str = "2026-02-03",
++    auth: tuple[str, str] = VIEWER,
++) -> dict:
++    answer = client.get(f"/api/v1/days/{broker}/{trade_date}", auth=auth)
++    assert answer.status_code == 200, answer.text
++    return answer.json()
++
++
++def _no_open_breaks() -> dict[str, int]:
++    return {"MISSING_INTERNAL": 0, "MISSING_BROKER": 0, "MISMATCH": 0}
++
++
++def test_day_after_load_matching_true_counts_broker_agree_zero(
++    client: TestClient, database_url: str
++):
++    _post(
++        client,
++        [
++            _row(exec_id="E-1"),
++            _row(exec_id="E-2", order_id="O-2"),
++            _row(exec_id="E-3", order_id="O-3"),
++        ],
++    )
++    day = _day(client)
++    assert day["broker"] == "BRK1"
++    assert day["trade_date"] == "2026-02-03"
++    assert day["matching"] is True
++    assert day["last_matched_at"] is None
++    assert day["counts"] == {
++        "broker": 3,
++        "internal": 0,
++        "agree": 0,
++        "open_breaks": _no_open_breaks(),
++    }
++
++
++def test_day_after_run_pending_matching_false(client: TestClient, database_url: str):
++    _post(client, [_row(exec_id="E-1")])
++    assert _day(client)["matching"] is True
++    assert matching.run_pending(database_url) == 1
++    day = _day(client)
++    assert day["matching"] is False
++    assert day["last_matched_at"] is not None
++    assert day["counts"]["broker"] == 1
++    assert day["counts"]["internal"] == 0
++    assert day["counts"]["agree"] == 0
++    assert day["counts"]["open_breaks"] == {
++        "MISSING_INTERNAL": 1,
++        "MISSING_BROKER": 0,
++        "MISMATCH": 0,
++    }
++
++
++def test_day_counts_three_agree_one_mismatch_two_missing_internal_one_missing_broker(
++    client: TestClient, database_url: str
++):
++    _post(
++        client,
++        [
++            _row(exec_id="E-1", order_id="O-1"),
++            _row(exec_id="E-2", order_id="O-2"),
++            _row(exec_id="E-3", order_id="O-3"),
++            _row(exec_id="E-4", order_id="O-4", price="72.6"),
++            _row(exec_id="E-5", order_id="O-5"),
++            _row(exec_id="E-6", order_id="O-6"),
++        ],
++    )
++    _post(
++        client,
++        [
++            _row(exec_id="E-1", order_id="O-1"),
++            _row(exec_id="E-2", order_id="O-2"),
++            _row(exec_id="E-3", order_id="O-3"),
++            _row(exec_id="E-4", order_id="O-4"),
++            _row(exec_id="E-7", order_id="O-7"),
++        ],
++        source="internal",
++    )
++    assert matching.run_pending(database_url) == 1
++    day = _day(client)
++    assert day["matching"] is False
++    assert day["counts"] == {
++        "broker": 6,
++        "internal": 5,
++        "agree": 3,
++        "open_breaks": {"MISSING_INTERNAL": 2, "MISSING_BROKER": 1, "MISMATCH": 1},
++    }
++
++
++def _four_days(client: TestClient) -> None:
++    for broker, trade_date in [
++        ("BRK2", "2026-02-03"),
++        ("BRK1", "2026-02-05"),
++        ("BRK1", "2026-02-03"),
++        ("BRK2", "2026-02-05"),
++    ]:
++        _post(client, [_row(broker=broker, trade_date=trade_date)])
++
++
++def test_list_days_ordered_by_trade_date_desc_then_broker(client: TestClient):
++    _four_days(client)
++    answer = client.get("/api/v1/days", auth=VIEWER)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 4
++    assert (body["page"], body["page_size"]) == (1, 50)
++    assert [(item["trade_date"], item["broker"]) for item in body["items"]] == [
++        ("2026-02-05", "BRK1"),
++        ("2026-02-05", "BRK2"),
++        ("2026-02-03", "BRK1"),
++        ("2026-02-03", "BRK2"),
++    ]
++
++
++def test_list_days_broker_filter(client: TestClient):
++    _four_days(client)
++    answer = client.get("/api/v1/days", params={"broker": "BRK1"}, auth=VIEWER)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 2
++    assert [(item["trade_date"], item["broker"]) for item in body["items"]] == [
++        ("2026-02-05", "BRK1"),
++        ("2026-02-03", "BRK1"),
++    ]
++
++
++def test_list_days_paging(client: TestClient):
++    _four_days(client)
++    first = client.get("/api/v1/days", params={"page": "1", "page_size": "2"}, auth=VIEWER)
++    assert first.status_code == 200
++    body = first.json()
++    assert body["total"] == 4
++    assert (body["page"], body["page_size"]) == (1, 2)
++    assert [(item["trade_date"], item["broker"]) for item in body["items"]] == [
++        ("2026-02-05", "BRK1"),
++        ("2026-02-05", "BRK2"),
++    ]
++
++    second = client.get("/api/v1/days", params={"page": "2", "page_size": "2"}, auth=VIEWER)
++    assert second.status_code == 200
++    body = second.json()
++    assert body["total"] == 4
++    assert [(item["trade_date"], item["broker"]) for item in body["items"]] == [
++        ("2026-02-03", "BRK1"),
++        ("2026-02-03", "BRK2"),
++    ]
++
++    past = client.get("/api/v1/days", params={"page": "3", "page_size": "2"}, auth=VIEWER)
++    assert past.status_code == 200
++    assert past.json()["items"] == []
++    assert past.json()["total"] == 4
++
++
++def test_get_day_unknown_answers_404(client: TestClient):
++    # A day that exists answers, so the 404 below is the route's own.
++    _post(client, [_row(exec_id="E-1")])
++    assert _day(client)["broker"] == "BRK1"
++    answer = client.get("/api/v1/days/BRK1/2099-01-01", auth=VIEWER)
++    assert answer.status_code == 404
++    error = answer.json()["error"]
++    assert error["code"] == "NOT_FOUND"
++
++
++def test_get_day_invalid_trade_date_answers_422_naming_trade_date(client: TestClient):
++    answer = client.get("/api/v1/days/BRK1/2026-02-30", auth=VIEWER)
++    assert answer.status_code == 422
++    error = answer.json()["error"]
++    assert error["code"] == "PARAMETER_INVALID"
++    assert error["details"]["parameter"] == "trade_date"
++
++
++def test_get_day_invalid_broker_answers_422_naming_broker(client: TestClient):
++    answer = client.get("/api/v1/days/x-1/2026-02-03", auth=VIEWER)
++    assert answer.status_code == 422
++    error = answer.json()["error"]
++    assert error["code"] == "PARAMETER_INVALID"
++    assert error["details"]["parameter"] == "broker"
++
++
++def test_viewer_can_read_list_days(client: TestClient):
++    _post(client, [_row(exec_id="E-1")])
++    answer = client.get("/api/v1/days", auth=VIEWER)
++    assert answer.status_code == 200
++    assert answer.json()["total"] == 1
++
++
++def test_viewer_can_read_get_day(client: TestClient):
++    _post(client, [_row(exec_id="E-1")])
++    answer = client.get("/api/v1/days/BRK1/2026-02-03", auth=VIEWER)
++    assert answer.status_code == 200
++    assert answer.json()["broker"] == "BRK1"
+diff --git a/tests/test_health.py b/tests/test_health.py
+index 7ec2282..dfeebc1 100644
+--- a/tests/test_health.py
++++ b/tests/test_health.py
+@@ -2,11 +2,16 @@
+ 
+ from __future__ import annotations
+ 
++import threading
++import time
+ from dataclasses import replace
+ 
+ import psycopg
++import pytest
+ from fastapi.testclient import TestClient
+ 
++from recondesk import matching
++from recondesk.app import create_app
+ from recondesk.settings import Settings
+ 
+ 
+@@ -25,7 +30,7 @@ def test_health_returns_200_ok_with_migrated_db(client: TestClient, database_url
+ def test_health_returns_503_degraded_when_db_unreachable(client: TestClient, settings: Settings):
+     unreachable = replace(
+         settings,
+-        database_url="postgresql://nobody:nothing@127.0.0.1:1/recondesk_missing",
++        database_url="postgresql://nobody:***@127.0.0.1:1/recondesk_missing",
+     )
+     client.app.state.settings = unreachable
+     response = client.get("/health")
+@@ -38,3 +43,43 @@ def test_health_returns_503_degraded_when_db_unreachable(client: TestClient, set
+     assert "recondesk_missing" not in body
+     assert "connection" not in body.lower()
+     assert "error" not in body.lower()
++
++
++def test_health_reports_worker_true_while_running(settings: Settings):
++    worker_settings = replace(settings, worker_enabled=True, worker_poll_ms=50)
++    with TestClient(create_app(worker_settings)) as client:
++        # The report must come from a worker that really runs, not a constant.
++        worker = getattr(client.app.state, "worker", None)
++        assert worker is not None
++        assert worker.alive() is True
++        response = client.get("/health")
++    assert response.status_code == 200
++    assert response.json() == {"status": "ok", "database": True, "worker": True}
++
++
++def test_health_reports_worker_false_and_degraded_when_passes_stop(
++    settings: Settings, monkeypatch: pytest.MonkeyPatch
++):
++    blocked = threading.Event()
++
++    def blocking(database_url: str) -> int:
++        blocked.wait()
++        return 0
++
++    monkeypatch.setattr(matching, "run_pending", blocking)
++    worker_settings = replace(settings, worker_enabled=True, worker_poll_ms=50)
++    with TestClient(create_app(worker_settings)) as client:
++        try:
++            worker = client.app.state.worker
++            assert worker is not None
++            # The last pass ended longer ago than max(10 * poll, 5000) milliseconds.
++            worker._last_pass = time.monotonic() - 60
++            response = client.get("/health")
++            assert response.status_code == 503
++            assert response.json() == {
++                "status": "degraded",
++                "database": True,
++                "worker": False,
++            }
++        finally:
++            blocked.set()
+diff --git a/tests/test_worker.py b/tests/test_worker.py
+new file mode 100644
+index 0000000..fe6dc28
+--- /dev/null
++++ b/tests/test_worker.py
+@@ -0,0 +1,159 @@
++"""Tests for the matching worker (ticket RCD-8)."""
++
++from __future__ import annotations
++
++import csv
++import io
++import time
++from dataclasses import replace
++
++import pytest
++from fastapi.testclient import TestClient
++
++from recondesk import matching
++from recondesk.app import create_app
++from recondesk.settings import Settings
++
++OPERATOR = ("operator", "op-secret")
++VIEWER = ("viewer", "view-secret")
++
++#: How long a test waits for the worker before failing, in seconds.
++DEADLINE_S = 10.0
++
++COLUMNS = [
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++]
++
++
++def _row(**changes: str) -> dict[str, str]:
++    row = {
++        "record_type": "NEW",
++        "broker": "BRK1",
++        "trade_date": "2026-02-03",
++        "exec_id": "E-1",
++        "order_id": "O-1",
++        "side": "BUY",
++        "symbol": "AAPL",
++        "quantity": "100",
++        "price": "72.5",
++        "currency": "USD",
++        "executed_at": "2026-02-03T14:30:00Z",
++        "ref_exec_id": "",
++    }
++    row.update(changes)
++    return row
++
++
++def _text(rows: list[dict[str, str]]) -> bytes:
++    buffer = io.StringIO()
++    writer = csv.writer(buffer, lineterminator="\n")
++    writer.writerow(COLUMNS)
++    for row in rows:
++        writer.writerow([row[column] for column in COLUMNS])
++    return buffer.getvalue().encode("utf-8")
++
++
++def _post(client: TestClient, rows: list[dict[str, str]]) -> dict:
++    answer = client.post(
++        "/api/v1/loads",
++        params={"source": "broker", "filename": "broker.csv"},
++        content=_text(rows),
++        auth=OPERATOR,
++    )
++    assert answer.status_code == 201, answer.text
++    return answer.json()
++
++
++def _day(client: TestClient, trade_date: str = "2026-02-03") -> dict:
++    answer = client.get(f"/api/v1/days/BRK1/{trade_date}", auth=VIEWER)
++    assert answer.status_code == 200, answer.text
++    return answer.json()
++
++
++def _wait_until_matched(
++    client: TestClient, trade_date: str = "2026-02-03", deadline: float = DEADLINE_S
++) -> dict:
++    """Poll the day until the worker has matched it, or fail at the deadline."""
++    end = time.monotonic() + deadline
++    while True:
++        day = _day(client, trade_date)
++        if not day["matching"]:
++            return day
++        assert time.monotonic() < end, f"{trade_date} is still matching after {deadline}s"
++        time.sleep(0.01)
++
++
++@pytest.fixture
++def worker_settings(settings: Settings) -> Settings:
++    """Settings whose worker runs and polls quickly."""
++    return replace(settings, worker_enabled=True, worker_poll_ms=50)
++
++
++def test_worker_matches_day_after_load_within_deadline(
++    worker_settings: Settings, database_url: str
++):
++    with TestClient(create_app(worker_settings)) as client:
++        _post(client, [_row(exec_id="E-1")])
++        day = _wait_until_matched(client)
++        assert day["matching"] is False
++        assert day["last_matched_at"] is not None
++        assert day["counts"]["broker"] == 1
++        assert day["counts"]["open_breaks"]["MISSING_INTERNAL"] == 1
++
++
++def test_worker_continues_after_pass_raises(
++    worker_settings: Settings, database_url: str, monkeypatch: pytest.MonkeyPatch
++):
++    original = matching.run_pending
++    calls = {"count": 0}
++
++    def raising_once(database_url: str) -> int:
++        calls["count"] += 1
++        if calls["count"] == 1:
++            raise RuntimeError("the first pass fails")
++        return original(database_url)
++
++    monkeypatch.setattr(matching, "run_pending", raising_once)
++    with TestClient(create_app(worker_settings)) as client:
++        _post(client, [_row(exec_id="E-1", trade_date="2026-02-03")])
++        _post(client, [_row(exec_id="E-1", trade_date="2026-02-04")])
++        day = _wait_until_matched(client, "2026-02-04")
++        assert day["last_matched_at"] is not None
++        assert calls["count"] >= 2
++
++
++def test_stop_ends_thread_no_further_pass(worker_settings: Settings, database_url: str):
++    with TestClient(create_app(worker_settings)) as client:
++        worker = client.app.state.worker
++        assert worker is not None
++        worker.stop()
++        assert worker._thread is not None
++        assert not worker._thread.is_alive()
++        _post(client, [_row(exec_id="E-1")])
++        end = time.monotonic() + 2 * worker_settings.worker_poll_ms / 1000
++        while time.monotonic() < end:
++            assert _day(client)["matching"] is True
++            assert _day(client)["last_matched_at"] is None
++            time.sleep(0.01)
++
++
++def test_leaving_test_client_context_stops_worker(
++    worker_settings: Settings, database_url: str
++):
++    with TestClient(create_app(worker_settings)) as client:
++        worker = client.app.state.worker
++        assert worker is not None
++        assert worker._thread is not None
++        assert worker._thread.is_alive()
++    assert not worker._thread.is_alive()
+-- 
+2.43.0
+
+
+From 706352bf4bb80bf19eb96aa6272fbacfbc1a3958 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Wed, 2 Dec 2026 01:44:05 +0100
+Subject: [PATCH 2/2] RCD-8 fix 1: counts.agree as the last complete match left
+ it
+
+---
+ src/recondesk/api/days.py | 58 +++++++++++++++++++++++++++------------
+ tests/test_days.py        | 22 +++++++++++++++
+ 2 files changed, 63 insertions(+), 17 deletions(-)
+
+diff --git a/src/recondesk/api/days.py b/src/recondesk/api/days.py
+index b73a2e6..39c2629 100644
+--- a/src/recondesk/api/days.py
++++ b/src/recondesk/api/days.py
+@@ -125,12 +125,23 @@ def _day_item(conn: Any, row: tuple[Any, ...]) -> dict[str, Any]:
+         "last_matched_at": (
+             None if last_matched_at is None else values.write_time(last_matched_at)
+         ),
+-        "counts": _counts(conn, broker, trade_date),
++        "counts": _counts(conn, broker, trade_date, last_matched_at),
+     }
+ 
+ 
+-def _counts(conn: Any, broker: str, trade_date: date) -> dict[str, Any]:
+-    """The day's counts: the executions stored now and the breaks the last match left."""
++def _counts(
++    conn: Any, broker: str, trade_date: date, last_matched_at: Any
++) -> dict[str, Any]:
++    """The day's counts: the executions stored now and the breaks the last match left.
++
++    ``broker`` and ``internal`` count every execution stored now. ``agree`` and
++    ``open_breaks`` describe the day as the last complete match left it: a key
++    counts as agreed when both of its executions were stored by a load that was
++    already in the database at that match (``last_matched_at``) and no break is
++    open for it. A load that adds the same key to both sources after the match
++    therefore does not raise ``agree`` before the next match runs, and a day
++    that has never been matched has agreed on nothing.
++    """
+     sources = dict(
+         conn.execute(
+             "SELECT source, count(*) FROM executions"
+@@ -138,20 +149,33 @@ def _counts(conn: Any, broker: str, trade_date: date) -> dict[str, Any]:
+             (broker, trade_date),
+         ).fetchall()
+     )
+-    # A key in both sources with no open break is what the last match agreed on;
+-    # the breaks are read as they stand, never worked out again here.
+-    agree = conn.execute(
+-        "SELECT count(*) FROM ("
+-        " SELECT exec_id FROM executions"
+-        " WHERE source = 'broker' AND broker = %s AND trade_date = %s"
+-        " INTERSECT"
+-        " SELECT exec_id FROM executions"
+-        " WHERE source = 'internal' AND broker = %s AND trade_date = %s"
+-        ") AS paired WHERE NOT EXISTS ("
+-        " SELECT 1 FROM breaks WHERE breaks.broker = %s AND breaks.trade_date = %s"
+-        " AND breaks.exec_id = paired.exec_id AND breaks.state = 'OPEN')",
+-        (broker, trade_date, broker, trade_date, broker, trade_date),
+-    ).fetchone()[0]
++    agree = 0
++    if last_matched_at is not None:
++        agree = conn.execute(
++            "SELECT count(*) FROM ("
++            " SELECT broker_side.exec_id FROM executions AS broker_side"
++            " JOIN loads AS broker_load ON broker_load.id = broker_side.load_id"
++            " WHERE broker_side.source = 'broker' AND broker_side.broker = %s"
++            " AND broker_side.trade_date = %s AND broker_load.loaded_at <= %s"
++            " INTERSECT"
++            " SELECT internal_side.exec_id FROM executions AS internal_side"
++            " JOIN loads AS internal_load ON internal_load.id = internal_side.load_id"
++            " WHERE internal_side.source = 'internal' AND internal_side.broker = %s"
++            " AND internal_side.trade_date = %s AND internal_load.loaded_at <= %s"
++            ") AS paired WHERE NOT EXISTS ("
++            " SELECT 1 FROM breaks WHERE breaks.broker = %s AND breaks.trade_date = %s"
++            " AND breaks.exec_id = paired.exec_id AND breaks.state = 'OPEN')",
++            (
++                broker,
++                trade_date,
++                last_matched_at,
++                broker,
++                trade_date,
++                last_matched_at,
++                broker,
++                trade_date,
++            ),
++        ).fetchone()[0]
+     open_breaks: dict[str, int] = {break_type: 0 for break_type in BREAK_TYPES}
+     for break_type, count in conn.execute(
+         "SELECT type, count(*) FROM breaks"
+diff --git a/tests/test_days.py b/tests/test_days.py
+index fe1efb1..320e7e4 100644
+--- a/tests/test_days.py
++++ b/tests/test_days.py
+@@ -261,3 +261,25 @@ def test_viewer_can_read_get_day(client: TestClient):
+     answer = client.get("/api/v1/days/BRK1/2026-02-03", auth=VIEWER)
+     assert answer.status_code == 200
+     assert answer.json()["broker"] == "BRK1"
++
++
++def test_agree_counts_only_the_last_complete_match(client: TestClient, database_url: str):
++    # The same key in both sources is not agreed until a match has said so.
++    _post(client, [_row(exec_id="E-1")])
++    _post(client, [_row(exec_id="E-1")], source="internal")
++    before = _day(client)
++    assert before["matching"] is True
++    assert before["counts"]["agree"] == 0
++
++    assert matching.run_pending(database_url) == 1
++    assert _day(client)["counts"]["agree"] == 1
++
++    # A key loaded into both sources after the match still waits for the next one.
++    _post(client, [_row(exec_id="E-2", order_id="O-2")])
++    _post(client, [_row(exec_id="E-2", order_id="O-2")], source="internal")
++    waiting = _day(client)
++    assert waiting["matching"] is True
++    assert waiting["counts"]["agree"] == 1
++
++    assert matching.run_pending(database_url) == 1
++    assert _day(client)["counts"]["agree"] == 2
+-- 
+2.43.0
+
