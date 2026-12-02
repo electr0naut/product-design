@@ -1,12 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-02T22:14:50+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T22:21:39+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- hold: hidden regression after FXL-65
-- finished: FXL-65
-- holds now: accept FXL-65 (hidden regression after FXL-65)
+- decision applied D-20261202-18: refreshed the fix-lens copies from 972a929dd3d2: design sha256 047d3e0045b3, 64 hidden test files [commit b3e1565aa492, 2026-12-02T21:20:25+00:00, signature: by a listed key]
+- decision applied D-20261202-19: released accept FXL-65 (t_fc15cebb), held after a hidden regression [commit b3e1565aa492, 2026-12-02T21:20:25+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -87,7 +87,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - none
 
 ## Holds
-- accept FXL-65 (hidden regression after FXL-65)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-65', 'enabled': True, 'passed': 895, 'total': 900, 'regressions': ['test/acc-orders-page.test.js > the list is paged on its own: 200 orders a page, a pager after the table, and setOrderPage', 'test/acc-pager.test.js > main.js: choosing, changing and clearing a filter each go back to page 1', 'test/acc-performance.test.js > 10,000 messages padded to just under 10,485,760 bytes: analyse under 5 seconds', 'test/acc-pieces.test.js > a piece of the full size with 20,000 messages is framed in good time'], 'trusted_main': '247a115f729cd6f2a10a7922e04a96a88827cc69'}
