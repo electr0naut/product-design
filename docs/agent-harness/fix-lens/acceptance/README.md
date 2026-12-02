@@ -503,4 +503,12 @@ change is checked by every other page file, which call `render` as before. The s
 files. On the reference build (FXL-61 and FXL-62) all 838 pass; on the reference build of FXL-61 the two
 new files cannot load and the other 823 pass. Tried on the reference: the labels of the whole log added to
 what `present` gives (the size test fails), a `Set` added (the plain-data tests fail).
+FXL-63 (phase 3, core records): `acc-core.test.js` is new (15 tests): 220 generated logs and 120 more with
+a session rule and 60 with text outside ASCII, read in pieces into core records and analysed from them,
+against the same text pasted (sessions, pairs, timeline, orders, errors, summary, groups, filters); the
+shape and size of a record, `valueOf`, the identity, `textOf`, repeats, and speed. No other file changed.
+The suite is 853 tests in 61 files. On the reference build (FXL-61, FXL-62 and FXL-63) all 853 pass. Tried
+on the reference, each caught: `valueOf` not throwing, no UTF-8 decoding, tag 790 not kept, an empty list
+per record, the last value instead of the first, the identity over the kept fields only, the second half of
+the identity a copy of the first.
 **These copies are refreshed only after FXL-61 has landed.**
