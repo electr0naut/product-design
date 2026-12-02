@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T19:37:44+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T20:08:53+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-11: loaded 1 ticket(s) from 286b7f008b97. FXL-64: triage t_db59db5d, gate t_9e068275, triage waits on accept FXL-62, accept FXL-63 [commit 025235f5b7b3, 2026-12-02T18:36:04+00:00, signature: by a listed key]
+- block: FXL-64 · reviewer
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -76,10 +76,11 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-61** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-62** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-63** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-64** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-64** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
+  - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 
 ## Blocks
-- none
+- FXL-64 · reviewer (`t_98c567f4`), head `1f47c5816180de17585727e4b85e46b1f08c3973`: reviewer runner failed: Command '['docker', 'exec', '-u', 'hermes', 'hermes', 'hermes', '-p', 'reviewer', 'chat', '-q', 'Review this diff against the acceptance criteria.\n\nAC0: Opening a small file posts, in this order, `Reading` (0 bytes), `Reading` (all bytes), `Sessions`, `Orders`, `Preparing the page`, `ready`, each with exactly the values named above.\nAC1: For generated logs (orders, fills
 
 ## Holds
 - none
