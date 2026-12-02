@@ -511,4 +511,29 @@ The suite is 853 tests in 61 files. On the reference build (FXL-61, FXL-62 and F
 on the reference, each caught: `valueOf` not throwing, no UTF-8 decoding, tag 790 not kept, an empty list
 per record, the last value instead of the first, the identity over the kept fields only, the second half of
 the identity a copy of the first.
-**These copies are refreshed only after FXL-61 has landed.**
+FXL-64 (phase 3, the file work): two new files. `acc-filework.test.js` (21 tests): `createFileWork` driven
+with stand-in files (`name`, `size`, `slice`): the order and values of its answers, every view of generated
+logs against the same text pasted, UTF-8 and single-byte values, the place of a malformed message as line
+and column, which bytes are read and when, the pace of progress, files that are not text, both limits,
+session rules, failures, the order of answers, and speed. `acc-worker.test.js` (3 tests): `src/worker.js`
+is a few lines round the file work and nothing in the worker's modules reaches the network or a storage.
+One test changed, not renamed: `plain` in `acc-pieces.test.js` leaves out the new `column` of a candidate.
+The suite is 877 tests in 63 files; all pass on the reference build (FXL-61 to FXL-64). Fifteen mistakes
+were planted in the reference `filework.js`; the outcome is noted below once the run has ended.
+
+FXL-65 (phase 3, files on the page): `acc-filepage.test.js` is new (23 tests, with a page). `src/main.js`
+runs on the page of `index.html` with a stand-in for `Worker` that either waits for the test or runs the
+real file work: the elements, opening by chooser and by drop, progress text and bar, `ready` and views,
+late answers, every control against the same log pasted, session rules, Cancel, Close, refusals and
+failures, names as text, more than one file, dragging, and the source check. One test changed, not
+renamed: in `acc-page.test.js`, "no network, storage, logging or unsafe-markup API anywhere in src" lets
+`src/main.js` make exactly the page's own module worker and bans every other `Worker(` as before; it
+passes before and after. The suite is 900 tests in 64 files; all pass on the reference build (FXL-61 to
+FXL-65), which was also opened in Chromium with a file of 40,000 messages (read, paged, closed, cancelled,
+a gzip file refused; no storage used, no request beyond the page's own files). Thirty-two mistakes were
+planted in the reference `main.js`: 29 were caught at once, two led to new tests (the session rules of one
+file carried to the next; a session rule that kept the picked order), and one is left because the ticket
+allows it (the worker kept after a `failed` answer).
+
+The copies were refreshed after FXL-61 landed (D-20261202-6). The files of tickets that have not landed
+cannot load until they do; that is expected and is not a regression.
