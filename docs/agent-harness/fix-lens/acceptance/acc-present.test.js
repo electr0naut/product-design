@@ -41,7 +41,7 @@ function calls() {
   return { h, log };
 }
 // every control is used once; the calls it makes are the page's behaviour
-function useAll(log) {
+function pressAll(log) {
   for (const b of all("#summary button, #timeline button, #decode button")) if (!b.disabled) b.click();
   for (const s of all("#summary select")) {
     if (s.disabled) continue;
@@ -56,13 +56,13 @@ function both(result, view) {
   const a = calls();
   render(result, view, a.h);
   const viaRender = seen();
-  const usedRender = useAll(a.log);
+  const usedRender = pressAll(a.log);
   page();
   const b = calls();
   const presented = structuredClone(present(result, view));
   draw(presented, b.h);
   const viaDraw = seen();
-  const usedDraw = useAll(b.log);
+  const usedDraw = pressAll(b.log);
   expect(viaDraw).toEqual(viaRender);
   expect(usedDraw).toEqual(usedRender);
   return { presented, used: usedDraw, html: viaDraw.html };
