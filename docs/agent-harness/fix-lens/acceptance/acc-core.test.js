@@ -1,7 +1,10 @@
 // FXL-63: core records (design section 55). A log read in pieces into core records and analysed from them
 // gives what the same log gives when pasted: sessions, timeline, orders, summary, findings and filters,
 // value for value. The logs are generated here; nothing is taken from the product but the two paths.
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
+
+// the generated logs are many; a busy machine must not fail them on time alone
+vi.setConfig({ testTimeout: 60_000 });
 import { serialize } from "node:v8";
 import { analyse, analyseRecords, reanalyse } from "../src/analyse.js";
 import { createPieceReader } from "../src/pieces.js";

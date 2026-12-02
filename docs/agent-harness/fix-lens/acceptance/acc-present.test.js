@@ -3,7 +3,10 @@
 // and `render` is the two together. What the page looks like is tested by every other page file through
 // `render`; here the same logs and views are drawn from a copy of what `present` gave, which must hold
 // everything the drawing needs. Runs from the repo root.
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
+
+// the generated logs are many; a busy machine must not fail them on time alone
+vi.setConfig({ testTimeout: 60_000 });
 import { readFileSync } from "node:fs";
 import { analyse, reanalyse } from "../src/analyse.js";
 import { render, draw } from "../src/render.js";

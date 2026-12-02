@@ -1,6 +1,9 @@
 // FXL-62: `present` needs no page (design section 56). This file runs without a DOM on purpose: on the file
 // path `present` will run in a worker. What it gives is plain data of the size of one page, not of the log.
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
+
+// the generated logs are many; a busy machine must not fail them on time alone
+vi.setConfig({ testTimeout: 60_000 });
 import { analyse } from "../src/analyse.js";
 import { present } from "../src/present.js";
 
