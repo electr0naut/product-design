@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-02T17:19:58+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-02T17:36:00+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- block: FXL-62 · implementer
+- decision applied D-20261202-8: ticket.md written for FXL-62; card text replaced on: implementer, gatekeeper, reviewer, scribe [commit f53ff4e57ee1, 2026-12-02T16:34:49+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
