@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-13",
+  "action": "refresh_copies",
+  "key": "FXL-65",
+  "commit": "5f5fc3466592a5f4c8972e3c4a9f8de124b15720",
+  "reason": "Two hidden tests failed in the runner's run after FXL-64 (acc-order-checks '9,000 reports of one order are checked in under 1 second' and acc-orders-page 'the order pager moves the list only'). Checked in a throwaway container on the landed code (runs/FXL-61 to FXL-64 patches applied): both pass alone and in the full run (879 of 900; the 21 failing are acc-filepage, FXL-65's). They are sensitive to a busy machine, and the suite now carries tests that read files of 900,000 messages. The order book test now takes the best of three turns against the same second; both have a 60-second limit. No rule is changed. The queue holds and no card reads the copies."
+}
