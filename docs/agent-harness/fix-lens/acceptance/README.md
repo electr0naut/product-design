@@ -553,3 +553,12 @@ Cancel that does nothing while a rule is worked is still caught. The four others
 full run and were made steady without changing a rule: three have a 60-second limit in place of the
 default five (one of them already measures its own 20 seconds), and the ten-megabyte analyse test takes
 the best of three turns against the same five seconds.
+
+`acc-keep.test.js` (FXL-66): the measurement of step 1 in a real browser after FXL-65 (500,000 messages)
+put each later page at 1.9 to 2.1 seconds against AC-123's 2, most of it in the worker working out
+whole-log parts again for every view. The file asks for later pages of 60,000 messages in under a
+sixtieth of the time the file took to open (today about a twenty-third; with kept parts about a 150th, in
+a reference build), and for the worker to be kept on Close file, on `failed` and on a file opened while
+another is shown, as section 57 says. On the landed code four of its six tests fail; on the reference
+build all pass. That views stay the same is left to the FXL-64 tests, which ask many views of one file in
+turn, with session rules there and back.
