@@ -1,0 +1,6 @@
+{
+  "id": "D-20261203-4",
+  "action": "release",
+  "key": "FXL-66",
+  "reason": "The hold after FXL-66 is for one hidden test the runner saw fail (see D-20261203-3). On the landed code at 13b8c1a it passes alone and in a full run of the 906 tests in a throwaway container, so it is not a regression of the product; it was made steady and the copies refreshed by D-20261203-3. FXL-66's own hidden file passes (6 of 6). Nothing further is loaded: Claude's weekly window is at 95% until 2026-12-04 19:00 +0100."
+}
