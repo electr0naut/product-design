@@ -1,12 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-03T14:38:35+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-03T14:43:20+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- hold: hidden regression after FXL-66
-- finished: FXL-66
-- holds now: accept FXL-66 (hidden regression after FXL-66)
+- decision applied D-20261203-3: refreshed the fix-lens copies from 2d80e4baee76: design sha256 047d3e0045b3, 65 hidden test files [commit 493db36d5da2, 2026-12-03T13:42:43+00:00, signature: by a listed key]
+- decision applied D-20261203-4: released accept FXL-66 (t_68e4fc01), held after a hidden regression [commit 493db36d5da2, 2026-12-03T13:42:43+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -88,7 +88,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - none
 
 ## Holds
-- accept FXL-66 (hidden regression after FXL-66)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-66', 'enabled': True, 'passed': 905, 'total': 906, 'regressions': ['test/acc-core.test.js > 20,000 messages are analysed from their records about as fast as when pasted'], 'trusted_main': '13b8c1a8c556877b1b63360cc4c930dfb8243e5f'}
