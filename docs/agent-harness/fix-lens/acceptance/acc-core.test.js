@@ -388,16 +388,23 @@ test("20,000 messages are analysed from their records about as fast as when past
     );
   }
   const text = lines.join("\n");
-  let started = performance.now();
-  const paste = analyse(lines.slice(0, 10_000).join("\n"));
-  const pasteTime = performance.now() - started;
-  started = performance.now();
-  const { records: recs, errors } = records(utf8(text), 1 << 20);
-  const file = analyseRecords(recs, errors);
-  const fileTime = performance.now() - started;
+  // the best of three turns of each: one slow turn on a busy machine is not a slow analysis
+  let paste;
+  let file;
+  let pasteTime = Infinity;
+  let fileTime = Infinity;
+  for (let turn = 0; turn < 3; turn += 1) {
+    let started = performance.now();
+    paste = analyse(lines.slice(0, 10_000).join("\n"));
+    pasteTime = Math.min(pasteTime, performance.now() - started);
+    started = performance.now();
+    const { records: recs, errors } = records(utf8(text), 1 << 20);
+    file = analyseRecords(recs, errors);
+    fileTime = Math.min(fileTime, performance.now() - started);
+  }
   expect(paste.ok).toBe(true);
   expect(file.decoded.length).toBe(20_000);
   expect(file.orders.length).toBe(5_000);
   // twice the messages of the paste: more than five times its time would mean something is not linear
   expect(fileTime).toBeLessThan(Math.max(pasteTime * 5, 8_000));
-});
+}, 120_000);
