@@ -1,12 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-02T22:21:39+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-03T14:05:51+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261202-18: refreshed the fix-lens copies from 972a929dd3d2: design sha256 047d3e0045b3, 64 hidden test files [commit b3e1565aa492, 2026-12-02T21:20:25+00:00, signature: by a listed key]
-- decision applied D-20261202-19: released accept FXL-65 (t_fc15cebb), held after a hidden regression [commit b3e1565aa492, 2026-12-02T21:20:25+00:00, signature: by a listed key]
-- holds now: none
+- decision applied D-20261203-1: refreshed the fix-lens copies from 5417cacc602d: design sha256 047d3e0045b3, 65 hidden test files [commit 7c94828df211, 2026-12-03T13:04:08+00:00, signature: by a listed key]
+- decision applied D-20261203-2: loaded 1 ticket(s) from 5417cacc602d. FXL-66: triage t_cf0c12ca, gate t_68e4fc01, triage waits on accept FXL-65 [commit 7c94828df211, 2026-12-03T13:04:08+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -82,6 +81,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-65** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
+- **FXL-66** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 
 ## Blocks
 - none
