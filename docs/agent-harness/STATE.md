@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-04T22:28:01+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-04T22:52:36+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261204-7: loaded 1 ticket(s) from 46b07d1c3489. FXL-70: triage t_74fdfbbb, gate t_fd86141a, triage waits on accept FXL-69 [commit 17ac08cb1632, 2026-12-04T21:26:57+00:00, signature: by a listed key]
+- finished: FXL-70
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -87,7 +87,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-69** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
-- **FXL-70** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -96,10 +96,10 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-69', 'enabled': True, 'passed': 941, 'total': 942, 'regressions': [], 'trusted_main': '00555412302efda2f1018fb8ba4ee75a03f8a755'}
+{'ticket': 'FXL-70', 'enabled': True, 'passed': 942, 'total': 942, 'regressions': [], 'trusted_main': '5be8388649c71fd6b81ee92dd797ff392abaa9cd'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-05 00:00 +0100: 6 calls, $6.63 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-05 00:00 +0100: 7 calls, $8.37 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
