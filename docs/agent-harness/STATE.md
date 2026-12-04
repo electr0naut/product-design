@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-04T21:39:11+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-04T22:16:30+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261204-5: retired 1 hidden test(s) from the fix-lens history [commit 1006dbb9b4ce, 2026-12-04T20:38:37+00:00, signature: by a listed key]
-- decision applied D-20261204-6: released accept FXL-68 (t_c2fbe1a4), held after a hidden regression [commit 1006dbb9b4ce, 2026-12-04T20:38:37+00:00, signature: by a listed key]
-- holds now: none
+- finished: FXL-69
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -87,7 +85,8 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-68** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
-- **FXL-69** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-69** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+  - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 
 ## Blocks
 - none
@@ -96,10 +95,10 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-68', 'enabled': True, 'passed': 933, 'total': 942, 'regressions': ['test/acc-filepage.test.js > more than one file: the page says it reads one at a time, and reads nothing'], 'trusted_main': '8dcf6541878a2896b7214ae2396f544bd2740217'}
+{'ticket': 'FXL-69', 'enabled': True, 'passed': 941, 'total': 942, 'regressions': [], 'trusted_main': '00555412302efda2f1018fb8ba4ee75a03f8a755'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-05 00:00 +0100: 2 calls, $2.57 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-05 00:00 +0100: 6 calls, $6.63 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
