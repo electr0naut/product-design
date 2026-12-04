@@ -7,7 +7,7 @@ open is sent anywhere, stored or logged.
 
 ## Status
 
-STATUS-LINE (filled in when step 2 lands)
+Phase 3 is built (4 December 2026): logs opened as files, one or several, plain or gzip, up to 500,000 messages or 1 GB. All 942 hidden acceptance tests pass on the built code. It has not yet been tried on real FIX logs from support, and it is not deployed.
 
 | Document | Version | Approved |
 |---|---|---|
