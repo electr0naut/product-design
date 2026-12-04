@@ -1,11 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-04T19:08:38+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-04T20:05:59+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261204-1: refreshed the fix-lens copies from e9616f53f313: design sha256 cd5f7047bdab, 68 hidden test files [commit 44cb0ba94d53, 2026-12-04T18:06:18+00:00, signature: by a listed key]
-- decision applied D-20261204-2: loaded 3 ticket(s) from e9616f53f313. FXL-67: triage t_10fde6e2, gate t_fa9adf4c, triage waits on accept FXL-66. FXL-68: triage t_f681bfe5, gate t_c2fbe1a4, triage waits on accept FXL-67. FXL-69: triage t_19fa6b3e, gate t_e2423414, triage waits on accept FXL-68 [commit 44cb0ba94d53, 2026-12-04T18:06:18+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-67
+- finished: FXL-67
+- holds now: accept FXL-67 (hidden regression after FXL-67)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -82,7 +83,8 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-65** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-66** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-67** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-67** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+  - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-68** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-69** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
@@ -90,13 +92,13 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - none
 
 ## Holds
-- none
+- accept FXL-67 (hidden regression after FXL-67)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-66', 'enabled': True, 'passed': 905, 'total': 906, 'regressions': ['test/acc-core.test.js > 20,000 messages are analysed from their records about as fast as when pasted'], 'trusted_main': '13b8c1a8c556877b1b63360cc4c930dfb8243e5f'}
+{'ticket': 'FXL-67', 'enabled': True, 'passed': 921, 'total': 942, 'regressions': ['test/acc-filepage.test.js > more than one file: the page says it reads one at a time, and reads nothing', 'test/acc-pager.test.js > main.js: picking an order, returning to all messages and decoding again each go back to page 1'], 'trusted_main': '3b14097f91f01e14d695b1729b0c5313d608e4e2'}
 
 ## Claude's usage windows
-- none open (as far as the review calls say)
+- `five_hour`, resets 2026-12-05 00:00 +0100: 1 calls, $1.41 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
