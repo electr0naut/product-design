@@ -1,12 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-03T14:43:20+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-04T19:08:38+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261203-3: refreshed the fix-lens copies from 2d80e4baee76: design sha256 047d3e0045b3, 65 hidden test files [commit 493db36d5da2, 2026-12-03T13:42:43+00:00, signature: by a listed key]
-- decision applied D-20261203-4: released accept FXL-66 (t_68e4fc01), held after a hidden regression [commit 493db36d5da2, 2026-12-03T13:42:43+00:00, signature: by a listed key]
-- holds now: none
+- decision applied D-20261204-1: refreshed the fix-lens copies from e9616f53f313: design sha256 cd5f7047bdab, 68 hidden test files [commit 44cb0ba94d53, 2026-12-04T18:06:18+00:00, signature: by a listed key]
+- decision applied D-20261204-2: loaded 3 ticket(s) from e9616f53f313. FXL-67: triage t_10fde6e2, gate t_fa9adf4c, triage waits on accept FXL-66. FXL-68: triage t_f681bfe5, gate t_c2fbe1a4, triage waits on accept FXL-67. FXL-69: triage t_19fa6b3e, gate t_e2423414, triage waits on accept FXL-68 [commit 44cb0ba94d53, 2026-12-04T18:06:18+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -83,6 +82,9 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-65** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-66** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-67** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-68** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-69** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - none
@@ -94,7 +96,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 {'ticket': 'FXL-66', 'enabled': True, 'passed': 905, 'total': 906, 'regressions': ['test/acc-core.test.js > 20,000 messages are analysed from their records about as fast as when pasted'], 'trusted_main': '13b8c1a8c556877b1b63360cc4c930dfb8243e5f'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-04 19:00 +0100: 8 calls, $9.41 so far; last answer `allowed_warning` (isUsingOverage False, overageDisabledReason org_level_disabled, overageEnabled False, overageStatus rejected, surpassedThreshold 0.75, utilization 0.95)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
