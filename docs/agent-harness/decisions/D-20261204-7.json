@@ -1,0 +1,8 @@
+{
+  "id": "D-20261204-7",
+  "action": "load_tickets",
+  "key": "FXL-70",
+  "tickets": ["FXL-70"],
+  "commit": "46b07d1c348970cb520f8848bf288985bf182737",
+  "reason": "FXL-69 landed with 941 of 942 hidden tests: acc-filespage 'with several files each card names its file and line, and a File filter narrows to one file' fails because, with File the only filter set, malformed messages are still shown, against PRD AC-054 and design section 63 ('narrows like the other filters'), approved by Ubay Gonzalez on 2026-12-04 ('approved'). The reviewer saw it too (FXL-69 finding F2, not blocking). Reproduced in a throwaway container on the landed code; making the malformed list empty whenever the view is narrowed passes that hidden file (10 of 10) and changes one product test's last expectation, which FXL-70 AC4 allows. FXL-70 is blocked by FXL-69, which is finished. Changes no approved document."
+}
