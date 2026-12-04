@@ -657,17 +657,7 @@ test("the name of a file is shown as text", async () => {
   expect(all("#file-line b").length).toBe(0);
 });
 
-test("more than one file: the page says it reads one at a time, and reads nothing", async () => {
-  await boot();
-  choose(fileOf(SMALL, "a.log"), fileOf(SMALL, "b.log"));
-  expect(workers.flatMap((w) => w.posted)).toEqual([]);
-  expect(shownEl("#file-note")).toBe(true);
-  expect(q("#file-note").textContent).toBe("FIX Lens reads one file at a time for now");
-  emptyPage();
-  drag("drop", [fileOf(SMALL, "a.log"), fileOf(SMALL, "b.log"), fileOf(SMALL, "c.log")]);
-  expect(workers.flatMap((w) => w.posted)).toEqual([]);
-  expect(q("#file-note").textContent).toBe("FIX Lens reads one file at a time for now");
-  // no file at all (the chooser closed without a choice) is nothing
+test("no file at all (the chooser closed without a choice) is nothing", async () => {
   await boot();
   choose();
   expect(workers).toEqual([]);

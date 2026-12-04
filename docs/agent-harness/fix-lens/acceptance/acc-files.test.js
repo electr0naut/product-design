@@ -55,7 +55,10 @@ const q = (sel) => document.querySelector(sel);
 const all = (sel) => [...document.querySelectorAll(sel)];
 // a place in a file is a line and a column, with the file's name first when there are several files
 const placeless = (html) => html.replace(/ at (position \d+|([^<>,]+, )?line \d+, column \d+)/g, " at PLACE");
+// a set's cards name their file and line, and a set has a File filter (FXL-69): the one file has neither
 function seen() {
+  for (const place of all("p.card-place")) place.remove();
+  for (const label of all("label.filter")) if (label.querySelector("span")?.textContent === "File") label.remove();
   return {
     html: placeless(q("main").innerHTML),
     selects: all("select").map((s) => [s.selectedIndex, s.disabled]),

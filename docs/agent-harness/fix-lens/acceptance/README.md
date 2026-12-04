@@ -576,16 +576,30 @@ Written from technical design sections 62 to 67, approved by Ubay Gonzalez on 20
 |---|---|---|
 | `acc-files.test.js` | FXL-67 | 15 |
 | `acc-gzip.test.js` | FXL-68 | 11 |
+| `acc-filespage.test.js` | FXL-69 | 10 |
 
 `acc-files` cuts generated logs at random bytes into two to five files, gives them in any order, and asks
-that every view is what the one file joined in the announced order shows (places of malformed messages
-aside); it also covers the time order, a message cut by a file's end, places named by file, duplicates,
-`ready.files`, progress, both limits over the set, a non-text file in a set, session rules, and the new
-`order` message. `acc-gzip` makes gzip files with Node's zlib from the same logs: alone, mixed with plain
-files, cut across a gzip file's end, damaged five ways, not text inside, and both limits while expanding
-(a 4 MB gzip file of 1.09 GB of line breaks). On the landed code (FXL-66) every `acc-files` test fails; on
-reference builds every test of both files passes, and so does every older hidden test.
+that every view is what the one file joined in the announced order shows (places of malformed messages, the
+file named on each card and the File filter aside); it also covers the time order, a message cut by a
+file's end, places named by file, duplicates, `ready.files`, progress, both limits over the set, a non-text
+file in a set, session rules, and the new `order` message. `acc-gzip` makes gzip files with Node's zlib from
+the same logs: alone, mixed with plain files, cut across a gzip file's end, damaged five ways, not text
+inside, and both limits while expanding (a 4.8 MB gzip file of 1.09 GB of line breaks). `acc-filespage`
+runs the page with the stand-in worker of FXL-65: several files in one `open`, the list of files, Earlier
+and Later, the note when session rules are cleared, Read the other files, the file and line on each card,
+and the File filter; and that one file and a paste are as in step 1.
+
+Checked in a throwaway container. On the landed code (FXL-66): 14 of 15 `acc-files` tests fail (the one
+that passes asks that a wrong `order` is `failed`), every `acc-gzip` test fails, and 9 of 10 `acc-filespage`
+tests fail (the one that passes asks that one file and a paste are unchanged). On reference builds of
+FXL-67, FXL-67+68 and FXL-67+68+69, each ticket's own file passes, and every older hidden file passes on
+each (FXL-69 reference: 942 tests in 68 files, before the last two fixes below; both files rerun after them,
+26 of 26).
 
 Older tests changed for step 2: `acc-filework` and `acc-worker` compared whole `ready` messages exactly; they
-now use `toMatchObject`, so the new `files` and `duplicates` keys are accepted. The `acc-filework` case
-that a gzip file is refused as `cannot read it yet` is removed; FXL-68 reads gzip, and `acc-gzip` covers it.
+now use `toMatchObject`, so the new `files` and `duplicates` keys are accepted. The `acc-filework` case that a
+gzip file is refused as `cannot read it yet` is removed; FXL-68 reads gzip, and `acc-gzip` covers it. In
+`acc-filepage`, the test that several files are refused with `FIX Lens reads one file at a time for now` is
+retired (FXL-69 reads them); its last part, that no file chosen is nothing, stays as its own test. In
+`acc-files` and `acc-gzip`, what is compared leaves out the file named on cards and the File filter, which a
+set has after FXL-69 and one file never has.

@@ -75,5 +75,6 @@ Acceptance criteria
   `duplicates` added.
 - AC7: The limits count the whole set; a file of the set that is not text refuses the set by its name.
 - AC8: Every existing test passes without being changed, except tests that compare a whole `ready`
-  message exactly, which change only as far as needed to accept the new `files` and `duplicates` keys. No
-  other test is changed or removed.
+  message exactly, which change only as far as needed to accept the new `files` and `duplicates` keys, and
+  tests that expect `open` with more than one file to be answered with `failed`, which change only as far
+  as needed to expect the set read. No other test is changed or removed.
