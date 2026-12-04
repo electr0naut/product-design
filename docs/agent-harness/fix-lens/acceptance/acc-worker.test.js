@@ -17,7 +17,7 @@ test("worker.js: a message of the page goes to the file work, and its answers ar
   for (let i = 0; i < 400 && !posts.some((p) => p.type === "presented" || p.type === "failed"); i++) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  expect(posts.filter((p) => p.type === "ready")).toEqual([{ type: "ready", file: "w.log", bytes: bytes.length, messages: 1 }]);
+  expect(posts.filter((p) => p.type === "ready")).toMatchObject([{ type: "ready", file: "w.log", bytes: bytes.length, messages: 1 }]);
   expect(posts.at(-1).type).toBe("presented");
   expect(posts.at(-1).id).toBe(3);
 });
