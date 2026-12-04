@@ -457,7 +457,7 @@ test("main.js: picking an order, returning to all messages and decoding again ea
   press("#decode-button");
   expect(labels()[0]).toBe("Messages 1 to 200 of 450");
   expect(cardNums()).toEqual(range(1, 200));
-});
+}, 60000); // 450 messages drawn several times: more than five seconds on a busy machine
 
 test("main.js: a second decode of a short log leaves no pager behind", async () => {
   await decoded(beats(450));
@@ -466,7 +466,7 @@ test("main.js: a second decode of a short log leaves no pager behind", async () 
   press("#decode-button");
   expect(all("nav.pager").length).toBe(0);
   expect(cardNums()).toEqual(["#1", "#2", "#3"]);
-});
+}, 60000);
 
 // ---- styles.css ----
 const css = CSS.replace(/\/\*[\s\S]*?\*\//g, "");

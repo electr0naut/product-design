@@ -603,3 +603,9 @@ gzip file is refused as `cannot read it yet` is removed; FXL-68 reads gzip, and 
 retired (FXL-69 reads them); its last part, that no file chosen is nothing, stays as its own test. In
 `acc-files` and `acc-gzip`, what is compared leaves out the file named on cards and the File filter, which a
 set has after FXL-69 and one file never has.
+
+After FXL-67 landed, the runner's full hidden run failed `acc-pager` "main.js: picking an order, returning to
+all messages and decoding again each go back to page 1". On the landed code it passes alone (24 of 24) and in a
+full run in a throwaway container (922 of 942; the 20 that fail are in `acc-gzip` and `acc-filespage`, not
+built yet). It draws 450 messages several times and ran past the default five seconds on a busy machine. It and
+the next test, which also draws 450 messages, now have 60 seconds. No rule is changed.
