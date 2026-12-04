@@ -1,0 +1,7 @@
+{
+  "id": "D-20261204-1",
+  "action": "refresh_copies",
+  "key": "FXL-67",
+  "commit": "e9616f53f3131f22a91f3f3e02fb874c256abdf3",
+  "reason": "New hidden files for phase 3 step 2: acc-files.test.js (FXL-67, 15 tests), acc-gzip.test.js (FXL-68, 11), acc-filespage.test.js (FXL-69, 10); 68 hidden files. Changed: acc-filework and acc-worker accept the new ready keys (toMatchObject); the acc-filework case that gzip is refused 'cannot read it yet' is removed (acc-gzip covers gzip); the acc-filepage test that several files are refused is retired, its 'no file is nothing' part kept. Checked in a throwaway container: on the landed code (FXL-66) every new test fails except two that must keep passing; on reference builds of FXL-67, 67+68 and 67+68+69 each ticket's file and every older hidden file pass. Queue empty, no holds, no card reads the copies."
+}
