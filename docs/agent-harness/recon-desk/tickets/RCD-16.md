@@ -37,7 +37,8 @@ Acceptance criteria
 - AC6: An internal execution loaded later under the broker execution's exec id ends the pair
   (`PAIRED_BY_KEY`), and the keys are matched as usual.
 - AC7: Every earlier test passes; the only change allowed is accepting `PAIRED_BY_OPERATOR` and an actor other
-  than `service`.
+  than `service`. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/matching.py`, `src/recondesk/api/breaks.py`, new
 `src/recondesk/migrations/0010_operator_pairs.sql`, and tests.

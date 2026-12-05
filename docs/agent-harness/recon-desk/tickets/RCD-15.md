@@ -25,7 +25,8 @@ Acceptance criteria
   both suggestions and writes no event.
 - AC5: A `MISMATCH` break is never suggested and never gets a suggestion.
 - AC6: Every earlier test passes; a test that compares a break's exact keys changes only to accept
-  `suggested_pair`.
+  `suggested_pair`. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/matching.py`, `src/recondesk/api/breaks.py`, new
 `src/recondesk/migrations/0009_suggestions.sql`, and tests.

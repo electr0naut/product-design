@@ -28,7 +28,8 @@ Acceptance criteria
   viewer gets 403.
 - AC5: Changing the broker's tolerance does not rematch a signed-off day: its breaks and counts stay. Its other,
   not signed-off days are matched again.
-- AC6: Every earlier test passes; a test that compares a day's exact keys changes only to accept the new keys.
+- AC6: Every earlier test passes; a test that compares a day's exact keys changes only to accept the new keys. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/api/days.py`, `src/recondesk/ingest.py`,
 `src/recondesk/api/brokers.py`, new `src/recondesk/migrations/0011_signoff.sql`, and tests.

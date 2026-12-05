@@ -24,7 +24,8 @@ Acceptance criteria
   and `counts.agree` 3. After a cancel ends an agreement, it has one fewer.
 - AC3: The filters narrow the list as named; `basis=exact` answers 422 naming `basis`.
 - AC4: A day that has been loaded and not matched yet has no pairs.
-- AC5: Every earlier test passes unchanged.
+- AC5: Every earlier test passes unchanged. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/matching.py`, `src/recondesk/api/days.py`, a new
 `src/recondesk/api/pairs.py`, `src/recondesk/app.py`, new `src/recondesk/migrations/0007_pairs.sql`, and tests.

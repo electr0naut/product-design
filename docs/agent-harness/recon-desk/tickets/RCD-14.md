@@ -32,7 +32,8 @@ Acceptance criteria
   `TOLERANCE_INVALID`; a broker name with a lower-case letter answers 422 `PARAMETER_INVALID`.
 - AC6: The viewer gets 403 on the `PUT`; the viewer can read both `GET` routes.
 - AC7: `GET /api/v1/brokers` lists every broker that has a day or a setting, sorted, with its tolerance.
-- AC8: Every earlier test passes unchanged.
+- AC8: Every earlier test passes unchanged. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/matching.py`, a new `src/recondesk/api/brokers.py`,
 `src/recondesk/app.py`, new `src/recondesk/migrations/0008_tolerance.sql`, and tests.

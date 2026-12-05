@@ -41,7 +41,8 @@ Acceptance criteria
   second held record.
 - AC7: A load that only holds records asks for no day to be matched.
 - AC8: Every earlier test passes. The only test changes allowed are for `REFERENCE_NOT_FOUND` going away and
-  for the new `held` key.
+  for the new `held` key. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/ingest.py`, `src/recondesk/api/loads.py`, a new route module or
 `src/recondesk/api/days.py`, new `src/recondesk/migrations/0006_held.sql`, and tests.

@@ -44,7 +44,8 @@ Acceptance criteria
 - AC8: A `CORRECT` or `CANCEL` whose reference is unknown is rejected `REFERENCE_NOT_FOUND`, column
   `ref_exec_id`.
 - AC9: Every phase 1 test still passes. The only changes allowed are those named in design section 23: whole
-  objects or exact key sets accept the new keys, and the `NOT_SUPPORTED_YET` test goes.
+  objects or exact key sets accept the new keys, and the `NOT_SUPPORTED_YET` test goes. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/csvfile.py`, `src/recondesk/ingest.py`, `src/recondesk/matching.py`,
 `src/recondesk/api/executions.py`, `src/recondesk/api/days.py`, new `src/recondesk/migrations/0005_versions.sql`, and tests.

@@ -24,7 +24,8 @@ Acceptance criteria
   `changed_after_signoff` becomes false and `changed_by_load` null. The late break stays `late` after it
   closes.
 - AC5: Breaks opened before the sign-off, or on a day never signed off, have `late` false.
-- AC6: Every earlier test passes; a test that compares a break's exact keys changes only to accept `late`.
+- AC6: Every earlier test passes; a test that compares a break's exact keys changes only to accept `late`. A product test that lists the migrations or the API routes exactly may add
+  the ones this ticket adds, and nothing else.
 
 Files expected to change: `src/recondesk/matching.py`, `src/recondesk/api/breaks.py`, new
 `src/recondesk/migrations/0012_late.sql`, and tests.
