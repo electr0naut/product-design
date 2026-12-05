@@ -1,0 +1,64 @@
+From c4f65be6d797db80654074a2f2e15c6858b9e030 Mon Sep 17 00:00:00 2001
+From: ref <ref@localhost>
+Date: Sat, 5 Dec 2026 14:02:37 +0000
+Subject: [PATCH] Gates: the host waits for a mutation run and its retry (2400
+ s; Recon Desk 4200 s)
+
+---
+ eval/recon-desk/harness.recondesk.toml |  4 ++++
+ harness.host.toml                      |  5 +++--
+ tests/test_config_files.py             | 13 +++++++++++++
+ 3 files changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/eval/recon-desk/harness.recondesk.toml b/eval/recon-desk/harness.recondesk.toml
+index 3be8ad6..c6fc6b1 100644
+--- a/eval/recon-desk/harness.recondesk.toml
++++ b/eval/recon-desk/harness.recondesk.toml
+@@ -43,3 +43,7 @@ max_children = 2
+ # mutation run takes about as long as starting one server per mutant, however many workers there
+ # are. RCD-9's 239 mutants did not fit in the default 900 seconds.
+ time_cap_s = 1800
++
++[gates]
++# Two mutation runs at time_cap_s each, plus the tests (RCD-11's gates were stopped at the base 1500).
++cmd_timeout_s = 4200
+diff --git a/harness.host.toml b/harness.host.toml
+index be0201d..af12af7 100644
+--- a/harness.host.toml
++++ b/harness.host.toml
+@@ -190,8 +190,9 @@ require_trusted_main = true
+ max_collect_bytes = 5000000
+ # The gates run inside the container as `hermes`, started by the host runner (gatekeeper.host).
+ gates_cmd = "docker exec --user hermes hermes /srv/lab/agent-harness/.venv-container/bin/python -m harness.gates --config /srv/lab/agent-harness/harness.toml --repo {repo} --base {base} --head {head} --branch {branch} --overlay {overlay} --implement {implement} --acs {acs} --report {report}"
+-# longer than mutation.time_cap_s, which runs inside this command
+-cmd_timeout_s = 1500
++# longer than two mutation runs (an errored run is retried once), each capped at mutation.time_cap_s,
++# plus the tests: the host stops the gates at this limit
++cmd_timeout_s = 2400
+ 
+ # Set host = true only after `gatekeeper` is removed from kanban.dispatch_profiles (else both would work the card).
+ [gatekeeper]
+diff --git a/tests/test_config_files.py b/tests/test_config_files.py
+index 8ac3737..a27edba 100644
+--- a/tests/test_config_files.py
++++ b/tests/test_config_files.py
+@@ -99,3 +99,16 @@ def test_host_config_pins_the_model_and_effort_of_refuting_and_proving():
+     pinned = {"model": "claude-sonnet-5-5", "effort": "high"}
+     assert reviewer.step_settings(host, "refute") == pinned
+     assert reviewer.step_settings(host, "prove") == pinned
++
++
++def test_gates_outlast_a_mutation_run_and_its_retry_for_every_repository():
++    """The host stops the gates at cmd_timeout_s; a mutation run and its one retry each take up to
++    time_cap_s inside them (RCD-11 was stopped at 1500 s with a 1800 s cap)."""
++    from harness import repos
++
++    base = tomllib.loads((KIT / "harness.host.toml").read_text())
++    names = [None, *base["repos"]]
++    for name in names:
++        cfg = repos.effective(base, Path("/x") / name, KIT) if name else base
++        cap = int(cfg["mutation"]["time_cap_s"])
++        assert int(cfg["gates"]["cmd_timeout_s"]) >= 2 * cap + 300, name
+-- 
+2.43.0
+
