@@ -1985,8 +1985,8 @@ damaged ones; the page parts with the stand-in worker of FXL-65.
 Sections 68 to 72 (step 3, US-022) were written on 2026-12-05 and approved in advance by Ubay Gonzalez on
 2026-12-05 ("preapproved, I dont want it stopped").
 
-The search lives in `src/filters.js` (a search is a filter), which `present.js` and `filework.js` already
-import. It adds two exports, with no DOM and no file access:
+The search lives in `src/filters.js` (a search is a filter), which `present.js` already imports;
+`filework.js` reaches it through `present.js`, the one module it may import for the view. It adds two exports, with no DOM and no file access:
 
 - **`parseQuery(text)`** trims the text and returns null for an empty one. Otherwise, the first form that
   fits:

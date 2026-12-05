@@ -193,6 +193,13 @@ test("a thousand averages on a half at the ninth decimal, each checked against w
     lines.push(fill(++n, symbol, 1, 1, price(a)), fill(++n, symbol, 1, 1, price(b)));
     expected.push([symbol, `≈${price((a + b + 1) / 2).replace(/0+$/, "")}`]);
   }
-  draw(lines);
-  expect(rows().map((r) => [r[0], r[3]])).toEqual(expected);
+  // Step 3 (design section 70) shows the summary 200 rows at a time: walk its pages until all are seen.
+  const result = analyse(textOf(lines));
+  const seen = [];
+  for (let tradePage = 1; seen.length < expected.length && tradePage <= 10; tradePage++) {
+    page();
+    render(result, { filters: {}, page: 1, tradePage });
+    seen.push(...rows().map((r) => [r[0], r[3]]));
+  }
+  expect(seen).toEqual(expected);
 });

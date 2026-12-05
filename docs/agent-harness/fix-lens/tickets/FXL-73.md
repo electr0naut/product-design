@@ -23,7 +23,8 @@ Acceptance criteria
   disabled; Next shows 201 to 400; Last shows 401 to 450 with Next and Last disabled.
 - AC2: A log with 250 symbols shows the summary 200 rows at a time with `Symbols 1 to 200 of 250`; a filter
   that leaves 3 symbols shows no page line.
-- AC3: On page 2 of the summary, setting a filter goes back to page 1 of the summary.
+- AC3: On page 2 of the summary, setting a filter, setting a search or selecting an order each go back to
+  page 1 of the summary.
 - AC4: Changing the page of sessions or symbols keeps the page of messages, and the other way round.
 - AC5: 200 rows or fewer: no session or trade pager, and the panels as before.
 - AC6: Every existing test passes unchanged.

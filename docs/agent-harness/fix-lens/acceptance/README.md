@@ -620,25 +620,26 @@ the tickets FXL-71 to FXL-74 and PRD US-022 (AC-120 to AC-122, with AC-053 to AC
 | `acc-search.test.js` | FXL-71 | 15 |
 | `acc-search-files.test.js` | FXL-72 | 8 |
 | `acc-list-pages.test.js` | FXL-73 | 7 |
-| `acc-order-sort.test.js` | FXL-74 | 6 |
+| `acc-order-sort.test.js` | FXL-74 | 7 |
 
-`acc-search` tests `parseQuery` and `matches` of `src/search.js`, the search as a filter through
+`acc-search` tests `parseQuery` and `matches` of `src/filters.js` (and that there is no `src/search.js`), the search as a filter through
 `render(result, { search })` (text without ASCII case, `|` for any of the four delimiters, `tag=value` exact and
 anywhere in the message, `#N`, the strip, timeline, order list and trading summary narrowed, malformed messages
-hidden, combined with filters and a picked order) and the box through `main.js` (`#search`, `Find`, Enter, an
-empty box, `Clear filters`, back to page 1). `acc-search-files` drives `createFileWork` with `view.search`:
+hidden, combined with filters and a picked order) and the box through `main.js` (`form#search-form` in `index.html` before `#summary`, outside what `render`
+draws, disabled with no log; `#search`, `button#find`, Enter, an empty box, `Clear filters`, a new log, back to page 1). `acc-search-files` drives `createFileWork` with `view.search`:
 one, two and three files and a gzip file against the paste, a message cut over two files, no new reading after
 a search (bytes read stay under a quarter of the file: only cards), two searches back to back answered once,
 `progress` with step `Searching`, no request; and the page's progress line without Cancel, with the stand-in
 worker. `acc-list-pages` and `acc-order-sort` run the page: `nav.pager.session-pager` and
-`nav.pager.trade-pager`, their resets and independence from the message pager; `#order-sort` and
-`#order-find`. What each search finds is worked out from the lines written in each file.
+`nav.pager.trade-pager`, their resets and independence from the message pager; `div#order-tools` in `index.html` after the
+search form and before `#summary` (disabled with no log, hidden with no orders), `#order-sort` and `#order-find`. What each search finds is worked out from the lines written in each file.
 
-Status 2026-12-05: on the landed code (FXL-70) all 36 new tests fail (`acc-search` at import of
-`src/search.js`; the others on a missing box, pager or select, or unnarrowed results). On a reviewer's reference
-build of FXL-71 to FXL-74 in a scratch copy all 36 pass. Points in the older files that the step 3 design
-collides with are reported to the runner, not changed here: `acc-findings-page` pins the exact children of
-`div.filters`, `acc-reader-page` does not allow `present.js` to import `./search.js`, `acc-presentation` forbids
-assigning `.value` and `.id` anywhere in `src`, `acc-orders-page` pins the children of `div.order-list` and
-`acc-trades`/`acc-sessions-page` the children of `#summary`, and `acc-filespage` compares the whole first view
-exactly (so new view keys must stay absent until used).
+Status 2026-12-05 (after design commit 7a2da5d: search in `src/filters.js`, box and order tools static in
+`index.html`): 37 tests. On the landed code (FXL-70) all 37 fail, each on an assertion or on `parseQuery` and
+`matches` missing from `src/filters.js`. On the reviewer's reference build of FXL-71 to FXL-74, aligned with the
+design (no `src/search.js`, `#find`, the controls kept in step by `main.js`), all 37 pass, and of the 72 hidden
+files 978 tests pass and 1 fails: `acc-pick > a thousand averages on a half at the ninth decimal` expects all
+1,000 rows of the trading summary in one view, which section 70 (200 rows a page) no longer gives. It fails the
+same way on every run, so it is a conflict, not a timing flake; the file is older and is left unchanged for the
+owner to retire or keep. The product tests of the reference build fail only the 8 that fail in this container
+before step 3 (`dictionary` 5, `filework` gzip 3).

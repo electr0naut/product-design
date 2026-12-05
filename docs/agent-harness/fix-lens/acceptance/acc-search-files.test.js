@@ -304,7 +304,7 @@ test("FXL-72 AC6 a search on files makes no request and keeps nothing in storage
   }
   expect(calls).toEqual([]);
   expect(stores.map((s) => s.length)).toEqual(before);
-  // the file work and every module it loads, the search module among them
+  // the file work and every module it loads, src/filters.js (which holds the search) among them
   const seen = new Set();
   const visit = (name) => {
     if (seen.has(name)) return;
@@ -314,7 +314,9 @@ test("FXL-72 AC6 a search on files makes no request and keeps nothing in storage
     for (const [, path] of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]/g)) visit(posix.normalize(posix.join(posix.dirname(name), path)));
   };
   visit("filework.js");
-  expect(seen.has("search.js")).toBe(true);
+  expect(seen.has("filters.js")).toBe(true);
+  expect(seen.has("search.js")).toBe(false);
+  expect(readFileSync("src/filters.js", "utf8")).toMatch(/export\s+(function\s+parseQuery|const\s+parseQuery|\{[^}]*parseQuery)/);
 });
 
 // ---- the page, with the stand-in for Worker of FXL-65, answered by hand ----
@@ -372,7 +374,7 @@ function find(text) {
   box.value = text;
   box.dispatchEvent(new Event("input", { bubbles: true }));
   box.dispatchEvent(new Event("change", { bubbles: true }));
-  all("#summary .filters button").find((b) => b.textContent.trim() === "Find").click();
+  q("#search-form button#find").click();
 }
 const MB = 1_048_576;
 

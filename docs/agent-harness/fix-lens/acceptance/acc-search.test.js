@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 // FXL-71: search a pasted log by text, tag=value or message number (design sections 68 and 69, the paste path;
 // PRD AC-120, AC-053, AC-054, AC-060, AC-061). `parseQuery` and `matches` are tested as the design names them;
-// the search as a filter is tested through `render(result, view)` with `view.search`, and the box through
-// `src/main.js` on the page of `index.html`. Every expected number is the place of a message written here.
+// they live in `src/filters.js` (no `src/search.js`). The search as a filter is tested through
+// `render(result, view)` with `view.search`, and the box, which `index.html` holds just before `#summary`,
+// through `src/main.js`. Every expected number is the place of a message written here.
 // Runs from the repo root.
 import { test, expect, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { analyse } from "../src/analyse.js";
 import { render } from "../src/render.js";
-import { parseQuery, matches } from "../src/search.js";
+import { parseQuery, matches } from "../src/filters.js";
 
 // 450 messages are drawn several times in some tests: a busy machine must not fail them on time alone
 vi.setConfig({ testTimeout: 120_000 });
@@ -272,7 +273,7 @@ async function decoded(text) {
   q("#decode-button").click();
 }
 const box = () => q("#search");
-const findButton = () => all("#summary .filters button").find((b) => b.textContent.trim() === "Find");
+const findButton = () => q("#search-form button#find");
 function typeInto(input, text) {
   input.value = text;
   input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -295,26 +296,45 @@ function enter(text) {
   input.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
 }
 
-test("FXL-71 the filters panel holds the label Search, the box #search and the button Find", async () => {
-  await decoded(LOG);
+test("FXL-71 the page holds form#search-form just before #summary: the label Search, the box #search and the button Find", async () => {
+  await boot();
+  const form = q("#search-form");
+  expect(form).not.toBeNull();
+  expect(form.localName).toBe("form");
+  // part of the page, not of what render draws: before #summary, outside it, ahead of the order tools
+  expect(form.closest("#summary")).toBeNull();
+  expect(form.compareDocumentPosition(q("#summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const tools = q("#order-tools");
+  if (tools) expect(form.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  let next = form.nextElementSibling;
+  while (next && next.id === "order-tools") next = next.nextElementSibling;
+  expect(next?.id).toBe("summary");
   const input = box();
   expect(input).not.toBeNull();
-  expect(input.closest("#summary div.filters")).not.toBeNull();
+  expect(form.contains(input)).toBe(true);
   expect(input.localName).toBe("input");
   expect(input.type).toBe("search");
   expect(input.maxLength).toBe(200);
   expect(input.getAttribute("placeholder")).toBe("text, tag=value or #number");
   expect(input.value).toBe("");
-  const label = all("#summary div.filters label").find((l) => l.htmlFor === "search" || l.contains(input));
+  const label = [...form.querySelectorAll("label")].find((l) => l.htmlFor === "search" || l.contains(input));
   expect(label).toBeTruthy();
   expect(label.textContent.trim().startsWith("Search")).toBe(true);
   const button = findButton();
-  expect(button).toBeTruthy();
-  expect(button.closest("#summary div.filters")).not.toBeNull();
-  // the box comes after the selects of the filters
-  const selects = all("#summary div.filters select");
-  expect(selects.length).toBeGreaterThan(0);
-  expect(selects.at(-1).compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(button).not.toBeNull();
+  expect(button.localName).toBe("button");
+  expect(button.textContent.trim()).toBe("Find");
+  // the box is disabled while no log is shown
+  expect(input.disabled).toBe(true);
+  q("#paste").value = LOG;
+  q("#decode-button").click();
+  expect(input.disabled).toBe(false);
+  expect(button.disabled).toBe(false);
+  // render draws none of it: the summary holds no second box or button
+  expect(all("#search").length).toBe(1);
+  expect(all("#find").length).toBe(1);
+  expect(q("#summary #search, #summary #find, #summary #search-form")).toBeNull();
+  expect(all("#summary button").some((b) => b.textContent.trim() === "Find")).toBe(false);
 });
 
 test("FXL-71 Find and Enter set the search; the box keeps the search in effect; an empty box removes it", async () => {
@@ -408,12 +428,26 @@ test("FXL-71 AC6 Clear filters removes the search and empties the box; every mes
   expect(box().value).toBe("");
   expect(cardNums().length).toBe(11);
   expect(malformedCards()).toBe(1);
+  // a new log removes the search and empties the box
+  find("needle");
+  expect(cardNums()).toEqual(nums(10));
+  q("#paste").value = LOG;
+  q("#decode-button").click();
+  expect(box().value).toBe("");
+  expect(cardNums().length).toBe(11);
+  expect(all("#summary button.clear-filters").length).toBe(0);
 });
 
-test("FXL-71 src/search.js has no DOM, no file access, no request and no storage", () => {
-  const source = readFileSync("src/search.js", "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+test("FXL-71 parseQuery and matches live in src/filters.js, with no DOM, no file access, no request and no storage; no src/search.js", () => {
+  expect(existsSync("src/search.js")).toBe(false);
+  const source = readFileSync("src/filters.js", "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
   expect(source).not.toMatch(/\bdocument\b|\bwindow\b|querySelector|\bfetch\b|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts/);
   expect(source).not.toMatch(/localStorage|sessionStorage|indexedDB|\bcaches\b|FileReader|arrayBuffer|\bBlob\b/);
   expect(source).toMatch(/export\s+(function\s+parseQuery|const\s+parseQuery|\{[^}]*parseQuery)/);
   expect(source).toMatch(/export\s+(function\s+matches|const\s+matches|\{[^}]*matches)/);
+  // no other module of src defines them again
+  for (const name of ["present.js", "filework.js", "main.js", "render.js"]) {
+    const other = readFileSync(`src/${name}`, "utf8");
+    expect(other, name).not.toMatch(/function\s+(parseQuery|matches)\b|(const|let)\s+(parseQuery|matches)\s*=/);
+  }
 });

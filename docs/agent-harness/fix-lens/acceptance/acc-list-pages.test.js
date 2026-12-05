@@ -180,7 +180,7 @@ test("FXL-73 AC3 on page 2 of the summary, a filter, a search and the selected o
   box.value = "SYM";
   box.dispatchEvent(new Event("input", { bubbles: true }));
   box.dispatchEvent(new Event("change", { bubbles: true }));
-  press(all("#summary .filters button").find((b) => b.textContent.trim() === "Find"));
+  press(q("#search-form button#find"));
   expect(info(tradePager())).toBe("Symbols 1 to 200 of 250 shown");
   press(q("#summary .filters button.clear-filters"));
   // picking an order and returning to all messages

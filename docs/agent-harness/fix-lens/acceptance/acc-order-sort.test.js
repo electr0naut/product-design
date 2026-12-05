@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // FXL-74: sort the orders and find one by its ids (design section 71; PRD AC-122). The page runs `src/main.js`
-// on `index.html`; the order list is read from its table. Every message number is the place of a line
+// on `index.html`, which holds the order tools (not drawn by `render`); the order list is read from its table. Every message number is the place of a line
 // written here. Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -88,6 +88,39 @@ const MANY = Array.from({ length: 450 }, (_, k) => {
   const id = `${k % 2 ? "BX" : "AX"}${String(k + 1).padStart(3, "0")}`;
   return fixmsg([[35, "D"], [49, "CLI"], [56, "BRK"], [34, String(k + 1)], [52, at], [11, id], [55, "AAA"], [54, "1"], [38, "100"], [40, "2"], [44, "10"]]);
 }).join("\n");
+
+test("FXL-74 div#order-tools is part of the page, after the search form and before #summary; disabled with no log, hidden with no orders", async () => {
+  await boot();
+  const tools = q("#order-tools");
+  expect(tools).not.toBeNull();
+  expect(tools.localName).toBe("div");
+  expect(tools.contains(q("#order-sort"))).toBe(true);
+  expect(tools.contains(q("#order-find"))).toBe(true);
+  expect(tools.closest("#summary")).toBeNull();
+  expect(follows(tools, q("#summary"))).toBe(true);
+  const form = q("#search-form");
+  if (form) {
+    expect(follows(form, tools)).toBe(true);
+    expect(tools.nextElementSibling?.id).toBe("summary");
+  }
+  expect(q("#order-sort").disabled).toBe(true);
+  expect(q("#order-find").disabled).toBe(true);
+  q("#paste").value = SMALL;
+  q("#decode-button").click();
+  expect(tools.hidden || Boolean(tools.closest("[hidden]"))).toBe(false);
+  expect(q("#order-sort").disabled).toBe(false);
+  expect(q("#order-find").disabled).toBe(false);
+  // render draws none of it
+  expect(all("#order-sort").length).toBe(1);
+  expect(all("#order-find").length).toBe(1);
+  expect(q("#summary #order-tools, #summary #order-sort, #summary #order-find")).toBeNull();
+  // a log with no orders: the tools are hidden
+  q("#paste").value = fixmsg([[35, "0"], [49, "CLI"], [56, "BRK"], [34, "1"], [52, at]]);
+  q("#decode-button").click();
+  expect(rows().length).toBe(0);
+  expect(all("#decode > article.card").length).toBe(1);
+  expect(tools.hidden || Boolean(tools.closest("[hidden]"))).toBe(true);
+});
 
 test("FXL-74 AC1 the select Sort orders by, with First message the default, and the list in today's order", async () => {
   // the logs of this file read as written
