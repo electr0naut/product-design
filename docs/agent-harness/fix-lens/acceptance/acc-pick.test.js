@@ -202,4 +202,5 @@ test("a thousand averages on a half at the ninth decimal, each checked against w
     seen.push(...rows().map((r) => [r[0], r[3]]));
   }
   expect(seen).toEqual(expected);
-});
+  // five pages of 200 rows are drawn: a busy machine must not fail this on time alone
+}, 60_000);

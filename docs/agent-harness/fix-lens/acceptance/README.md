@@ -665,3 +665,13 @@ section 68 names, so the paste side of each comparison was never searched (200 c
 now passes the text in all three places. Checked in a throwaway container: 8 of 8 on the landed FXL-72 code and
 on the reference build. The reviewer's F1 (malformed messages hidden while a search is on) is what the design
 asks for: every narrowed view hides them, and `acc-search` passes 15 of 15.
+
+## FXL-73 (2026-12-05): `acc-pick` a thousand averages gets 60 seconds
+
+The VM's hidden run after FXL-73 failed `acc-pick > a thousand averages on a half at the ninth decimal`. Since
+commit e4aff62 the test walks the trading summary 200 rows a page (design section 70), so on FXL-73's code it
+draws five pages: 1.7 s in the reviewer's container against 0.7 s on FXL-72's, where the summary has one page.
+It passes on the landed code (FXL-72 tree plus FXL-73.patch) every time, and the VM ran it in the full hidden
+suite while a Recon Desk card ran beside it, so it most likely passed the default five seconds. It now has 60
+seconds, like the two 450-message tests of `acc-pager` and `acc-search`; no assertion changes. (The note above
+that it expects all 1,000 rows in one view was true before e4aff62.)
