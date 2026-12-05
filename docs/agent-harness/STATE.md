@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T15:05:42+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T15:21:41+0100. Host-only copy: `state.json`.
 Kit: `f24841afb477432a1c2bce078d408c70ac67431c`
 
 ## What changed
-- decision applied D-20261205-12: hold t_5212dfc2 placed before FXL-73 triage [commit c9cafb3614c1, 2026-12-05T14:02:59+00:00, signature: by a listed key]
-- holds now: hold before FXL-73
+- block: FXL-72 · implementer (fix 1)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -98,12 +97,14 @@ Kit: `f24841afb477432a1c2bce078d408c70ac67431c`
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-72** (open): gatekeeper: todo, implementer: running, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-72** (open): gatekeeper (fix 1): todo, implementer: done, implementer (fix 1): blocked, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
+  - **mutation run errored** (no result): stryker errored twice, the retry with 3 worker(s) as well. First: stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/sr
 - **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - RCD-11 · gatekeeper (`t_6dfeeeb5`), head `None`: gates exited 124 without a usable report: f68d394dd399326ef --branch harness/RCD-11 --overlay /srv/lab/agent-harness/eval/recon-desk/harness.recondesk.toml --implement /srv/lab/agent-harness/work/runs/RCD-11/implement.json --acs /srv/lab/agent-harness/work/runs/RCD-11/criteria.json --report /srv/lab/agent-harness/work/runs/RCD-11/gates.json
+- FXL-72 · implementer (fix 1) (`t_ee86ef65`), head `7f3c8b25a2baf78eb18317ce8afb811ab6e2aa49`: Stryker injects `new Function` into src/filework.js, which makes the unchanged test_worker_offline_wrapper_forwards_and_posts source audit fail in the dry run. Reproduced in scratch; all 962 regular tests pass. AC7 forbids changing existing tests, so the harness owner needs to run the audit against pristine source or authorize splitting it from the runtime test.
 
 ## Holds
 - hold before FXL-73
