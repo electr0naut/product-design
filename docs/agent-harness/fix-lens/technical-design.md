@@ -1985,7 +1985,8 @@ damaged ones; the page parts with the stand-in worker of FXL-65.
 Sections 68 to 72 (step 3, US-022) were written on 2026-12-05 and approved in advance by Ubay Gonzalez on
 2026-12-05 ("preapproved, I dont want it stopped").
 
-New module `src/search.js`, no DOM, no file access, importing nothing; `present.js` imports it.
+The search lives in `src/filters.js` (a search is a filter), which `present.js` and `filework.js` already
+import. It adds two exports, with no DOM and no file access:
 
 - **`parseQuery(text)`** trims the text and returns null for an empty one. Otherwise, the first form that
   fits:
@@ -2018,11 +2019,12 @@ New module `src/search.js`, no DOM, no file access, importing nothing; `present.
 
 ## 69. The search box on the page (AC-120)
 
-In the filters panel, as its last child: a `div.search` holding a label `Search`, an input `#search` (type
-`search`, `maxlength` 200, placeholder `text, tag=value or #number`) and a button `Find`. The input is made afresh
-at each draw and shows the search in effect through `defaultValue` (no property is assigned from data, TR-006). Enter in the box or the button sets the
-search; an empty box removes it.  With a search set, the summary
-strip says `N of M messages` as for any filter, and `No messages match the current filters.` when none does.
+The search box is part of the page itself, not drawn by `render`: in `index.html`, just before `#summary`, a
+`form#search-form` holds a label `Search`, an input `#search` (type `search`, `maxlength` 200, placeholder
+`text, tag=value or #number`) and a button `#find` with the text `Find`. Submitting the form (Enter or `Find`)
+sets the search; an empty box removes it. `Clear filters` and a new log remove the search and empty the box.
+The box is disabled while no log is shown. With a search set, the summary strip says `N of M messages` as
+for any filter, and `No messages match the current filters.` when none does.
 
 ## 70. Lists a page at a time (AC-121)
 
@@ -2041,8 +2043,8 @@ strip says `N of M messages` as for any filter, and `No messages match the curre
 
 ## 71. Sorting and finding orders (AC-122)
 
-In a `<caption>` of the order table, with no class (the order list keeps its table and pager as its only
-children):
+In `index.html`, after the search form and before `#summary`, a `div#order-tools` (not drawn by `render`; disabled
+while no log is shown, and hidden when the log has no orders) holds:
 
 - a select `Sort orders by` (`#order-sort`) with `First message` (today's order, the default), `Last message`
   (by the number of the order's last message, the highest first), and `State` (by the state text shown in the
@@ -2059,7 +2061,7 @@ the messages shown or the selected order. The list's page line counts the orders
 
 | Ticket | What | Depends on |
 |---|---|---|
-| FXL-71 | `src/search.js` and the search as a filter in `present` on the paste path; the box on the page (sections 68 and 69, paste) | |
+| FXL-71 | `parseQuery` and `matches` in `src/filters.js` and the search as a filter in `present` on the paste path; the box on the page (sections 68 and 69, paste) | |
 | FXL-72 | The search on the file path: reading again, the cached numbers, progress, a newer search ending an older one (section 68, file) | FXL-71 |
 | FXL-73 | Sessions and trading summary a page at a time (section 70) | FXL-72 |
 | FXL-74 | Sorting and finding orders (section 71) | FXL-73 |

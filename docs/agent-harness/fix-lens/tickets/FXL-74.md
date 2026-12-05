@@ -7,7 +7,8 @@ labels = []
 +++
 Technical design section 71. PRD AC-122.
 
-In a `<caption>` of `table.order-table`, with no class attributes, add a select `#order-sort` labelled `Sort orders by` with the choices `First message`
+In `index.html`, after the search form and before `#summary`, add a `div#order-tools` (not drawn by `render`;
+disabled while no log is shown, hidden when the log has no orders) with a select `#order-sort` labelled `Sort orders by` with the choices `First message`
 (the default and today's order), `Last message` and `State`, in that order. `Last message` sorts by the number
 of the order's last message, highest first. `State` sorts by the state text shown in the list, A to Z, then by
 first message. Also add an input `#order-find` (`maxlength` 100, placeholder `ClOrdID, OrderID or ExecID`) that
@@ -27,4 +28,4 @@ Acceptance criteria
 - AC5: Sorting and finding go back to page 1 of the order list; an empty `#order-find` lists every order again.
 - AC6: Every existing test passes unchanged.
 
-Files expected to change: `src/present.js`, `src/render.js`, `src/main.js`, and tests.
+Files expected to change: `index.html`, `src/present.js`, `src/render.js`, `src/main.js`, and tests.

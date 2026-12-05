@@ -7,18 +7,19 @@ labels = []
 +++
 Technical design sections 68 and 69, the paste path. PRD AC-120 and AC-061.
 
-New module `src/search.js`, no DOM and no file access, exporting `parseQuery(text)` and
-`matches(query, text, number)` as section 68 says. `prepareView` in `src/present.js` takes `view.search` and
+`src/filters.js` gains two exports, `parseQuery(text)` and `matches(query, text, number)`, as section 68 says
+(no DOM, no file access, no new module). `prepareView` in `src/present.js` takes `view.search` and
 keeps only the valid messages that match, after the other filters. The search is then a filter like the
 others. It narrows the timeline, the cards, the order list, the trading summary and the counts. While it is
 set, malformed messages are not shown. On the paste path the text of a message is the pasted text from the
 candidate's start to its end. Every SOH byte, `^A` and `<SOH>` in it reads as `|`.
 
-On the page, the filters panel gets, as its last child, a `div.search` with the label `Search`, the input `#search` (type `search`, `maxlength` 200,
-placeholder `text, tag=value or #number`) and the button `Find`. Enter or `Find` sets the search. An empty box
-removes it. `Clear filters` clears it, and the box, made afresh at each draw, shows the search in effect
-through `defaultValue`. `view.search` is absent until a search is set. `src/search.js` imports nothing. Setting or
-clearing a search goes back to the first page.
+On the page itself (`index.html`, just before `#summary`; `render` does not draw it): a `form#search-form`
+with a label `Search`, the input `#search` (type `search`, `maxlength` 200, placeholder
+`text, tag=value or #number`) and a button `#find` with the text `Find`. Submitting the form (Enter or `Find`)
+sets the search; an empty box removes it. `Clear filters` and a new log remove the search and empty the box.
+The box is disabled while no log is shown. `view.search` is absent until a search is set. Setting or clearing
+a search goes back to the first page.
 
 Acceptance criteria
 - AC1: `parseQuery` gives null for empty or blank text; `{kind: 'number', number: 12}` for `#12`;
@@ -38,5 +39,4 @@ Acceptance criteria
   again at its place.
 - AC7: Every existing test passes unchanged.
 
-Files expected to change: new `src/search.js`, `src/present.js`, `src/render.js`, `src/main.js`, `index.html`
-if the panel is in it, and tests.
+Files expected to change: `src/filters.js`, `src/present.js`, `src/render.js`, `src/main.js`, `index.html`, and tests.

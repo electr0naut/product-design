@@ -153,7 +153,7 @@ test("applyFilters: the account filter brings the whole order, the findings filt
 
 test("the filter panel: the five filters, then the findings checkbox with its text", () => {
   draw(RESULT);
-  expect(shape(q("#summary .filters")).filter((s) => s !== "div.search")).toEqual(["label.filter", "label.filter", "label.filter", "label.filter", "label.filter", "label.findings-filter"]);
+  expect(shape(q("#summary .filters"))).toEqual(["label.filter", "label.filter", "label.filter", "label.filter", "label.filter", "label.findings-filter"]);
   const label = q("#summary .filters label.findings-filter");
   expect(shape(label)).toEqual(["input", "span"]);
   expect(label.querySelector("input").type).toBe("checkbox");
@@ -165,7 +165,7 @@ test("the filter panel: the five filters, then the findings checkbox with its te
 test("with the findings filter set: the box is ticked, the log is narrowed and Clear filters is offered", () => {
   draw(RESULT, { findings: true });
   expect(q("label.findings-filter input").checked).toBe(true);
-  expect(shape(q("#summary .filters")).filter((s) => s !== "div.search").slice(5)).toEqual(["label.findings-filter", "button.clear-filters"]);
+  expect(shape(q("#summary .filters")).slice(5)).toEqual(["label.findings-filter", "button.clear-filters"]);
   expect(cardNums()).toEqual(["#2", "#3", "#4", "#7"]);
   expect(all("article.card.malformed").length).toBe(0);
   expect(texts("#summary .stats .stat")[0]).toBe("4 of 8 messages");
