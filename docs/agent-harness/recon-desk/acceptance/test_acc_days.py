@@ -23,7 +23,7 @@ ZERO = {"MISSING_INTERNAL": 0, "MISSING_BROKER": 0, "MISMATCH": 0}
 def test_a_day_waits_until_it_is_matched(api):
     api.load("broker", [record(exec_id="E1"), record(exec_id="E2")])
     day = api.day()
-    assert day == {
+    assert {k: day[k] for k in ("broker", "trade_date", "matching", "last_matched_at", "counts")} == {
         "broker": "BRK1",
         "trade_date": "2026-12-01",
         "matching": True,

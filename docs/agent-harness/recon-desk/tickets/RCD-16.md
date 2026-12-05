@@ -27,8 +27,8 @@ Acceptance criteria
   `operator` and the detail above, and answers 200 with the break. After matching, the day has one more pair,
   with basis `OPERATOR`, and no open break for those keys.
 - AC2: Confirming breaks that are not each other's suggestion answers 409 `NOT_SUGGESTED` and changes nothing.
-  An unknown id or `with` answers 404. The viewer gets 403. Confirming the same pair twice answers 409
-  `NOT_SUGGESTED` the second time.
+  An unknown id or `with` answers 404. The viewer gets 403. Confirming the same pair again answers 409
+  `DAY_BEING_MATCHED` until the day is matched, then 409 `NOT_SUGGESTED`.
 - AC3: While the day is being matched (loaded, not matched yet), confirming answers 409 `DAY_BEING_MATCHED`.
 - AC4: Matching again with nothing changed keeps both breaks closed, writes no event and keeps the pair.
 - AC5: A correction to either execution ends the operator pair (`CHANGED`), and the next match reopens both

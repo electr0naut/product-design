@@ -20,6 +20,19 @@ ROUTES = {
     ("get", "/api/v1/breaks"),
     ("get", "/api/v1/breaks/{id}"),
 }
+#: Phase 2 (design section 21) adds these, one ticket at a time; test_acc_signoff checks the full set.
+PHASE_2_ROUTES = {
+    ("get", "/api/v1/executions/{id}"),
+    ("get", "/api/v1/executions/{id}/versions"),
+    ("get", "/api/v1/days/{broker}/{trade_date}/held"),
+    ("get", "/api/v1/days/{broker}/{trade_date}/signoffs"),
+    ("post", "/api/v1/days/{broker}/{trade_date}/signoff"),
+    ("get", "/api/v1/pairs"),
+    ("post", "/api/v1/breaks/{id}/pair"),
+    ("get", "/api/v1/brokers"),
+    ("get", "/api/v1/brokers/{broker}"),
+    ("put", "/api/v1/brokers/{broker}/tolerance"),
+}
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 
 
@@ -34,7 +47,7 @@ def test_the_document_names_exactly_the_routes_of_the_product(api):
     named = {
         (method, path) for path, item in document["paths"].items() for method in item if method in METHODS
     }
-    assert named == ROUTES
+    assert ROUTES <= named <= ROUTES | PHASE_2_ROUTES
 
 
 def test_the_default_document_pages_are_off(api):

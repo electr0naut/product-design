@@ -87,7 +87,7 @@ def test_decimals_and_times_come_back_exact_and_as_strings(api):
         "E4": ("0.3", "1000000", "2026-12-01T23:59:59Z"),
     }
     raw = json.loads(answer.text, parse_float=lambda text: pytest.fail(f"a JSON number {text}"))
-    assert set(raw["items"][0]) == EXECUTION_KEYS
+    assert set(raw["items"][0]) >= EXECUTION_KEYS
     assert raw["items"][0]["trade_date"] == "2026-12-01"
 
 

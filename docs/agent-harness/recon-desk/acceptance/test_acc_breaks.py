@@ -49,7 +49,7 @@ def test_one_break_of_each_type(api):
     assert (page["total"], page["page"], page["page_size"]) == (3, 1, 50)
     missing, extra, mismatch = page["items"]
     for item in page["items"]:
-        assert set(item) == BREAK_KEYS
+        assert set(item) >= BREAK_KEYS
         assert (item["broker"], item["trade_date"], item["state"]) == ("BRK1", "2026-12-01", "OPEN")
         assert item["close_reason"] is None and item["closed_at"] is None
         assert item["opened_at"].endswith("Z")

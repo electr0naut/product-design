@@ -103,6 +103,24 @@ class Api:
         assert answer.status_code == 200, answer.text
         return answer.json()
 
+    def execution(self, source: str, exec_id: str, broker: str = "BRK1", trade_date: str = DAY) -> dict:
+        """The one execution of that source and original key, cancelled or not."""
+        found = [
+            e
+            for e in self.items("/api/v1/executions", source=source, broker=broker, trade_date=trade_date)
+            if e["exec_id"] == exec_id
+        ]
+        assert len(found) == 1, found
+        return found[0]
+
+    def rejections(self, load: dict) -> list[tuple[int, str | None, str]]:
+        found = self.items(f"/api/v1/loads/{load['id']}/rejections")
+        return [(r["line"], r["column"], r["code"]) for r in found]
+
+    def breaks(self, **params) -> dict[str, dict]:
+        """The breaks of the filter, by exec id (one per key and day)."""
+        return {b["exec_id"]: b for b in self.items("/api/v1/breaks", **params)}
+
     def wait_matched(self, broker: str = "BRK1", trade_date: str = DAY) -> dict:
         end = time.monotonic() + DEADLINE_S
         while time.monotonic() < end:

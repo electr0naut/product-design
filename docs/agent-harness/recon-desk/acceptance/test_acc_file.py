@@ -168,30 +168,6 @@ def test_a_line_with_the_wrong_number_of_fields(api):
     ]
 
 
-def test_corrections_and_cancellations_are_not_supported_yet(api):
-    empty = dict.fromkeys(["order_id", "side", "symbol", "quantity", "price", "currency", "executed_at"], "")
-    found = rejections(
-        api,
-        [
-            record(exec_id="C1", record_type="CANCEL", ref_exec_id="E1", **empty),
-            record(exec_id="C2", record_type="CORRECT", ref_exec_id="E1"),
-            record(exec_id="C3", record_type="CORRECT", ref_exec_id=""),
-            record(exec_id="C4", record_type="CANCEL", ref_exec_id="E1", trade_date="nope"),
-            record(exec_id="C5", record_type="CANCEL", ref_exec_id="E 1"),
-            record(exec_id="C6", record_type="CORRECT", ref_exec_id="E1", side="Buy", quantity="-1"),
-        ],
-    )
-    assert [(r["line"], r["column"], r["code"]) for r in found] == [
-        (2, "record_type", "NOT_SUPPORTED_YET"),
-        (3, "record_type", "NOT_SUPPORTED_YET"),
-        (4, "ref_exec_id", "REQUIRED"),
-        (5, "trade_date", "INVALID_VALUE"),
-        (6, "ref_exec_id", "INVALID_VALUE"),
-        (7, "record_type", "NOT_SUPPORTED_YET"),
-    ]
-    assert api.get("/api/v1/executions").json()["total"] == 0
-
-
 def test_quoted_values_and_line_numbers(api):
     header = ",".join([*COLUMNS, "note"])
     row = "NEW,BRK1,{d},{e},,O1,{side},VOD.L,100,72.5,GBP,2026-12-01T09:30:00Z,{note}"

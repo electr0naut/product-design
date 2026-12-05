@@ -1,6 +1,7 @@
 # Recon Desk hidden acceptance suite
 
-Written by the reviewer from PRD v1.0 and technical design v1.0 (phase 1). **Never shown to the implementing
+Written by the reviewer from PRD v1.0 and technical design v1.0 (phase 1) and v2.0 (phase 2, sections 15 to
+25). **Never shown to the implementing
 agents.** The tests use only the HTTP API, the file format and the three fixed entry points of the design
 (`Settings`, `create_app`, `run_pending`); two tests in `test_acc_health.py` also read `schema_migrations`.
 
@@ -22,8 +23,25 @@ Files for features not built yet fail; that is expected. A test that passed once
 | `test_acc_worker.py` | RCD-8 | 5 |
 | `test_acc_breaks.py` | RCD-9 | 16 |
 | `test_acc_openapi.py` | RCD-10 | 3 |
+| `test_acc_versions.py` | RCD-11 | 16 |
+| `test_acc_held.py` | RCD-12 | 10 |
+| `test_acc_pairs.py` | RCD-13 | 5 |
+| `test_acc_tolerance.py` | RCD-14 | 9 |
+| `test_acc_suggest.py` | RCD-15 | 7 |
+| `test_acc_operator.py` | RCD-16 | 9 |
+| `test_acc_signoff.py` | RCD-17 | 8 |
+| `test_acc_late.py` | RCD-18 | 7 |
 
 Status 2026-12-02: 184 tests (the table above; pytest collects the same). A second agent built phase 1 from
 the design and tickets alone, without this folder, and the suite passed against that build on Python 3.12 in
 a throwaway container. On the VM all 184 pass on the trusted main after RCD-10 (`runs/RCD-10.md`). An earlier
 version of this line said 185; that was a miscount, the suite then held 183. Not yet run on Python 3.14.
+
+Phase 2, 2026-12-05: 71 new tests in the eight files from `test_acc_versions.py` on, 254 in all. One phase 1 test
+is retired (`test_acc_file.py::test_corrections_and_cancellations_are_not_supported_yet`, replaced by
+`test_acc_versions.py::test_corrections_and_cancellations_are_checked`). Six phase 1 tests changed only as
+design section 23 allows: exact key sets and whole objects of a load, a day, a break and an execution now accept
+new keys; `test_the_three_counts_add_up_to_the_records` uses a `CANCEL` with no `ref_exec_id`, still rejected;
+the OpenAPI test allows the phase 2 routes, and `test_acc_signoff.py` checks the full set. On the landed RCD-10
+code the 183 phase 1 tests pass and the 71 new ones fail. Each phase 2 test is written to keep passing at every
+later ticket (no exact key sets on objects that grow, no test of the interim `REFERENCE_NOT_FOUND`).

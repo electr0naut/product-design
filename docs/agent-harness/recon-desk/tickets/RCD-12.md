@@ -15,8 +15,9 @@ and 2. This repeats until none can be taken up.
 
 A load adds `"held"`: its records still held when it ends. `accepted + repeats + rejected + held` is the number
 of records in the file. A release in a later load sets the held record's `outcome` (`APPLIED`, `REPEAT` or
-`REJECTED` with `outcome_code`) and `released_by_load`. It counts in the later load's `accepted` and leaves the
-earlier load's counts as they were.
+`REJECTED` with `outcome_code`) and `released_by_load`. It counts in neither load: the earlier load's counts are
+fixed when it ends, and the later load's counts add up to the records in its own file. A record held and
+released within one load counts in that load's `accepted`.
 
 `GET /api/v1/days/{broker}/{trade_date}/held`: the day's records still held, oldest first, paged, filter
 `source`. Each is `{"id", "source", "record_type", "exec_id", "ref_exec_id", "load_id", "line"}`. A day with
