@@ -1,0 +1,41 @@
++++
+key = "FXL-71"
+title = "Search a pasted log by text, tag=value or message number"
+rank = 71
+blocked_by = ["FXL-70"]
+labels = []
++++
+Technical design sections 68 and 69, the paste path. PRD AC-120 and AC-061.
+
+New module `src/search.js`, no DOM and no file access, exporting `parseQuery(text)` and
+`matches(query, text, number)` as section 68 says. `prepareView` in `src/present.js` takes `view.search` and
+keeps only the valid messages that match, after the other filters. The search is then a filter like the
+others. It narrows the timeline, the cards, the order list, the trading summary and the counts. While it is
+set, malformed messages are not shown. On the paste path the text of a message is the pasted text from the
+candidate's start to its end. Every SOH byte, `^A` and `<SOH>` in it reads as `|`.
+
+On the page, the filters panel gets the label `Search`, the input `#search` (type `search`, `maxlength` 200,
+placeholder `text, tag=value or #number`) and the button `Find`. Enter or `Find` sets the search. An empty box
+removes it. `Clear filters` clears it, and the box shows the search in effect after every draw. Setting or
+clearing a search goes back to the first page.
+
+Acceptance criteria
+- AC1: `parseQuery` gives null for empty or blank text; `{kind: 'number', number: 12}` for `#12`;
+  `{kind: 'field', tag: 55, value: 'VOD.L'}` for `55=VOD.L`; `{kind: 'text', text}` for anything else,
+  including `#12a`, `=5`, `55=` and `12`. Text is trimmed.
+- AC2: A text search finds a message whose text holds it, without ASCII case: `vod.l` finds `55=VOD.L`.
+  `35=D|55=VOD.L` finds a message whose two fields are adjacent, whether it is delimited by SOH, `|`, `^A` or
+  `<SOH>`.
+- AC3: `55=VOD` does not find `55=VOD.L`, `155=VOD` or `55=vod`; `55=VOD.L` finds the field anywhere in the
+  message, inside a repeating group too.
+- AC4: `#7` finds message 7 and nothing else; a number past the end finds nothing and the page says
+  `No messages match the current filters.`
+- AC5: With a search set, the summary strip says `N of M messages`. The pages count only the messages found,
+  and malformed messages are not shown. The order list and the trading summary cover only the messages
+  found. Combined with another filter, both apply.
+- AC6: `Clear filters` removes the search and empties the box; every message, malformed ones included, is shown
+  again at its place.
+- AC7: Every existing test passes unchanged.
+
+Files expected to change: new `src/search.js`, `src/present.js`, `src/render.js`, `src/main.js`, `index.html`
+if the panel is in it, and tests.
