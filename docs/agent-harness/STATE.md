@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T13:16:18+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T13:30:28+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261205-6: unblocked t_6dfeeeb5 (RCD-11 · gatekeeper) [commit c9fca9f392da, 2026-12-05T12:13:54+00:00, signature: by a listed key]
+- block: RCD-11 · gatekeeper
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -88,7 +88,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-69** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-11** (open): implementer: done, planner: done, reviewer: todo, scribe: todo, triage: done
+- **RCD-11** (open): gatekeeper: blocked, implementer: done, planner: done, reviewer: todo, scribe: todo, triage: done
 - **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-13** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -102,7 +102,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
-- none
+- RCD-11 · gatekeeper (`t_6dfeeeb5`), head `None`: gatekeeper runner: cannot read the ticket key from card title 'Run the RCD-11 gates and report the result'
 
 ## Holds
 - none
