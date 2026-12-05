@@ -7,12 +7,12 @@ labels = []
 +++
 Technical design section 71. PRD AC-122.
 
-Above the order list, add a select `#order-sort` labelled `Sort orders by` with the choices `First message`
+In a `<caption>` of `table.order-table`, with no class attributes, add a select `#order-sort` labelled `Sort orders by` with the choices `First message`
 (the default and today's order), `Last message` and `State`, in that order. `Last message` sorts by the number
 of the order's last message, highest first. `State` sorts by the state text shown in the list, A to Z, then by
 first message. Also add an input `#order-find` (`maxlength` 100, placeholder `ClOrdID, OrderID or ExecID`) that
-keeps the orders with an id containing its text, case included, among the ids of the order's caption. The view
-gains `orderSort` and `orderFind`. Both go back to the first page of the order list. They do not change the
+keeps the orders with an id containing its text, case included, among the ids of the order's caption. The view gains `orderSort` (`first`, `last` or `state`) and `orderFind`, each absent until set;
+`#order-find` applies as it is typed, and under `State` an empty state text comes first. Both go back to the first page of the order list. They do not change the
 messages shown or the selected order. The order list's page line counts the orders listed and says ` shown`
 when `orderFind` or a filter narrows them.
 

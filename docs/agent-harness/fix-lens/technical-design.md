@@ -1985,7 +1985,7 @@ damaged ones; the page parts with the stand-in worker of FXL-65.
 Sections 68 to 72 (step 3, US-022) were written on 2026-12-05 and approved in advance by Ubay Gonzalez on
 2026-12-05 ("preapproved, I dont want it stopped").
 
-New module `src/search.js`, no DOM, no file access.
+New module `src/search.js`, no DOM, no file access, importing nothing; `present.js` imports it.
 
 - **`parseQuery(text)`** trims the text and returns null for an empty one. Otherwise, the first form that
   fits:
@@ -1997,10 +1997,13 @@ New module `src/search.js`, no DOM, no file access.
   The box takes at most 200 characters (`maxlength`).
 - **The text of a message** is the message as written in the log, from its first byte to its last, with
   every SOH byte, every `^A` and every `<SOH>` read as `|`. So `35=D|55=VOD` finds a message whatever its
-  delimiter, and a `field` query is a text match of `|tag=value|` against `|` + that text + `|`.
+  delimiter, and a `field` query is a text match of `|tag=value|` against `|` + that text + `|`; a value that holds `|`
+  therefore matches adjacent fields, exactly.
 - **`matches(query, text, number)`** answers for one message. Only valid messages are searched: while a search
   is set, malformed messages are not shown, as for every filter (AC-054, FXL-70).
-- **A filter like the others.** The view gains `search` (the text as typed, or absent). `prepareView` keeps only
+- **A filter like the others.** The view gains `search` (the text as typed). Like every key added in step 3
+  (`search`, `sessionPage`, `tradePage`, `orderSort`, `orderFind`), it is absent from the view until set, so
+  the first view stays as it is. `prepareView` keeps only
   the messages that match, after the other filters, and the result narrows the timeline, the cards, the order
   list, the trading summary and the counts exactly as a filter does (AC-053, AC-060, AC-061: a new search goes
   back to page 1). `Clear filters` clears the search too.
@@ -2015,9 +2018,10 @@ New module `src/search.js`, no DOM, no file access.
 
 ## 69. The search box on the page (AC-120)
 
-In the filters panel, after the selects: a label `Search`, an input `#search` (type `search`, `maxlength` 200,
-placeholder `text, tag=value or #number`) and a button `Find`. Enter in the box or the button sets the
-search; an empty box removes it. The box shows the search in effect after every draw. With a search set, the summary
+In the filters panel, as its last child: a `div.search` holding a label `Search`, an input `#search` (type
+`search`, `maxlength` 200, placeholder `text, tag=value or #number`) and a button `Find`. The input is made afresh
+at each draw and shows the search in effect through `defaultValue` (no property is assigned from data, TR-006). Enter in the box or the button sets the
+search; an empty box removes it.  With a search set, the summary
 strip says `N of M messages` as for any filter, and `No messages match the current filters.` when none does.
 
 ## 70. Lists a page at a time (AC-121)
@@ -2037,7 +2041,8 @@ strip says `N of M messages` as for any filter, and `No messages match the curre
 
 ## 71. Sorting and finding orders (AC-122)
 
-Above the order list:
+In a `<caption>` of the order table, with no class (the order list keeps its table and pager as its only
+children):
 
 - a select `Sort orders by` (`#order-sort`) with `First message` (today's order, the default), `Last message`
   (by the number of the order's last message, the highest first), and `State` (by the state text shown in the
@@ -2045,7 +2050,8 @@ Above the order list:
 - an input `#order-find` (`maxlength` 100, placeholder `ClOrdID, OrderID or ExecID`) that keeps the orders
   with an id that contains its text, case included, among the ids shown in the order's caption.
 
-The view gains `orderSort` and `orderFind`. Both go back to the first page of the order list and do not change
+The view gains `orderSort` (`first`, `last` or `state`) and `orderFind`; `#order-find` applies as it is
+typed. Under `State` an empty state text comes first. Both go back to the first page of the order list and do not change
 the messages shown or the selected order. The list's page line counts the orders listed
 (`Orders 1 to 200 of 1,204 shown` when `orderFind` or a filter narrows them).
 

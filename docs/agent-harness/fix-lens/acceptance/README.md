@@ -609,3 +609,36 @@ all messages and decoding again each go back to page 1". On the landed code it p
 full run in a throwaway container (922 of 942; the 20 that fail are in `acc-gzip` and `acc-filespage`, not
 built yet). It draws 450 messages several times and ran past the default five seconds on a busy machine. It and
 the next test, which also draws 450 messages, now have 60 seconds. No rule is changed.
+
+## Phase 3 step 3 (reviewer, 2026-12-05, for FXL-71 to FXL-74)
+
+Written from technical design sections 68 to 73 (with 52 to 67 for the worker, `present` and the file work),
+the tickets FXL-71 to FXL-74 and PRD US-022 (AC-120 to AC-122, with AC-053 to AC-061).
+
+| File | Ticket | Tests |
+|---|---|---|
+| `acc-search.test.js` | FXL-71 | 15 |
+| `acc-search-files.test.js` | FXL-72 | 8 |
+| `acc-list-pages.test.js` | FXL-73 | 7 |
+| `acc-order-sort.test.js` | FXL-74 | 6 |
+
+`acc-search` tests `parseQuery` and `matches` of `src/search.js`, the search as a filter through
+`render(result, { search })` (text without ASCII case, `|` for any of the four delimiters, `tag=value` exact and
+anywhere in the message, `#N`, the strip, timeline, order list and trading summary narrowed, malformed messages
+hidden, combined with filters and a picked order) and the box through `main.js` (`#search`, `Find`, Enter, an
+empty box, `Clear filters`, back to page 1). `acc-search-files` drives `createFileWork` with `view.search`:
+one, two and three files and a gzip file against the paste, a message cut over two files, no new reading after
+a search (bytes read stay under a quarter of the file: only cards), two searches back to back answered once,
+`progress` with step `Searching`, no request; and the page's progress line without Cancel, with the stand-in
+worker. `acc-list-pages` and `acc-order-sort` run the page: `nav.pager.session-pager` and
+`nav.pager.trade-pager`, their resets and independence from the message pager; `#order-sort` and
+`#order-find`. What each search finds is worked out from the lines written in each file.
+
+Status 2026-12-05: on the landed code (FXL-70) all 36 new tests fail (`acc-search` at import of
+`src/search.js`; the others on a missing box, pager or select, or unnarrowed results). On a reviewer's reference
+build of FXL-71 to FXL-74 in a scratch copy all 36 pass. Points in the older files that the step 3 design
+collides with are reported to the runner, not changed here: `acc-findings-page` pins the exact children of
+`div.filters`, `acc-reader-page` does not allow `present.js` to import `./search.js`, `acc-presentation` forbids
+assigning `.value` and `.id` anywhere in `src`, `acc-orders-page` pins the children of `div.order-list` and
+`acc-trades`/`acc-sessions-page` the children of `#summary`, and `acc-filespage` compares the whole first view
+exactly (so new view keys must stay absent until used).

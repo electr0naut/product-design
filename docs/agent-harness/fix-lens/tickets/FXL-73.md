@@ -11,7 +11,8 @@ The sessions table and the trading summary each show 200 rows at a time once the
 Each has a page line above its table in the form of AC-058, with four buttons: First, Previous, Next and Last.
 The forms are `Sessions 1 to 200 of 1,250` and `Symbols 201 to 400 of 640`, with ` shown` when filters
 narrow the summary. A pager is an element `nav` with the classes `pager session-pager` or
-`pager trade-pager`. The view gains `sessionPage` and `tradePage`. A change of the filters, the search or the
+`pager trade-pager`. The view gains `sessionPage` and `tradePage`, each absent until set. The
+pagers sit inside `div.sessions` and `div.trades`, above their tables; `#summary` keeps its children. A change of the filters, the search or the
 selected order goes back to the first page of the trading summary. Changing either of these pages does not
 change the page of the messages, and changing the page of the messages does not change these. With 200 rows
 or fewer, no line is shown and the panels are as today. The session notes and rules under the table stay

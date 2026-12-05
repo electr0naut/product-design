@@ -23,8 +23,8 @@ Acceptance criteria
 - AC1: For a log opened as one file, two files, or a gzip file, each kind of search gives the same messages
   as the same log pasted.
 - AC2: A message cut over two files is found by text that crosses the cut.
-- AC3: After a search, a page change and another filter with the same search read no byte of the files
-  again. Removing the search reads nothing either.
+- AC3: After a search, a page change and another filter with the same search do not search the files again:
+  only the bytes of the cards shown are read. Removing the search does not search either.
 - AC4: Two searches sent one after the other, the second before the first ends, are answered once, for the
   second, with its results.
 - AC5: `progress` with step `Searching` is posted while a search reads, and the page shows it without a
