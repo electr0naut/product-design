@@ -511,15 +511,20 @@ New error codes: `ALREADY_CANCELLED` (a rejection), `NOT_SUGGESTED`, `DAY_BEING_
 
 ## 22. Migrations
 
-- `0005_versions.sql`: `executions.state` and `version`; `execution_versions` and `execution_ids`, filled
-  for every stored execution as version 1 under its own id; `held_records`; `loads.held`.
-- `0006_pairs.sql`: `pairs`; `broker_settings`; `tolerance_changes`.
-- `0007_suggestions.sql`: `breaks.suggested_break_id`; `operator_pairs`; `PAIRED_BY_OPERATOR` added to the
-  `close_reason` check; `breaks.late`.
-- `0008_signoff.sql`: `signoffs`; `days.signoff_id`, `changed_by_load`, `last_load_id`.
+One migration per ticket of section 24, numbered on from phase 1 (the runner takes four-digit versions):
 
-Each lands with the ticket that first needs it (section 24). An upgrade from phase 1 data keeps every load,
-execution and break.
+| Migration | Ticket | Adds |
+|---|---|---|
+| `0005_versions.sql` | RCD-11 | `executions.state` and `version`; `execution_versions` and `execution_ids`, filled for every stored execution as version 1 under its own id |
+| `0006_held.sql` | RCD-12 | `held_records`; `loads.held` |
+| `0007_pairs.sql` | RCD-13 | `pairs` |
+| `0008_tolerance.sql` | RCD-14 | `broker_settings`; `tolerance_changes` |
+| `0009_suggestions.sql` | RCD-15 | `breaks.suggested_break_id` |
+| `0010_operator_pairs.sql` | RCD-16 | `operator_pairs`; `PAIRED_BY_OPERATOR` added to the `close_reason` check |
+| `0011_signoff.sql` | RCD-17 | `signoffs`; `days.signoff_id`, `changed_by_load`, `last_load_id` |
+| `0012_late.sql` | RCD-18 | `breaks.late` |
+
+An upgrade from phase 1 data keeps every load, execution and break.
 
 ## 23. What changes in phase 1 behaviour
 
@@ -533,14 +538,14 @@ execution and break.
 
 | Ticket | What lands |
 |---|---|
-| RCD-11 | Migration 0005 without `held_records`; `CORRECT` and `CANCEL` applied when their reference is found; `ALREADY_CANCELLED`; versions and ids; `state` and `version` on an execution; the two execution routes; matching and counts on live executions only |
-| RCD-12 | `held_records` and `loads.held`; holding and releasing (section 16, step 3); the held route |
-| RCD-13 | Migration 0006 without the tolerance tables; `pairs` written by `match_day`; `counts.agree` from `pairs`; the pairs route (basis `EXACT` only) |
-| RCD-14 | The tolerance tables; matching with tolerance; basis `TOLERANCE`; the three broker routes; a change matches the broker's days again |
-| RCD-15 | Migration 0007 for `suggested_break_id` only; suggestions; `suggested_pair` on a break |
-| RCD-16 | `operator_pairs` and `PAIRED_BY_OPERATOR`; the pair route; operator pairs in `match_day` and their end |
-| RCD-17 | Migration 0008; sign-off and its refusals; the sign-off routes and keys of a day; tolerance changes skip signed-off days |
-| RCD-18 | `breaks.late`; late data: the day changed after sign-off, `changed_by_load`, late breaks |
+| RCD-11 | Migration 0005; `CORRECT` and `CANCEL` applied when their reference is found; `ALREADY_CANCELLED`; versions and ids; `state` and `version` on an execution; the two execution routes; matching and counts on live executions only |
+| RCD-12 | Migration 0006; `held_records` and `loads.held`; holding and releasing (section 16, step 3); the held route |
+| RCD-13 | Migration 0007; `pairs` written by `match_day`; `counts.agree` from `pairs`; the pairs route (basis `EXACT` only) |
+| RCD-14 | Migration 0008; matching with tolerance; basis `TOLERANCE`; the three broker routes; a change matches the broker's days again |
+| RCD-15 | Migration 0009; suggestions; `suggested_pair` on a break |
+| RCD-16 | Migration 0010; `operator_pairs` and `PAIRED_BY_OPERATOR`; the pair route; operator pairs in `match_day` and their end |
+| RCD-17 | Migration 0011; sign-off and its refusals; the sign-off routes and keys of a day; tolerance changes skip signed-off days |
+| RCD-18 | Migration 0012; `breaks.late`; late data: the day changed after sign-off, `changed_by_load`, late breaks |
 
 Each ticket depends on the one before it. Each keeps the OpenAPI test passing for the routes it adds.
 
