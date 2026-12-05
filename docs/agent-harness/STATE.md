@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T13:57:30+0100. Host-only copy: `state.json`.
-Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
+Written by the runner at 2026-12-05T14:32:23+0100. Host-only copy: `state.json`.
+Kit: `f24841afb477432a1c2bce078d408c70ac67431c`
 
 ## What changed
-- hold: hidden regression after FXL-71
-- finished: FXL-71
-- holds now: accept FXL-71 (hidden regression after FXL-71), hold before FXL-72
+- kit commit is now f24841afb477432a1c2bce078d408c70ac67431c
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
