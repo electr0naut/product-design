@@ -1,5 +1,9 @@
 # FIX Lens - Technical Design
 
+**Sections 68 to 73 (phase 3 step 3, search and paged lists: US-022) were written on 2026-12-05 and
+approved in advance by Ubay Gonzalez on 2026-12-05 ("preapproved, I dont want it stopped"), with the seven
+decisions of section 73.**
+
 **Sections 62 to 67 (phase 3 step 2, several files, rotation and gzip: US-021) were written on 2026-12-03 and
 approved by Ubay Gonzalez on 2026-12-04 ("approved", to the draft and the seven decisions of section 67, each
 with a recommendation).**
@@ -1975,3 +1979,97 @@ damaged ones; the page parts with the stand-in worker of FXL-65.
 | 5 | Show the file on every card | Only with more than one file | One file then reads exactly as in step 1, and its tests stay |
 | 6 | How a gzip file is read again | Its decompressed bytes kept in a `Blob` | A gzip stream has no random access; decompressing from the start for every page would take seconds at the limit |
 | 7 | A damaged gzip file | Stop, name it, offer to read the others | AC-118 says the others are read "when the technician confirms" |
+
+## 68. Search (AC-120)
+
+Sections 68 to 72 (step 3, US-022) were written on 2026-12-05 and approved in advance by Ubay Gonzalez on
+2026-12-05 ("preapproved, I dont want it stopped").
+
+New module `src/search.js`, no DOM, no file access.
+
+- **`parseQuery(text)`** trims the text and returns null for an empty one. Otherwise, the first form that
+  fits:
+  - `#` followed by digits only: `{ kind: 'number', number }`, the message with that number.
+  - digits, `=`, then at least one character: `{ kind: 'field', tag, value }`, a message with a field of that
+    tag whose value is exactly that text, case included, wherever the field is (groups included).
+  - anything else: `{ kind: 'text', text }`, a message whose text holds it, with ASCII letters compared
+    without case.
+  The box takes at most 200 characters (`maxlength`).
+- **The text of a message** is the message as written in the log, from its first byte to its last, with
+  every SOH byte, every `^A` and every `<SOH>` read as `|`. So `35=D|55=VOD` finds a message whatever its
+  delimiter, and a `field` query is a text match of `|tag=value|` against `|` + that text + `|`.
+- **`matches(query, text, number)`** answers for one message. Only valid messages are searched: while a search
+  is set, malformed messages are not shown, as for every filter (AC-054, FXL-70).
+- **A filter like the others.** The view gains `search` (the text as typed, or absent). `prepareView` keeps only
+  the messages that match, after the other filters, and the result narrows the timeline, the cards, the order
+  list, the trading summary and the counts exactly as a filter does (AC-053, AC-060, AC-061: a new search goes
+  back to page 1). `Clear filters` clears the search too.
+- **The paste path** searches the text of each candidate (`start` to `end` of the pasted text).
+- **The file path.** The worker keeps no message text (section 55), so a search reads the log again, a piece
+  at a time, from the files or the gzip Blobs (section 64), and tests each valid message in its own bytes,
+  with `bytes: true` (section 54) and the query encoded as UTF-8. A `number` query reads nothing. The numbers
+  that match are kept for the latest query only, so paging or another filter with the same search reads
+  nothing again. While it reads, the worker posts `progress { step: 'Searching', ... }` and the page shows it
+  in the progress line without a Cancel button. A newer `view` with another search ends the older search
+  between two pieces; only the latest is answered (section 57).
+
+## 69. The search box on the page (AC-120)
+
+In the filters panel, after the selects: a label `Search`, an input `#search` (type `search`, `maxlength` 200,
+placeholder `text, tag=value or #number`) and a button `Find`. Enter in the box or the button sets the
+search; an empty box removes it. The box shows the search in effect after every draw. With a search set, the summary
+strip says `N of M messages` as for any filter, and `No messages match the current filters.` when none does.
+
+## 70. Lists a page at a time (AC-121)
+
+- **Sessions.** The sessions panel shows 200 rows at a time, with a page line above its table in the form of
+  AC-058 (`Sessions 1 to 200 of 1,250`) and the four buttons. The view gains `sessionPage`. The session
+  notes and rules under the table stay whole.
+- **Trading summary.** The same for its rows: `Symbols 1 to 200 of 640`, view `tradePage`. A change of the
+  filters, the search or the selected order goes back to the first page of the summary (AC-061).
+- **Orders** are already shown 200 at a time (step 1); nothing changes but section 71.
+- **Findings.** The page has no list of findings: findings are on the cards, which are paged, and the filter
+  `Only messages with findings` (US-013) narrows the pages to them. Nothing is added (decision 1 of
+  section 73).
+- With 200 rows or fewer, no page line is shown and the panel is as today. Each pager is the element of
+  AC-058 with the class `pager` plus `session-pager` or `trade-pager`; changing its page does not change the
+  page of the messages.
+
+## 71. Sorting and finding orders (AC-122)
+
+Above the order list:
+
+- a select `Sort orders by` (`#order-sort`) with `First message` (today's order, the default), `Last message`
+  (by the number of the order's last message, the highest first), and `State` (by the state text shown in the
+  list, A to Z, then by first message);
+- an input `#order-find` (`maxlength` 100, placeholder `ClOrdID, OrderID or ExecID`) that keeps the orders
+  with an id that contains its text, case included, among the ids shown in the order's caption.
+
+The view gains `orderSort` and `orderFind`. Both go back to the first page of the order list and do not change
+the messages shown or the selected order. The list's page line counts the orders listed
+(`Orders 1 to 200 of 1,204 shown` when `orderFind` or a filter narrows them).
+
+## 72. Tickets for step 3
+
+| Ticket | What | Depends on |
+|---|---|---|
+| FXL-71 | `src/search.js` and the search as a filter in `present` on the paste path; the box on the page (sections 68 and 69, paste) | |
+| FXL-72 | The search on the file path: reading again, the cached numbers, progress, a newer search ending an older one (section 68, file) | FXL-71 |
+| FXL-73 | Sessions and trading summary a page at a time (section 70) | FXL-72 |
+| FXL-74 | Sorting and finding orders (section 71) | FXL-73 |
+
+AC-123 (60 seconds to the first page, 2 seconds to redraw) is measured by the reviewer at acceptance of
+step 3 with the 500,000-message log of section 59, in headless Chromium: a page change, a filter, a search of
+each kind, an order picked.
+
+## 73. Decisions the PRD left open in step 3
+
+| # | Question | Recommendation | Why |
+|---|---|---|---|
+| 1 | What "the findings" of AC-121 is | The paged cards with the findings filter; no new list | There is no list of findings on the page; adding one is a feature AC-121 does not ask for |
+| 2 | How a message number is written in the box | `#` and the number | A plain number is also text (a price, a quantity); the `#` keeps both |
+| 3 | Case | Text without case for ASCII letters; `tag=value` exact | Values are case-sensitive in FIX; a technician typing text usually is not |
+| 4 | Delimiters in a query | `|` stands for the message's delimiter, whatever it is | One query works on every log the page reads |
+| 5 | Malformed messages and search | Not shown while a search is set | A search is a filter, and every filter hides them (AC-054) |
+| 6 | Search on the file path | Read the log again for each new search; keep the latest result | Keeping the text of 500,000 messages is the memory step 1 removed; at 95.9 MB a read is well under 2 s |
+| 7 | Sort by last message | Highest last message first | The orders active most recently are the ones asked about |
