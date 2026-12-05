@@ -1,12 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-05T19:16:11+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T19:19:28+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- hold: hidden regression after FXL-73
-- finished: FXL-73
-- holds now: accept FXL-73 (hidden regression after FXL-73)
+- decision applied D-20261205-17: refreshed the fix-lens copies from 8d53ac14fbed: design sha256 c62f0c3bf957, 73 hidden test files [commit 3e06caeabee7, 2026-12-05T18:17:40+00:00, signature: by a listed key]
+- decision applied D-20261205-18: released accept FXL-73 (t_2f4d49e3), held after a hidden regression [commit 3e06caeabee7, 2026-12-05T18:17:40+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -92,7 +92,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-11** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-12** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-13** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
+- **RCD-13** (open): gatekeeper: todo, implementer: running, planner: done, reviewer: todo, scribe: todo, triage: done
 - **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-16** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -101,13 +101,13 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 
 ## Blocks
 - none
 
 ## Holds
-- accept FXL-73 (hidden regression after FXL-73)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-73', 'enabled': True, 'passed': 972, 'total': 983, 'regressions': ['test/acc-pick.test.js > a thousand averages on a half at the ninth decimal, each checked against whole-number arithmetic'], 'trusted_main': '4d605b7afd0d5e7e70f89da353fc2d3b4ab3157b'}
