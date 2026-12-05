@@ -26,6 +26,11 @@ Acceptance criteria
 - AC4: Sorting or finding does not change the cards, the timeline, the page of messages or the selected
   order's story.
 - AC5: Sorting and finding go back to page 1 of the order list; an empty `#order-find` lists every order again.
-- AC6: Every existing test passes unchanged.
+- AC6: Every existing test passes unchanged, except one: in `test/page.test.js`,
+  `test_page_search_form_follows_paste_lifecycle` asserts `expect(form.nextElementSibling.id).toBe('summary')`,
+  which this ticket's placement makes false. Replace that one assertion with
+  `expect(form.nextElementSibling.id).toBe('order-tools')` followed by
+  `expect(form.nextElementSibling.nextElementSibling.id).toBe('summary')`. This is the owner's written
+  permission for that change (decision D-20261205-19) and for no other change to an existing test.
 
 Files expected to change: `index.html`, `src/present.js`, `src/render.js`, `src/main.js`, and tests.
