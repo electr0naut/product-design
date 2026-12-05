@@ -1,0 +1,13 @@
+{
+  "id": "D-20261205-5",
+  "action": "load_tickets",
+  "key": "FXL-71",
+  "tickets": [
+    "FXL-71",
+    "FXL-72",
+    "FXL-73",
+    "FXL-74"
+  ],
+  "commit": "84f3594ed95f58ae270419655ca4e1aa45f3e89a",
+  "reason": "FIX Lens phase 3 step 3, the four tickets of technical design section 72 (Ubay Gonzalez approved the design in advance on 2026-12-05 (\"preapproved, I dont want it stopped\")), each blocked by the one before it, FXL-71 by FXL-70, which is finished. Copies refreshed from this commit by D-20261205-4. Nothing is held."
+}
