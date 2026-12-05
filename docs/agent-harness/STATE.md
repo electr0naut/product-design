@@ -1,12 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-05T19:19:28+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T20:23:54+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- decision applied D-20261205-17: refreshed the fix-lens copies from 8d53ac14fbed: design sha256 c62f0c3bf957, 73 hidden test files [commit 3e06caeabee7, 2026-12-05T18:17:40+00:00, signature: by a listed key]
-- decision applied D-20261205-18: released accept FXL-73 (t_2f4d49e3), held after a hidden regression [commit 3e06caeabee7, 2026-12-05T18:17:40+00:00, signature: by a listed key]
-- holds now: none
+- finished: RCD-13
+- block: FXL-74 · implementer
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -92,8 +91,8 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-11** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-12** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-13** (open): gatekeeper: todo, implementer: running, planner: done, reviewer: todo, scribe: todo, triage: done
-- **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-13** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 - **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-16** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -101,10 +100,10 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-74** (open): gatekeeper: todo, implementer: blocked, planner: done, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-74 · implementer (`t_1a310c48`), head `None`: FXL-74 requires #order-tools between #search-form and #summary, but AC6 forbids changing the existing test at test/page.test.js:697 that requires #summary to immediately follow #search-form. All other 980 tests pass. Please authorize updating that one assertion or revise the placement requirement; the candidate is preserved in FXL-74/candidate.patch.
 
 ## Holds
 - none
@@ -113,7 +112,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 {'ticket': 'FXL-73', 'enabled': True, 'passed': 972, 'total': 983, 'regressions': ['test/acc-pick.test.js > a thousand averages on a half at the ninth decimal, each checked against whole-number arithmetic'], 'trusted_main': '4d605b7afd0d5e7e70f89da353fc2d3b4ab3157b'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-05 20:00 +0100: 7 calls, $6.67 so far; last answer `rejected` (isUsingOverage True, overageInUse True, overageResetsAt 1798761600, overageStatus allowed)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 1 calls, $0.87 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.25)
 
 ## Profiles
 | profile | default | fallbacks |
