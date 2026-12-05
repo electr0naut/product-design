@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-7",
+  "action": "hold",
+  "repo": "fix-lens",
+  "key": "FXL-72",
+  "reason": "Make a gap with no running card so Ubay can deploy kit f24841a (J-20261205-1, proof 1016 passed): harness-deploy refused at 13:2x because FXL-71 · scribe was running ('deploy refused: a worker card is running'). RCD-11 is blocked, so with FXL-72 held nothing starts after FXL-71 lands. Released by a later decision once the host kit is f24841a."
+}
