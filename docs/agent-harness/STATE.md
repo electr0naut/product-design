@@ -1,11 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-05T13:32:15+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T13:57:30+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- decision applied D-20261205-7: hold t_819ae274 placed before FXL-72 triage [commit 3fcfbebf12b7, 2026-12-05T12:29:10+00:00, signature: by a listed key]
-- holds now: hold before FXL-72
+- hold: hidden regression after FXL-71
+- finished: FXL-71
+- holds now: accept FXL-71 (hidden regression after FXL-71), hold before FXL-72
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -97,7 +98,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **RCD-16** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
-- **FXL-71** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: running, triage: done
+- **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-72** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -106,10 +107,11 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - RCD-11 · gatekeeper (`t_6dfeeeb5`), head `None`: gatekeeper runner: cannot read the ticket key from card title 'Run the RCD-11 gates and report the result'
 
 ## Holds
+- accept FXL-71 (hidden regression after FXL-71)
 - hold before FXL-72
 
 ## Last hidden-suite result
-{'ticket': 'FXL-70', 'enabled': True, 'passed': 942, 'total': 942, 'regressions': [], 'trusted_main': '5be8388649c71fd6b81ee92dd797ff392abaa9cd'}
+{'ticket': 'FXL-71', 'enabled': True, 'passed': 947, 'total': 979, 'regressions': ['test/acc-core.test.js > 60,000 different messages have 60,000 identities, each half different too, made in good time', 'test/acc-orderbook.test.js > 9,000 fills of one order are read in under 1 second', 'test/acc-pager.test.js > 450 messages: the page line and the cards of pages 1, 2 and 3'], 'trusted_main': '76a22a44068ea9c373ac91155a84eb7398681489'}
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-05 15:00 +0100: 1 calls, $1.16 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
