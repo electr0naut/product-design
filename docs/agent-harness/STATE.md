@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T17:35:53+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T17:50:09+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- finished: RCD-11
+- finished: FXL-72
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -89,7 +89,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
   - **mutation run errored** (no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-11** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
 - **RCD-13** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -97,8 +97,8 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-72** (open): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: running, triage: done
-- **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
+- **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 - **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
@@ -108,7 +108,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-71', 'enabled': True, 'passed': 947, 'total': 979, 'regressions': ['test/acc-core.test.js > 60,000 different messages have 60,000 identities, each half different too, made in good time', 'test/acc-orderbook.test.js > 9,000 fills of one order are read in under 1 second', 'test/acc-pager.test.js > 450 messages: the page line and the cards of pages 1, 2 and 3'], 'trusted_main': '76a22a44068ea9c373ac91155a84eb7398681489'}
+{'ticket': 'FXL-72', 'enabled': True, 'passed': 961, 'total': 979, 'regressions': [], 'trusted_main': '7f3c8b25a2baf78eb18317ce8afb811ab6e2aa49'}
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-05 20:00 +0100: 4 calls, $4.41 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
