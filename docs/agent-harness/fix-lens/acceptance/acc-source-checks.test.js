@@ -35,7 +35,7 @@ test("the wrapper test still drives open and view and checks both answers", () =
 test("static checks name the contained-modules test with the four modules and four checks", () => {
   const body = testBody(STATIC, "test_static_checks_worker_modules_stay_contained");
   expect(body).not.toBeNull();
-  for (const module of ["worker", "filework", "pieces", "core"]) expect(body).toContain(`'${module}'`);
+  for (const name of ["worker", "filework", "pieces", "core"]) expect(body).toContain(`'${name}'`);
   expect(body).toMatch(/auditSource/);
   for (const word of ["importScripts", "localStorage", "sessionStorage", "indexedDB", "cookieStore", "caches", "openDatabase"])
     expect(body).toContain(word);
@@ -44,11 +44,11 @@ test("static checks name the contained-modules test with the four modules and fo
 });
 
 test("the four modules pass the same checks", () => {
-  for (const module of ["worker", "filework", "pieces", "core"]) {
-    const source = readFileSync(`src/${module}.js`, "utf8");
-    expect(auditSource(source), module).toEqual([]);
+  for (const name of ["worker", "filework", "pieces", "core"]) {
+    const source = readFileSync(`src/${name}.js`, "utf8");
+    expect(auditSource(source), name).toEqual([]);
     expect(source).not.toMatch(/\b(?:importScripts|localStorage|sessionStorage|indexedDB|cookieStore|caches|openDatabase)\b/);
-    if (module === "worker") expect(source.trimEnd().split("\n").length).toBeLessThanOrEqual(12);
-    if (module === "filework") expect(source).not.toMatch(/\b(?:self|document|window|postMessage|onmessage)\b/);
+    if (name === "worker") expect(source.trimEnd().split("\n").length).toBeLessThanOrEqual(12);
+    if (name === "filework") expect(source).not.toMatch(/\b(?:self|document|window|postMessage|onmessage)\b/);
   }
 });
