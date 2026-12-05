@@ -40,7 +40,7 @@ def test_the_execution_arriving_later_releases_the_held_correction(api):
     late = api.load("broker", [record(exec_id="E1")])
     assert counts(late) == (1, 0, 0, 0)
     e = api.execution("broker", "E1")
-    assert (e["version"], e["price"], e["load_id"]) == (2, "73", late["id"])
+    assert (e["version"], e["price"], e["load_id"]) == (2, "73", early["id"])
     assert api.items(HELD) == []
     assert api.get(f"/api/v1/loads/{early['id']}").json()["held"] == 1
     versions = api.get(f"/api/v1/executions/{e['id']}/versions").json()

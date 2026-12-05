@@ -20,7 +20,7 @@ do not change.
 
 An execution adds `"state"` (`LIVE` or `CANCELLED`) and `"version"`. `GET /api/v1/executions` lists cancelled
 executions too and takes a filter `state` (`LIVE` or `CANCELLED`, else 422 `PARAMETER_INVALID`). New routes:
-`GET /api/v1/executions/{id}` and `GET /api/v1/executions/{id}/versions` (oldest first, not paged, each
+`GET /api/v1/executions/{id}` and `GET /api/v1/executions/{id}/versions` (oldest first, not paged: a JSON array, each
 `{"version", "record_type", "exec_id", "order_id", "side", "symbol", "quantity", "price", "currency",
 "executed_at", "load_id", "line"}`, with null values for a `CANCEL`). Matching and a day's `broker` and
 `internal` counts use live executions only.

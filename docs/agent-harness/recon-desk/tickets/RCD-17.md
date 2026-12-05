@@ -11,7 +11,7 @@ and section 22 (`0011_signoff.sql`). PRD AC-070, AC-071, AC-073 and the sign-off
 `POST /api/v1/days/{broker}/{trade_date}/signoff`, operator only, no body. It refuses with 404 `NOT_FOUND`,
 409 `DAY_BEING_MATCHED`, 409 `ALREADY_SIGNED_OFF` or 409 `DAY_HAS_OPEN_BREAKS` (`details.open_breaks`, the
 count), the first that applies, in that order. Otherwise it answers 201 with the day.
-`GET /api/v1/days/{broker}/{trade_date}/signoffs` lists the sign-offs oldest first, each
+`GET /api/v1/days/{broker}/{trade_date}/signoffs` lists the sign-offs oldest first, as a JSON array, each
 `{"id", "signed_by", "signed_at"}`, not paged. An unknown day answers 404.
 
 A day adds `"signed_off"`, `"signed_off_at"`, `"signed_off_by"`, `"changed_after_signoff"` (false until RCD-18)
