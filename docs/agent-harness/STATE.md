@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T20:26:03+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T21:35:27+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- decision applied D-20261205-19: unblocked t_1a310c48 (FXL-74 · implementer) [commit 5dcbde28fd60, 2026-12-05T19:24:32+00:00, signature: by a listed key]
+- finished: RCD-14
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -91,15 +91,15 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **RCD-11** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-12** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-13** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
-- **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-14** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 - **RCD-16** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-74** (open): gatekeeper: todo, implementer: ready, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-74** (open): gatekeeper: todo, implementer: triage, planner: done, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
 - none
@@ -111,6 +111,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 {'ticket': 'FXL-73', 'enabled': True, 'passed': 972, 'total': 983, 'regressions': ['test/acc-pick.test.js > a thousand averages on a half at the ninth decimal, each checked against whole-number arithmetic'], 'trusted_main': '4d605b7afd0d5e7e70f89da353fc2d3b4ab3157b'}
 
 ## Claude's usage windows
+- `five_hour`, resets 2026-12-06 01:00 +0100: 1 calls, $0.86 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 - `seven_day`, resets 2026-12-11 19:00 +0100: 1 calls, $0.87 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.25)
 
 ## Profiles
