@@ -123,7 +123,7 @@ def test_a_correction_ends_the_operator_pair_and_reopens_both(api):
 
 def test_a_cancel_ends_the_operator_pair(api):
     b, i = suggested(api)
-    pair(api, b["id"], i["id"])
+    assert pair(api, b["id"], i["id"]).status_code == 200
     api.match()
     api.load("broker", [record(record_type="CANCEL", exec_id="X7", ref_exec_id="B7")])
     api.match()
@@ -135,7 +135,7 @@ def test_a_cancel_ends_the_operator_pair(api):
 
 def test_an_execution_under_the_same_key_ends_the_operator_pair(api):
     b, i = suggested(api)
-    pair(api, b["id"], i["id"])
+    assert pair(api, b["id"], i["id"]).status_code == 200
     api.match()
     api.load("internal", [record(exec_id="B7", order_id="O7")])
     api.match()

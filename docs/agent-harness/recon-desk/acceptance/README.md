@@ -45,3 +45,9 @@ new keys; `test_the_three_counts_add_up_to_the_records` uses a `CANCEL` with no 
 the OpenAPI test allows the phase 2 routes, and `test_acc_signoff.py` checks the full set. On the landed RCD-10
 code the 183 phase 1 tests pass and the 71 new ones fail. Each phase 2 test is written to keep passing at every
 later ticket (no exact key sets on objects that grow, no test of the interim `REFERENCE_NOT_FOUND`).
+
+Checked 2026-12-05 against a reference build of RCD-11 to RCD-18 made by a second agent from the design and
+tickets alone: at each of the eight commits every test of that ticket and the ones before passes, and no test
+that passed at one commit fails at a later one. Two tests of `test_acc_late.py` (a load of repeats, and a change
+matching does not see, leave the sign-off) pass from RCD-17, since they check that nothing changes; they must
+keep passing at RCD-18.
