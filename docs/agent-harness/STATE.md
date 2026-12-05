@@ -1,15 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-05T14:59:10+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T15:05:42+0100. Host-only copy: `state.json`.
 Kit: `f24841afb477432a1c2bce078d408c70ac67431c`
 
 ## What changed
-- decision applied D-20261205-8: refreshed the fix-lens copies from 7c8a2cb9dbc8: design sha256 c62f0c3bf957, 72 hidden test files [commit 7cb32c87c626, 2026-12-05T13:31:35+00:00, signature: by a listed key]
-- decision applied D-20261205-9: released accept FXL-71 (t_fdd304b8), held after a hidden regression [commit 795ed989cbaf, 2026-12-05T13:32:10+00:00, signature: by a listed key]
-- decision applied D-20261205-10: released hold t_819ae274 before FXL-72 [commit 795ed989cbaf, 2026-12-05T13:32:10+00:00, signature: by a listed key]
-- decision applied D-20261205-11: unblocked t_6dfeeeb5 (RCD-11 · gatekeeper) [commit 795ed989cbaf, 2026-12-05T13:32:10+00:00, signature: by a listed key]
-- block: RCD-11 · gatekeeper
-- holds now: none
+- decision applied D-20261205-12: hold t_5212dfc2 placed before FXL-73 triage [commit c9cafb3614c1, 2026-12-05T14:02:59+00:00, signature: by a listed key]
+- holds now: hold before FXL-73
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -102,7 +98,7 @@ Kit: `f24841afb477432a1c2bce078d408c70ac67431c`
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-72** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-72** (open): gatekeeper: todo, implementer: running, planner: done, reviewer: todo, scribe: todo, triage: done
 - **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
@@ -110,13 +106,13 @@ Kit: `f24841afb477432a1c2bce078d408c70ac67431c`
 - RCD-11 · gatekeeper (`t_6dfeeeb5`), head `None`: gates exited 124 without a usable report: f68d394dd399326ef --branch harness/RCD-11 --overlay /srv/lab/agent-harness/eval/recon-desk/harness.recondesk.toml --implement /srv/lab/agent-harness/work/runs/RCD-11/implement.json --acs /srv/lab/agent-harness/work/runs/RCD-11/criteria.json --report /srv/lab/agent-harness/work/runs/RCD-11/gates.json
 
 ## Holds
-- none
+- hold before FXL-73
 
 ## Last hidden-suite result
 {'ticket': 'FXL-71', 'enabled': True, 'passed': 947, 'total': 979, 'regressions': ['test/acc-core.test.js > 60,000 different messages have 60,000 identities, each half different too, made in good time', 'test/acc-orderbook.test.js > 9,000 fills of one order are read in under 1 second', 'test/acc-pager.test.js > 450 messages: the page line and the cards of pages 1, 2 and 3'], 'trusted_main': '76a22a44068ea9c373ac91155a84eb7398681489'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-05 15:00 +0100: 1 calls, $1.16 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
