@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-15",
+  "action": "release",
+  "repo": "fix-lens",
+  "key": "FXL-73",
+  "reason": "The hold before FXL-73 (D-20261205-12) made a gap for the deploy of the gates timeout fix; kit 33b8a32 is deployed (STATE.md). FXL-73 still waits for FXL-72 to be accepted, as the queue orders it."
+}
