@@ -77,7 +77,7 @@ function digest() {
 }
 function pasted(text, view) {
   page();
-  render(analyse(text), view, {});
+  render(analyse(text), view, {}, text);
   return digest();
 }
 let asked = 0;
@@ -385,7 +385,7 @@ test("FXL-72 AC5 on the page: a search on a file is sent as view.search, and Sea
   w.answer({ type: "ready", file: "session.log", bytes: 4 * MB, messages: 600, files: [{ name: "session.log", bytes: 4 * MB, messages: 600, first: null, last: null }], duplicates: [] });
   const firstView = w.posted.at(-1);
   expect(firstView.type).toBe("view");
-  w.answer({ type: "presented", id: firstView.id, presented: present(analyse(TEXT), undefined) });
+  w.answer({ type: "presented", id: firstView.id, presented: present(analyse(TEXT), undefined, TEXT) });
   expect(shownEl("#progress")).toBe(false);
   expect(cardNums().length).toBe(200);
   find("needle");
@@ -401,7 +401,7 @@ test("FXL-72 AC5 on the page: a search on a file is sent as view.search, and Sea
   w.answer({ type: "progress", step: "Searching", bytesRead: 3 * MB, bytesTotal: 4 * MB, messages: 450 });
   expect(q("#progress-text").textContent).toContain("3.0 MB of 4.0 MB");
   expect(shownEl("#cancel-button")).toBe(false);
-  w.answer({ type: "presented", id: asked.id, presented: present(analyse(TEXT), { search: "needle" }) });
+  w.answer({ type: "presented", id: asked.id, presented: present(analyse(TEXT), { search: "needle" }, TEXT) });
   expect(cardNums()).toEqual(found(LINES, "needle"));
   expect(shownEl("#progress")).toBe(false);
   expect(q("#search").value).toBe("needle");

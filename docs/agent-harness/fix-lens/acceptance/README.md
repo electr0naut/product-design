@@ -656,3 +656,12 @@ reference change (the loop moved as the ticket says, the two imports removed) al
 tree in the reviewer's container and pass on the VM. The copies are refreshed and FXL-75 is loaded only after
 FXL-74 finishes, so the file does not run against FXL-72 to FXL-74. Once FXL-75 lands, `test/filework.test.js`
 leaves `[mutation] source_text_tests` by a kit change.
+
+## FXL-72 (2026-12-05): `acc-search-files` passes the pasted text
+
+FXL-72 landed with 4 of the 8 `acc-search-files` tests failing. As with `acc-search` for FXL-71, the test drew
+the pasted log with `render(result, view, {})` and `present(result, view)`, without the pasted text that design
+section 68 names, so the paste side of each comparison was never searched (200 cards for every query). The test
+now passes the text in all three places. Checked in a throwaway container: 8 of 8 on the landed FXL-72 code and
+on the reference build. The reviewer's F1 (malformed messages hidden while a search is on) is what the design
+asks for: every narrowed view hides them, and `acc-search` passes 15 of 15.
