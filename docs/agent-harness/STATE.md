@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-05T13:30:28+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T13:32:15+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- block: RCD-11 · gatekeeper
+- decision applied D-20261205-7: hold t_819ae274 placed before FXL-72 triage [commit 3fcfbebf12b7, 2026-12-05T12:29:10+00:00, signature: by a listed key]
+- holds now: hold before FXL-72
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -105,7 +106,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - RCD-11 · gatekeeper (`t_6dfeeeb5`), head `None`: gatekeeper runner: cannot read the ticket key from card title 'Run the RCD-11 gates and report the result'
 
 ## Holds
-- none
+- hold before FXL-72
 
 ## Last hidden-suite result
 {'ticket': 'FXL-70', 'enabled': True, 'passed': 942, 'total': 942, 'regressions': [], 'trusted_main': '5be8388649c71fd6b81ee92dd797ff392abaa9cd'}
