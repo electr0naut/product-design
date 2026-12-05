@@ -1,10 +1,14 @@
 # Harness state
 
-Written by the runner at 2026-12-04T22:52:36+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T12:30:48+0100. Host-only copy: `state.json`.
 Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 
 ## What changed
-- finished: FXL-70
+- decision applied D-20261205-1: refreshed the recon-desk copies from 84f3594ed95f: design sha256 d91b711e63b9, 18 hidden test files [commit 8380d93cb910, 2026-12-05T11:25:17+00:00, signature: by a listed key]
+- decision applied D-20261205-2: retired 1 hidden test(s) from the recon-desk history [commit 8380d93cb910, 2026-12-05T11:25:17+00:00, signature: by a listed key]
+- decision applied D-20261205-3: loaded 8 ticket(s) from 84f3594ed95f. RCD-11: triage t_7feb22ad, gate t_244989b9, triage waits on accept RCD-10. RCD-12: triage t_4d55f37a, gate t_4817df41, triage waits on accept RCD-11. RCD-13: triage t_13129aec, gate t_e58d10ce, triage waits on accept RCD-12. RCD-14: triage t_e7df2b67, gate t_78a0cebf, triage waits on accept RCD-13. RCD-15: triage t_bd6b55ab, gate t_8f5fe49e, triage waits on accept RCD-14. RCD-16: triage t_2877b03f, gate t_7fccec88, triage waits on accept RCD-15. RCD-17: triage t_86b45443, gate t_436d79ba, triage waits on accept RCD-16. RCD-18: triage t_195df7e8, gate t_295ada06, triage waits on accept RCD-17 [commit 8380d93cb910, 2026-12-05T11:25:17+00:00, signature: by a listed key]
+- decision applied D-20261205-4: refreshed the fix-lens copies from 84f3594ed95f: design sha256 0a38b05327a7, 72 hidden test files [commit 8380d93cb910, 2026-12-05T11:25:17+00:00, signature: by a listed key]
+- decision applied D-20261205-5: loaded 4 ticket(s) from 84f3594ed95f. FXL-71: triage t_e42e8af6, gate t_fdd304b8, triage waits on accept FXL-70. FXL-72: triage t_97456be2, gate t_d5019abc, triage waits on accept FXL-71. FXL-73: triage t_e87297fd, gate t_2f4d49e3, triage waits on accept FXL-72. FXL-74: triage t_88460996, gate t_27d1461f, triage waits on accept FXL-73 [commit 8380d93cb910, 2026-12-05T11:25:17+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -88,6 +92,18 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 - **FXL-69** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (report-only, no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **RCD-11** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
+- **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-13** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-16** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-71** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-72** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - none
@@ -99,7 +115,7 @@ Kit: `b0628756f1389b0e04563bc21659f5bedc1ab6ce`
 {'ticket': 'FXL-70', 'enabled': True, 'passed': 942, 'total': 942, 'regressions': [], 'trusted_main': '5be8388649c71fd6b81ee92dd797ff392abaa9cd'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-05 00:00 +0100: 7 calls, $8.37 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
