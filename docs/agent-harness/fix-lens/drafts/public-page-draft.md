@@ -48,9 +48,14 @@ What can still go wrong is listed in section 3.
 
 All run independently: no reviewer sees another's findings until all have reported.
 
+`spec-security-review` (Trackmind, community plugin, v0.1.0, installed 2026-12-05) was read in full before
+use: Markdown instructions only, with no hooks, scripts or network calls, and read-only unless asked to fix.
+It is written for backends, so it has no checks for headers, CSP, parser denial of service or hosting; the
+other rows of this table cover those.
+
 | Reviewer | How it runs | Angle |
 |---|---|---|
-| Claude (Opus) | this cloud session, read-only on the release commit | whole scope, threat model first |
+| Claude (Opus) | this cloud session, read-only on the release commit, following the `spec-security-review` skill (frontend XSS and supply-chain tracks, its finding format and validation summary) | whole scope, threat model first |
 | Claude (Sonnet) | `claude -p` on the VM, read-only job | hostile inputs and the renderer |
 | OpenAI (gpt-6-sol, Codex) | VM read-only job | whole scope, blind to the others |
 | Qwen 3.7 plus | VM read-only job | supply chain, build and headers |
