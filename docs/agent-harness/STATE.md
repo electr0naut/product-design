@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T17:50:09+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T17:53:36+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- finished: FXL-72
+- decision applied D-20261205-16: refreshed the fix-lens copies from ef75889c4a36: design sha256 c62f0c3bf957, 73 hidden test files [commit b40bd10af155, 2026-12-05T16:51:54+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -89,7 +89,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
   - **mutation run errored** (no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-11** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
+- **RCD-12** (open): gatekeeper: todo, implementer: running, planner: done, reviewer: todo, scribe: todo, triage: done
 - **RCD-13** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
