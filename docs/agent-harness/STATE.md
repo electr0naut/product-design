@@ -1,13 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T17:15:26+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T17:35:53+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- decision applied D-20261205-13: unblocked t_ee86ef65 (FXL-72 · implementer (fix 1)) [commit 053c89b9f781, 2026-12-05T15:22:59+00:00, signature: by a listed key]
-- decision applied D-20261205-14: unblocked t_6dfeeeb5 (RCD-11 · gatekeeper) [commit 053c89b9f781, 2026-12-05T15:22:59+00:00, signature: by a listed key]
-- decision applied D-20261205-15: released hold t_5212dfc2 before FXL-73 [commit 053c89b9f781, 2026-12-05T15:22:59+00:00, signature: by a listed key]
-- holds now: none
+- finished: RCD-11
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -91,8 +88,8 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-69** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-11** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: running, triage: done
-- **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **RCD-11** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 - **RCD-13** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -100,8 +97,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-72** (open): gatekeeper (fix 1): ready, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
-  - **mutation run errored** (no result): stryker errored twice, the retry with 3 worker(s) as well. First: stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/sr
+- **FXL-72** (open): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: running, triage: done
 - **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
@@ -115,7 +111,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 {'ticket': 'FXL-71', 'enabled': True, 'passed': 947, 'total': 979, 'regressions': ['test/acc-core.test.js > 60,000 different messages have 60,000 identities, each half different too, made in good time', 'test/acc-orderbook.test.js > 9,000 fills of one order are read in under 1 second', 'test/acc-pager.test.js > 450 messages: the page line and the cards of pages 1, 2 and 3'], 'trusted_main': '76a22a44068ea9c373ac91155a84eb7398681489'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-05 20:00 +0100: 2 calls, $2.00 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-05 20:00 +0100: 4 calls, $4.41 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
