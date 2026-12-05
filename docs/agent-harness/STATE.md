@@ -1,10 +1,13 @@
 # Harness state
 
-Written by the runner at 2026-12-05T16:18:50+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T17:15:26+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- kit commit is now 33b8a32c5a14470f273a3a720f6a192b788b3b70
+- decision applied D-20261205-13: unblocked t_ee86ef65 (FXL-72 · implementer (fix 1)) [commit 053c89b9f781, 2026-12-05T15:22:59+00:00, signature: by a listed key]
+- decision applied D-20261205-14: unblocked t_6dfeeeb5 (RCD-11 · gatekeeper) [commit 053c89b9f781, 2026-12-05T15:22:59+00:00, signature: by a listed key]
+- decision applied D-20261205-15: released hold t_5212dfc2 before FXL-73 [commit 053c89b9f781, 2026-12-05T15:22:59+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -88,7 +91,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-69** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (no result): stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/src/concurrent/pool.js:34:28) at async file:///srv/lab/agent-harness
 - **FXL-70** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-11** (open): gatekeeper: blocked, implementer: done, planner: done, reviewer: todo, scribe: todo, triage: done
+- **RCD-11** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: running, triage: done
 - **RCD-12** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-13** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -97,23 +100,22 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-72** (open): gatekeeper (fix 1): todo, implementer: done, implementer (fix 1): blocked, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
+- **FXL-72** (open): gatekeeper (fix 1): ready, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
   - **mutation run errored** (no result): stryker errored twice, the retry with 3 worker(s) as well. First: stryker wrote no report (exit 1): Item.execute (file:///srv/lab/agent-harness/deps/fix-lens/node_modules/(at)stryker-mutator/core/dist/sr
 - **FXL-73** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-74** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
-- RCD-11 · gatekeeper (`t_6dfeeeb5`), head `None`: gates exited 124 without a usable report: f68d394dd399326ef --branch harness/RCD-11 --overlay /srv/lab/agent-harness/eval/recon-desk/harness.recondesk.toml --implement /srv/lab/agent-harness/work/runs/RCD-11/implement.json --acs /srv/lab/agent-harness/work/runs/RCD-11/criteria.json --report /srv/lab/agent-harness/work/runs/RCD-11/gates.json
-- FXL-72 · implementer (fix 1) (`t_ee86ef65`), head `7f3c8b25a2baf78eb18317ce8afb811ab6e2aa49`: Stryker injects `new Function` into src/filework.js, which makes the unchanged test_worker_offline_wrapper_forwards_and_posts source audit fail in the dry run. Reproduced in scratch; all 962 regular tests pass. AC7 forbids changing existing tests, so the harness owner needs to run the audit against pristine source or authorize splitting it from the runtime test.
+- none
 
 ## Holds
-- hold before FXL-73
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-71', 'enabled': True, 'passed': 947, 'total': 979, 'regressions': ['test/acc-core.test.js > 60,000 different messages have 60,000 identities, each half different too, made in good time', 'test/acc-orderbook.test.js > 9,000 fills of one order are read in under 1 second', 'test/acc-pager.test.js > 450 messages: the page line and the cards of pages 1, 2 and 3'], 'trusted_main': '76a22a44068ea9c373ac91155a84eb7398681489'}
 
 ## Claude's usage windows
-- none open (as far as the review calls say)
+- `five_hour`, resets 2026-12-05 20:00 +0100: 2 calls, $2.00 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
