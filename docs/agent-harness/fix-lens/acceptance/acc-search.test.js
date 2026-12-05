@@ -2,7 +2,7 @@
 // FXL-71: search a pasted log by text, tag=value or message number (design sections 68 and 69, the paste path;
 // PRD AC-120, AC-053, AC-054, AC-060, AC-061). `parseQuery` and `matches` are tested as the design names them;
 // they live in `src/filters.js` (no `src/search.js`). The search as a filter is tested through
-// `render(result, view)` with `view.search`, and the box, which `index.html` holds just before `#summary`,
+// `render(result, view, handlers, pasteText)` with `view.search` and the pasted text (design section 68), and the box, which `index.html` holds just before `#summary`,
 // through `src/main.js`. Every expected number is the place of a message written here.
 // Runs from the repo root.
 import { test, expect, vi } from "vitest";
@@ -38,7 +38,7 @@ async function boot() {
 const q = (sel) => document.querySelector(sel);
 const all = (sel) => [...document.querySelectorAll(sel)];
 const texts = (sel) => all(sel).map((n) => n.textContent.trim());
-const draw = (result, view, handlers = {}) => { page(); render(result, view, handlers); };
+const draw = (result, view, text, handlers = {}) => { page(); render(result, view, handlers, text); };
 const cardNums = () => texts("#decode > article.card .card-head .num");
 const rowNums = () => texts("#timeline li.event .num");
 const malformedCards = () => all("#decode > article.card.malformed").length;
@@ -83,7 +83,7 @@ const LINES = [
 ];
 const LOG = LINES.join("\n");
 const RESULT = analyse(LOG);
-const searched = (search, extra = {}) => draw(RESULT, { orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1, ...extra, search });
+const searched = (search, extra = {}) => draw(RESULT, { orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1, ...extra, search }, LOG);
 
 test("FXL-71 the log of this file reads as written: ten valid messages and one malformed", () => {
   expect(RESULT.decoded.map((m) => m.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 10, 11]);
@@ -152,12 +152,12 @@ test("FXL-71 AC2 `|` stands for the delimiter: adjacent fields are found in SOH,
     expect(result.errors, JSON.stringify(delimiter)).toEqual([]);
     expect(result.decoded.length).toBe(2);
     for (const search of ["35=D|55=VOD.L", "|35=d|55=vod.l|", "|55=VOD.L|49=CLI|"]) {
-      draw(result, { orderId: null, filters: {}, page: 1, search });
+      draw(result, { orderId: null, filters: {}, page: 1, search }, text);
       expect(cardNums(), `${JSON.stringify(delimiter)} ${search}`).toEqual(nums(1));
     }
-    draw(result, { orderId: null, filters: {}, page: 1, search: "|55=VOD.L|11=A2|" });
+    draw(result, { orderId: null, filters: {}, page: 1, search: "|55=VOD.L|11=A2|" }, text);
     expect(cardNums()).toEqual(nums(2));
-    draw(result, { orderId: null, filters: {}, page: 1, search: "55=VOD.L" });
+    draw(result, { orderId: null, filters: {}, page: 1, search: "55=VOD.L" }, text);
     expect(cardNums()).toEqual(nums(1, 2));
   }
 });
