@@ -2010,7 +2010,7 @@ The search lives in `src/filters.js` (a search is a filter), which `present.js` 
   back to page 1). `Clear filters` clears the search too.
 - **The paste path** searches the text of each candidate (`start` to `end` of the pasted text). The pasted text reaches the view as an argument: `render(result, view, handlers, pasteText)`
   passes it to `present(result, view, pasteText)`, and `main.js` keeps the text of the log shown (as FXL-71 built
-  it). Without the text, a text or field search on the paste path finds nothing.
+  it).
 - **The file path.** The worker keeps no message text (section 55), so a search reads the log again, a piece
   at a time, from the files or the gzip Blobs (section 64), and tests each valid message in its own bytes,
   with `bytes: true` (section 54) and the query encoded as UTF-8. A `number` query reads nothing. The numbers
