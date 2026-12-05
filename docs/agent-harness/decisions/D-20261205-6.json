@@ -1,0 +1,8 @@
+{
+  "id": "D-20261205-6",
+  "action": "unblock_once",
+  "repo": "recon-desk",
+  "key": "RCD-11",
+  "card": "t_6dfeeeb5",
+  "reason": "RCD-11-block-t_6dfeeeb5-1: the gates compared Recon Desk's base 6e4e344f24 with FIX Lens's trusted main, because both products shared one trusted-main.txt and loading and approving FIX Lens overwrote it. The host check was right; the code was never run. Kit f24841a (J-20261205-1, proof 1016 passed) keeps one copy per repository; Ubay wrote the per-repository copies and deployed it ('done', 2026-12-05). Let the gatekeeper card run once more. If it blocks again, report and stop."
+}
