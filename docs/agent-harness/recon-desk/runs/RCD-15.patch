@@ -1,0 +1,366 @@
+From 224731cba2bf3d9eaa323c202ada67d3ea59b5ed Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Sat, 5 Dec 2026 21:45:06 +0100
+Subject: [PATCH] RCD-15: Suggest mutually unique missing breaks
+
+---
+ src/recondesk/api/breaks.py                   |   2 +
+ src/recondesk/matching.py                     |  61 +++++++
+ src/recondesk/migrations/0009_suggestions.sql |   1 +
+ tests/test_breaks.py                          | 164 +++++++++++++++++-
+ tests/test_migrate.py                         |  20 +--
+ 5 files changed, 237 insertions(+), 11 deletions(-)
+ create mode 100644 src/recondesk/migrations/0009_suggestions.sql
+
+diff --git a/src/recondesk/api/breaks.py b/src/recondesk/api/breaks.py
+index 094e4ab..b5e6fd8 100644
+--- a/src/recondesk/api/breaks.py
++++ b/src/recondesk/api/breaks.py
+@@ -37,6 +37,7 @@ BREAK_FIELDS = (
+     "fields",
+     "opened_at",
+     "closed_at",
++    "suggested_break_id",
+ )
+ 
+ #: The columns read from ``executions``, in the order RCD-6 writes them.
+@@ -245,6 +246,7 @@ def _item(row: tuple[Any, ...]) -> dict[str, Any]:
+         "internal_execution": _execution(row[INTERNAL_START:]),
+         "opened_at": values.write_time(row[8]),
+         "closed_at": None if row[9] is None else values.write_time(row[9]),
++        "suggested_pair": row[10],
+     }
+ 
+ 
+diff --git a/src/recondesk/matching.py b/src/recondesk/matching.py
+index 1192c47..7025a88 100644
+--- a/src/recondesk/matching.py
++++ b/src/recondesk/matching.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import logging
++from collections import defaultdict
+ from collections.abc import Mapping
+ from datetime import date
+ from decimal import Decimal
+@@ -113,6 +114,9 @@ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
+             difference = broker_execution["price"] - internal_execution["price"]
+             basis = "EXACT" if difference == 0 else "TOLERANCE"
+             pairs[broker_execution["id"], internal_execution["id"], basis] = difference
++    _refresh_suggestions(
++        conn, broker, trade_date, broker_executions, internal_executions, price_tolerance
++    )
+     pairs_changed = _replace_pairs(conn, broker, trade_date, pairs)
+     conn.execute(
+         "UPDATE days SET matched_seq = %s, last_matched_at = now()"
+@@ -122,6 +126,63 @@ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
+     return break_changed or pairs_changed
+ 
+ 
++def _refresh_suggestions(
++    conn: psycopg.Connection,
++    broker: str,
++    trade_date: date,
++    broker_executions: dict[str, dict[str, Any]],
++    internal_executions: dict[str, dict[str, Any]],
++    price_tolerance: Decimal,
++) -> None:
++    """Set only mutual unique fits, and clear stale links in the locked day."""
++    rows = conn.execute(
++        "SELECT id, exec_id, type, state, suggested_break_id FROM breaks"
++        " WHERE broker = %s AND trade_date = %s"
++        " AND (state = 'OPEN' OR suggested_break_id IS NOT NULL)",
++        (broker, trade_date),
++    ).fetchall()
++    brokers = []
++    internals = defaultdict(list)
++    for break_id, exec_id, kind, state, _ in rows:
++        if state != OPEN:
++            continue
++        if kind == MISSING_INTERNAL and exec_id in broker_executions:
++            brokers.append((break_id, broker_executions[exec_id]))
++        elif kind == MISSING_BROKER and exec_id in internal_executions:
++            execution = internal_executions[exec_id]
++            internals[_suggestion_key(execution)].append((break_id, execution))
++
++    # Count every fit before assigning links, including fits to an ambiguous break.
++    broker_counts: dict[int, int] = defaultdict(int)
++    internal_counts: dict[int, int] = defaultdict(int)
++    broker_fits: dict[int, int] = {}
++    for broker_id, broker_execution in brokers:
++        for internal_id, internal_execution in internals.get(_suggestion_key(broker_execution), []):
++            if not compare(broker_execution, internal_execution, price_tolerance):
++                broker_counts[broker_id] += 1
++                internal_counts[internal_id] += 1
++                broker_fits[broker_id] = internal_id
++
++    suggestions: dict[int, int] = {}
++    for broker_id, internal_id in broker_fits.items():
++        if broker_counts[broker_id] == internal_counts[internal_id] == 1:
++            suggestions[broker_id] = internal_id
++            suggestions[internal_id] = broker_id
++    updates = [
++        (suggestions.get(break_id), break_id)
++        for break_id, _, _, _, previous in rows
++        if previous != suggestions.get(break_id)
++    ]
++    if updates:
++        with conn.cursor() as cursor:
++            cursor.executemany("UPDATE breaks SET suggested_break_id = %s WHERE id = %s", updates)
++
++
++def _suggestion_key(execution: dict[str, Any]) -> tuple[Any, ...]:
++    """Group live executions by the fields that must match without tolerance."""
++    return tuple(execution[field] for field in FIELDS if field != "price")
++
++
+ def _replace_pairs(
+     conn: psycopg.Connection,
+     broker: str,
+diff --git a/src/recondesk/migrations/0009_suggestions.sql b/src/recondesk/migrations/0009_suggestions.sql
+new file mode 100644
+index 0000000..c3c9bea
+--- /dev/null
++++ b/src/recondesk/migrations/0009_suggestions.sql
+@@ -0,0 +1 @@
++ALTER TABLE breaks ADD COLUMN suggested_break_id BIGINT REFERENCES breaks(id);
+diff --git a/tests/test_breaks.py b/tests/test_breaks.py
+index bbf6ae5..aab96c7 100644
+--- a/tests/test_breaks.py
++++ b/tests/test_breaks.py
+@@ -65,6 +65,7 @@ BREAK_FIELDS = {
+     "internal_execution",
+     "opened_at",
+     "closed_at",
++    "suggested_pair",
+ }
+ 
+ #: The one time form section 3 writes.
+@@ -468,4 +469,165 @@ def test_list_items_have_no_events_key(client: TestClient, settings: Settings):
+     _seed_one_of_each_type(client, settings)
+     body = _list(client)
+     assert body["items"]
+-    assert all("events" not in item for item in body["items"])
+\ No newline at end of file
++    assert all("events" not in item for item in body["items"])
++
++
++def _load_suggestion_rows(client, *rows, source="broker"):
++    response = _post(client, list(rows), source=source)
++    assert response.status_code == 201, response.text
++    assert response.json()["accepted"] == len(rows), response.text
++
++
++def _suggestion_items(client):
++    return {item["exec_id"]: item for item in _list(client)["items"]}
++
++
++def _seed_suggestion(client, settings, **internal_fields):
++    _load_suggestion_rows(client, _row(exec_id="B7"))
++    _load_suggestion_rows(client, _row(exec_id="I7", **internal_fields), source="internal")
++    _match(settings)
++    return _suggestion_items(client)
++
++
++def _assert_reciprocal(items):
++    broker, internal = items["B7"], items["I7"]
++    assert broker["suggested_pair"] == internal["id"]
++    assert internal["suggested_pair"] == broker["id"]
++
++
++def _set_suggestion_tolerance(client, tolerance):
++    response = client.put(
++        "/api/v1/brokers/BRK1/tolerance", json={"price_tolerance": tolerance}, auth=OPERATOR
++    )
++    assert response.status_code == 200, response.text
++
++
++def test_suggestions_unique_missing_breaks_link_both_ways(client, settings):
++    items = _seed_suggestion(
++        client, settings, quantity="100.00", executed_at="2026-02-03T14:31:00Z"
++    )
++    assert {key: (item["state"], item["type"]) for key, item in items.items()} == {
++        "B7": ("OPEN", "MISSING_INTERNAL"),
++        "I7": ("OPEN", "MISSING_BROKER"),
++    }
++    assert all(set(item) == BREAK_FIELDS for item in items.values())
++    _assert_reciprocal(items)
++    for item in items.values():
++        detail = _detail(client, item["id"])
++        events = detail.pop("events")
++        assert detail == item
++        assert [event["event"] for event in events] == ["OPENED"]
++
++
++def test_suggestions_two_fitting_internal_executions_leave_all_null(client, settings):
++    _load_suggestion_rows(client, _row(exec_id="B7"))
++    _load_suggestion_rows(client, _row(exec_id="I7"), _row(exec_id="I8"), source="internal")
++    _match(settings)
++    assert {
++        key: (item["state"], item["type"], item["suggested_pair"])
++        for key, item in _suggestion_items(client).items()
++    } == {
++        "B7": ("OPEN", "MISSING_INTERNAL", None),
++        "I7": ("OPEN", "MISSING_BROKER", None),
++        "I8": ("OPEN", "MISSING_BROKER", None),
++    }
++
++
++def test_suggestions_two_fitting_broker_executions_leave_all_null(client, settings):
++    _load_suggestion_rows(client, _row(exec_id="B7"), _row(exec_id="B8"))
++    _load_suggestion_rows(client, _row(exec_id="I7"), source="internal")
++    _match(settings)
++    assert {
++        key: (item["state"], item["type"], item["suggested_pair"])
++        for key, item in _suggestion_items(client).items()
++    } == {
++        "B7": ("OPEN", "MISSING_INTERNAL", None),
++        "B8": ("OPEN", "MISSING_INTERNAL", None),
++        "I7": ("OPEN", "MISSING_BROKER", None),
++    }
++
++
++def test_suggestions_price_delta_at_tolerance_links_breaks(client, settings):
++    _set_suggestion_tolerance(client, "0.05")
++    items = _seed_suggestion(client, settings, price="72.55")
++    assert set(items) == {"B7", "I7"}
++    _assert_reciprocal(items)
++
++
++def test_suggestions_price_delta_over_tolerance_leaves_both_null(client, settings):
++    _set_suggestion_tolerance(client, "0.05")
++    items = _seed_suggestion(client, settings, price="72.56")
++    assert {key: item["suggested_pair"] for key, item in items.items()} == {"B7": None, "I7": None}
++
++
++def test_suggestions_closed_break_clears_both_links(client, settings):
++    items = _seed_suggestion(client, settings)
++    _assert_reciprocal(items)
++    broker_id, internal_id = items["B7"]["id"], items["I7"]["id"]
++    broker_events = _detail(client, broker_id)["events"]
++    internal_events = _detail(client, internal_id)["events"]
++
++    _load_suggestion_rows(client, _row(record_type="CANCEL", exec_id="C7", ref_exec_id="B7"))
++    _match(settings)
++
++    assert {
++        key: (item["id"], item["state"], item["suggested_pair"])
++        for key, item in _suggestion_items(client).items()
++    } == {"B7": (broker_id, "CLOSED", None), "I7": (internal_id, "OPEN", None)}
++    broker, internal = _detail(client, broker_id), _detail(client, internal_id)
++    assert broker["suggested_pair"] is internal["suggested_pair"] is None
++    assert broker["events"][:-1] == broker_events
++    assert broker["events"][-1]["event"] == "CLOSED"
++    assert broker["events"][-1]["detail"] == {"reason": "RESOLVED_BY_DATA"}
++    assert internal["events"] == internal_events
++
++
++def test_suggestions_new_alternative_clears_both_links(client, settings):
++    items = _seed_suggestion(client, settings)
++    _assert_reciprocal(items)
++    histories = {item["id"]: _detail(client, item["id"])["events"] for item in items.values()}
++
++    _load_suggestion_rows(client, _row(exec_id="I8"), source="internal")
++    _match(settings)
++
++    after = _suggestion_items(client)
++    assert {key: item["suggested_pair"] for key, item in after.items()} == {
++        "B7": None, "I7": None, "I8": None,
++    }
++    for key in items:
++        assert after[key]["id"] == items[key]["id"]
++    for break_id, events in histories.items():
++        assert _detail(client, break_id)["events"] == events
++    assert [event["event"] for event in _detail(client, after["I8"]["id"])["events"]] == ["OPENED"]
++
++
++def test_match_day_only_suggestions_change_returns_false(client, settings):
++    items = _seed_suggestion(client, settings, price="72.55")
++    assert all(item["suggested_pair"] is None for item in items.values())
++    histories = {item["id"]: _detail(client, item["id"])["events"] for item in items.values()}
++
++    for tolerance in ("0.05", "0"):
++        _set_suggestion_tolerance(client, tolerance)
++        with db.connect(settings.database_url) as conn:
++            assert matching.match_day(conn, "BRK1", date(2026, 2, 3)) is False
++        after = _suggestion_items(client)
++        if tolerance == "0.05":
++            _assert_reciprocal(after)
++        else:
++            assert {key: item["suggested_pair"] for key, item in after.items()} == {
++                "B7": None, "I7": None,
++            }
++        for break_id, events in histories.items():
++            assert _detail(client, break_id)["events"] == events
++
++
++def test_suggestions_fitting_mismatch_is_excluded(client, settings):
++    _load_suggestion_rows(client, _row(exec_id="B7"), _row(exec_id="M7"))
++    _load_suggestion_rows(
++        client, _row(exec_id="I7"), _row(exec_id="M7", price="73"), source="internal"
++    )
++    _match(settings)
++    items = _suggestion_items(client)
++    assert set(items) == {"B7", "I7", "M7"}
++    assert (items["M7"]["type"], items["M7"]["suggested_pair"]) == ("MISMATCH", None)
++    _assert_reciprocal(items)
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index 1198dea..3707113 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -47,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
+-    assert migrate.current(database_url) == 8
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
++    assert migrate.current(database_url) == 9
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -122,9 +122,9 @@ def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
+     assert migrate.upgrade(database_url, tmp_path) == [1, 2]
+ 
+     _insert_execution(database_url, "SELL")
+-    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7, 8]
+-    assert migrate.current(database_url) == 8
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
++    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7, 8, 9]
++    assert migrate.current(database_url) == 9
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+     with psycopg.connect(database_url, autocommit=True) as conn:
+         kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
+     assert [tuple(row) for row in kept] == [("E-1", "SELL")]
+@@ -153,7 +153,7 @@ def test_upgrade_v4_with_stored_executions_backfills_version_one(tmp_path, setti
+     _insert_execution(database_url, "SELL_SHORT")
+     with psycopg.connect(database_url) as conn:
+         execution_id, load_id = conn.execute("SELECT id, load_id FROM executions").fetchone()
+-    assert migrate.upgrade(database_url) == [5, 6, 7, 8]
++    assert migrate.upgrade(database_url) == [5, 6, 7, 8, 9]
+     uri = f"/api/v1/executions/{execution_id}"
+     auth = ("operator", settings.operator_password)
+     with TestClient(create_app(settings)) as client:
+@@ -212,7 +212,7 @@ def test_upgrade_v5_with_existing_load_defaults_held_to_zero(tmp_path, settings,
+             "INSERT INTO loads (source, filename, loaded_by, loaded_at, accepted, repeats, rejected)"
+             " VALUES ('internal', 'old.csv', 'tester', '2026-02-03T14:30:00Z', 2, 1, 3) RETURNING id"
+         ).fetchone()
+-    assert migrate.upgrade(database_url) == [6, 7, 8]
++    assert migrate.upgrade(database_url) == [6, 7, 8, 9]
+     auth = ("viewer", settings.viewer_password)
+     with TestClient(create_app(settings)) as client:
+         load = client.get(f"/api/v1/loads/{load_id}", auth=auth)
+-- 
+2.43.0
+
