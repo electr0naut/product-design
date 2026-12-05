@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-05T20:23:54+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-05T20:26:03+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- finished: RCD-13
-- block: FXL-74 · implementer
+- decision applied D-20261205-19: unblocked t_1a310c48 (FXL-74 · implementer) [commit 5dcbde28fd60, 2026-12-05T19:24:32+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -92,7 +91,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **RCD-11** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-12** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-13** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **RCD-14** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
 - **RCD-15** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-16** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **RCD-17** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -100,10 +99,10 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-74** (open): gatekeeper: todo, implementer: blocked, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-74** (open): gatekeeper: todo, implementer: ready, planner: done, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- FXL-74 · implementer (`t_1a310c48`), head `None`: FXL-74 requires #order-tools between #search-form and #summary, but AC6 forbids changing the existing test at test/page.test.js:697 that requires #summary to immediately follow #search-form. All other 980 tests pass. Please authorize updating that one assertion or revise the placement requirement; the candidate is preserved in FXL-74/candidate.patch.
+- none
 
 ## Holds
 - none
