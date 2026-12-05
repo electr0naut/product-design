@@ -1,0 +1,633 @@
+From 2e624da8d446ec3f919ff2fdc67ab102551cb2a5 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Sat, 5 Dec 2026 19:25:19 +0100
+Subject: [PATCH] RCD-13 Persist agreeing pairs and expose their counts
+
+---
+ src/recondesk/api/days.py               |  56 +------
+ src/recondesk/api/pairs.py              |  78 ++++++++++
+ src/recondesk/app.py                    |   3 +-
+ src/recondesk/matching.py               |  62 ++++++--
+ src/recondesk/migrations/0007_pairs.sql |  11 ++
+ tests/test_migrate.py                   |  20 +--
+ tests/test_openapi.py                   |   1 +
+ tests/test_pairs.py                     | 199 ++++++++++++++++++++++++
+ 8 files changed, 354 insertions(+), 76 deletions(-)
+ create mode 100644 src/recondesk/api/pairs.py
+ create mode 100644 src/recondesk/migrations/0007_pairs.sql
+ create mode 100644 tests/test_pairs.py
+
+diff --git a/src/recondesk/api/days.py b/src/recondesk/api/days.py
+index c1a9c75..a741d00 100644
+--- a/src/recondesk/api/days.py
++++ b/src/recondesk/api/days.py
+@@ -161,23 +161,12 @@ def _day_item(conn: Any, row: tuple[Any, ...]) -> dict[str, Any]:
+         "last_matched_at": (
+             None if last_matched_at is None else values.write_time(last_matched_at)
+         ),
+-        "counts": _counts(conn, broker, trade_date, last_matched_at),
++        "counts": _counts(conn, broker, trade_date),
+     }
+ 
+ 
+-def _counts(
+-    conn: Any, broker: str, trade_date: date, last_matched_at: Any
+-) -> dict[str, Any]:
+-    """The day's counts: the executions stored now and the breaks the last match left.
+-
+-    ``broker`` and ``internal`` count live executions only. ``agree`` and
+-    ``open_breaks`` describe the day as the last complete match left it: a key
+-    counts as agreed when both executions are live and were created by loads
+-    already in the database at that match (``last_matched_at``) and no break is
+-    open for it. A load that adds the same key to both sources after the match
+-    therefore does not raise ``agree`` before the next match runs, and a day
+-    that has never been matched has agreed on nothing.
+-    """
++def _counts(conn: Any, broker: str, trade_date: date) -> dict[str, Any]:
++    """Count live executions and the pairs and open breaks left by matching."""
+     sources = dict(
+         conn.execute(
+             "SELECT source, count(*) FROM executions"
+@@ -185,41 +174,10 @@ def _counts(
+             (broker, trade_date),
+         ).fetchall()
+     )
+-    agree = 0
+-    if last_matched_at is not None:
+-        agree = conn.execute(
+-            "SELECT count(*) FROM ("
+-            " SELECT broker_side.exec_id FROM executions AS broker_side"
+-            " LEFT JOIN execution_versions AS broker_first"
+-            " ON broker_first.execution_id = broker_side.id AND broker_first.version = 1"
+-            " JOIN loads AS broker_load"
+-            " ON broker_load.id = COALESCE(broker_first.load_id, broker_side.load_id)"
+-            " WHERE broker_side.source = 'broker' AND broker_side.state = 'LIVE'"
+-            " AND broker_side.broker = %s"
+-            " AND broker_side.trade_date = %s AND broker_load.loaded_at <= %s"
+-            " INTERSECT"
+-            " SELECT internal_side.exec_id FROM executions AS internal_side"
+-            " LEFT JOIN execution_versions AS internal_first"
+-            " ON internal_first.execution_id = internal_side.id AND internal_first.version = 1"
+-            " JOIN loads AS internal_load"
+-            " ON internal_load.id = COALESCE(internal_first.load_id, internal_side.load_id)"
+-            " WHERE internal_side.source = 'internal' AND internal_side.state = 'LIVE'"
+-            " AND internal_side.broker = %s"
+-            " AND internal_side.trade_date = %s AND internal_load.loaded_at <= %s"
+-            ") AS paired WHERE NOT EXISTS ("
+-            " SELECT 1 FROM breaks WHERE breaks.broker = %s AND breaks.trade_date = %s"
+-            " AND breaks.exec_id = paired.exec_id AND breaks.state = 'OPEN')",
+-            (
+-                broker,
+-                trade_date,
+-                last_matched_at,
+-                broker,
+-                trade_date,
+-                last_matched_at,
+-                broker,
+-                trade_date,
+-            ),
+-        ).fetchone()[0]
++    agree = conn.execute(
++        "SELECT count(*) FROM pairs WHERE broker = %s AND trade_date = %s",
++        (broker, trade_date),
++    ).fetchone()[0]
+     open_breaks: dict[str, int] = {break_type: 0 for break_type in BREAK_TYPES}
+     for break_type, count in conn.execute(
+         "SELECT type, count(*) FROM breaks"
+diff --git a/src/recondesk/api/pairs.py b/src/recondesk/api/pairs.py
+new file mode 100644
+index 0000000..2e628f1
+--- /dev/null
++++ b/src/recondesk/api/pairs.py
+@@ -0,0 +1,78 @@
++"""Read the agreeing pairs left by matching (technical design, section 21)."""
++
++from __future__ import annotations
++
++from typing import Any
++
++from fastapi import APIRouter, Depends, Request
++
++from recondesk import db, values
++from recondesk.api import executions, paging
++from recondesk.auth import authenticate
++from recondesk.errors import PARAMETER_INVALID, ApiError
++
++router = APIRouter()
++BASES = frozenset({"EXACT", "TOLERANCE", "OPERATOR"})
++
++_EXECUTION_FIELDS = tuple(field.strip() for field in executions.COLUMNS.split(","))
++_BROKER_START = 4
++_INTERNAL_START = _BROKER_START + len(_EXECUTION_FIELDS)
++_EXECUTION_COLUMNS = ", ".join(
++    f"{alias}.{field}" for alias in ("b", "i") for field in _EXECUTION_FIELDS
++)
++_SELECT = (
++    f"SELECT p.broker, p.trade_date, p.basis, p.price_difference, {_EXECUTION_COLUMNS}"
++    " FROM pairs AS p JOIN executions AS b ON b.id = p.broker_execution_id"
++    " JOIN executions AS i ON i.id = p.internal_execution_id"
++)
++_WHERE = (
++    " WHERE (%(broker)s::text IS NULL OR p.broker = %(broker)s)"
++    " AND (%(trade_date)s::date IS NULL OR p.trade_date = %(trade_date)s)"
++    " AND (%(basis)s::text IS NULL OR p.basis = %(basis)s)"
++)
++_COUNT = "SELECT count(*) FROM pairs AS p" + _WHERE
++_PAGE = (
++    _SELECT + _WHERE
++    + " ORDER BY p.trade_date, p.broker, b.exec_id, p.id LIMIT %(limit)s OFFSET %(offset)s"
++)
++
++
++@router.get("/api/v1/pairs")
++def list_pairs(
++    request: Request,
++    broker: str | None = None,
++    trade_date: str | None = None,
++    basis: str | None = None,
++    page: str | None = None,
++    page_size: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Pairs by trade date, broker and broker exec id; filtered and paged."""
++    broker_value = executions._broker(broker)
++    date_value = executions._trade_date(trade_date)
++    if basis is not None and basis not in BASES:
++        raise ApiError(
++            422, PARAMETER_INVALID, "basis must be EXACT, TOLERANCE or OPERATOR.",
++            details={"parameter": "basis"},
++        )
++    page_number = paging.parse_page(page)
++    size = paging.parse_page_size(page_size)
++    offset, limit = paging.slice_for(page_number, size)
++    params = {"broker": broker_value, "trade_date": date_value, "basis": basis}
++    with db.connect(request.app.state.settings.database_url) as conn:
++        # Replacement of a day's pairs must not change the snapshot between count and page.
++        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
++        total = conn.execute(_COUNT, params).fetchone()[0]
++        rows = conn.execute(_PAGE, {**params, "limit": limit, "offset": offset}).fetchall()
++    return paging.answer([_item(row) for row in rows], total, page_number, size)
++
++
++def _item(row: tuple[Any, ...]) -> dict[str, Any]:
++    return {
++        "broker": row[0],
++        "trade_date": values.write_date(row[1]),
++        "basis": row[2],
++        "price_difference": values.write_decimal(row[3]),
++        "broker_execution": executions._item(row[_BROKER_START:_INTERNAL_START]),
++        "internal_execution": executions._item(row[_INTERNAL_START:]),
++    }
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index 157b5b6..b225ae0 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.types import ASGIApp, Message, Receive, Scope, Send
+ 
+ from recondesk import migrate
+-from recondesk.api import breaks, days, executions, health, loads, whoami
++from recondesk.api import breaks, days, executions, health, loads, pairs, whoami
+ from recondesk.auth import CHALLENGE, VIEWER, authenticate
+ from recondesk.errors import (
+     FORBIDDEN,
+@@ -209,6 +209,7 @@ def create_app(settings: Settings) -> FastAPI:
+     app.include_router(executions.router)
+     app.include_router(breaks.router)
+     app.include_router(days.router)
++    app.include_router(pairs.router)
+ 
+     @app.get(OPENAPI_PATH)
+     def openapi_document(account: str = Depends(authenticate)) -> JSONResponse:
+diff --git a/src/recondesk/matching.py b/src/recondesk/matching.py
+index ce839a9..91d5ecf 100644
+--- a/src/recondesk/matching.py
++++ b/src/recondesk/matching.py
+@@ -1,4 +1,4 @@
+-"""Matching a day's executions and keeping its breaks (design sections 5 and 7)."""
++"""Matching a day's executions and keeping its breaks and pairs."""
+ 
+ from __future__ import annotations
+ 
+@@ -34,7 +34,7 @@ RESOLVED_BY_DATA = "RESOLVED_BY_DATA"
+ #: The actor every event written by matching carries.
+ ACTOR = "service"
+ 
+-_EXECUTION_COLUMNS = "exec_id, order_id, side, symbol, quantity, price, currency"
++_EXECUTION_COLUMNS = "exec_id, order_id, side, symbol, quantity, price, currency, id"
+ 
+ 
+ def compare(broker_execution: Any, internal_execution: Any) -> list[dict[str, str]]:
+@@ -66,8 +66,8 @@ def compare(broker_execution: Any, internal_execution: Any) -> list[dict[str, st
+     return differences
+ 
+ 
+-def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> None:
+-    """Bring the day's breaks to the outcome of its executions, in the caller's transaction."""
++def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
++    """Match in the caller's transaction; report a pair set change or any break event."""
+     requested_seq = _lock_day(conn, broker, trade_date)
+     broker_executions = _executions(conn, "broker", broker, trade_date)
+     internal_executions = _executions(conn, "internal", broker, trade_date)
+@@ -77,16 +77,45 @@ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> None:
+             (broker, trade_date),
+         )
+     }
++    pairs: dict[tuple[int, int, str], Decimal] = {}
++    break_changed = False
+     for exec_id in sorted(broker_executions.keys() | internal_executions.keys() | open_keys):
+-        outcome, fields = _outcome(
+-            broker_executions.get(exec_id), internal_executions.get(exec_id)
+-        )
+-        _apply(conn, broker, trade_date, exec_id, outcome, fields)
++        broker_execution = broker_executions.get(exec_id)
++        internal_execution = internal_executions.get(exec_id)
++        outcome, fields = _outcome(broker_execution, internal_execution)
++        if _apply(conn, broker, trade_date, exec_id, outcome, fields):
++            break_changed = True
++        if outcome == AGREE and broker_execution is not None and internal_execution is not None:
++            key = (broker_execution["id"], internal_execution["id"], "EXACT")
++            pairs[key] = broker_execution["price"] - internal_execution["price"]
++    pairs_changed = _replace_pairs(conn, broker, trade_date, pairs)
+     conn.execute(
+         "UPDATE days SET matched_seq = %s, last_matched_at = now()"
+         " WHERE broker = %s AND trade_date = %s",
+         (requested_seq, broker, trade_date),
+     )
++    return break_changed or pairs_changed
++
++
++def _replace_pairs(
++    conn: psycopg.Connection,
++    broker: str,
++    trade_date: date,
++    pairs: dict[tuple[int, int, str], Decimal],
++) -> bool:
++    previous = conn.execute(
++        "DELETE FROM pairs WHERE broker = %s AND trade_date = %s"
++        " RETURNING broker_execution_id, internal_execution_id, basis",
++        (broker, trade_date),
++    ).fetchall()
++    if pairs:
++        with conn.cursor() as cursor:
++            cursor.executemany(
++                "INSERT INTO pairs (broker, trade_date, broker_execution_id, internal_execution_id,"
++                " basis, price_difference) VALUES (%s, %s, %s, %s, %s, %s)",
++                [(broker, trade_date, *key, difference) for key, difference in pairs.items()],
++            )
++    return set(previous) != pairs.keys()
+ 
+ 
+ def run_pending(database_url: str) -> int:
+@@ -187,8 +216,8 @@ def _apply(
+     exec_id: str,
+     outcome: str,
+     fields: list[dict[str, str]],
+-) -> None:
+-    """Bring the key's break to the outcome, never deleting a row (section 7, step 4)."""
++) -> bool:
++    """Bring the key's break to the outcome; report whether an event was written."""
+     row = conn.execute(
+         "SELECT id, type, state, fields FROM breaks"
+         " WHERE broker = %s AND trade_date = %s AND exec_id = %s FOR UPDATE",
+@@ -196,25 +225,25 @@ def _apply(
+     ).fetchone()
+     if row is None:
+         if outcome == AGREE:
+-            return
++            return False
+         break_id = conn.execute(
+             "INSERT INTO breaks (broker, trade_date, exec_id, type, state, fields)"
+             " VALUES (%s, %s, %s, %s, 'OPEN', %s) RETURNING id",
+             (broker, trade_date, exec_id, outcome, Jsonb(fields)),
+         ).fetchone()[0]
+         _event(conn, break_id, "OPENED", {"type": outcome})
+-        return
++        return True
+     break_id, stored_type, state, stored_fields = row
+     if state == CLOSED:
+         if outcome == AGREE:
+-            return
++            return False
+         conn.execute(
+             "UPDATE breaks SET type = %s, state = 'OPEN', close_reason = NULL,"
+             " closed_at = NULL, fields = %s WHERE id = %s",
+             (outcome, Jsonb(fields), break_id),
+         )
+         _event(conn, break_id, "REOPENED", {"type": outcome})
+-        return
++        return True
+     if outcome == AGREE:
+         conn.execute(
+             "UPDATE breaks SET state = 'CLOSED', close_reason = %s, closed_at = now()"
+@@ -222,14 +251,15 @@ def _apply(
+             (RESOLVED_BY_DATA, break_id),
+         )
+         _event(conn, break_id, "CLOSED", {"reason": RESOLVED_BY_DATA})
+-        return
++        return True
+     if stored_type == outcome and stored_fields == fields:
+-        return
++        return False
+     conn.execute(
+         "UPDATE breaks SET type = %s, fields = %s WHERE id = %s",
+         (outcome, Jsonb(fields), break_id),
+     )
+     _event(conn, break_id, "CHANGED", {"from": stored_type, "to": outcome})
++    return True
+ 
+ 
+ def _event(
+diff --git a/src/recondesk/migrations/0007_pairs.sql b/src/recondesk/migrations/0007_pairs.sql
+new file mode 100644
+index 0000000..a7fb635
+--- /dev/null
++++ b/src/recondesk/migrations/0007_pairs.sql
+@@ -0,0 +1,11 @@
++-- The agreeing executions left by each complete match (technical design, section 17).
++CREATE TABLE pairs (
++    id BIGSERIAL PRIMARY KEY,
++    broker TEXT NOT NULL,
++    trade_date DATE NOT NULL,
++    broker_execution_id BIGINT NOT NULL REFERENCES executions (id),
++    internal_execution_id BIGINT NOT NULL REFERENCES executions (id),
++    basis TEXT NOT NULL CHECK (basis IN ('EXACT', 'TOLERANCE', 'OPERATOR')),
++    price_difference NUMERIC(26,8) NOT NULL,
++    UNIQUE (broker, trade_date, broker_execution_id, internal_execution_id)
++);
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index 5b61609..92f79ce 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -47,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6]
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6]
+-    assert migrate.current(database_url) == 6
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7]
++    assert migrate.current(database_url) == 7
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6]
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -122,9 +122,9 @@ def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
+     assert migrate.upgrade(database_url, tmp_path) == [1, 2]
+ 
+     _insert_execution(database_url, "SELL")
+-    assert migrate.upgrade(database_url) == [3, 4, 5, 6]
+-    assert migrate.current(database_url) == 6
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6]
++    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7]
++    assert migrate.current(database_url) == 7
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7]
+     with psycopg.connect(database_url, autocommit=True) as conn:
+         kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
+     assert [tuple(row) for row in kept] == [("E-1", "SELL")]
+@@ -153,7 +153,7 @@ def test_upgrade_v4_with_stored_executions_backfills_version_one(tmp_path, setti
+     _insert_execution(database_url, "SELL_SHORT")
+     with psycopg.connect(database_url) as conn:
+         execution_id, load_id = conn.execute("SELECT id, load_id FROM executions").fetchone()
+-    assert migrate.upgrade(database_url) == [5, 6]
++    assert migrate.upgrade(database_url) == [5, 6, 7]
+     uri = f"/api/v1/executions/{execution_id}"
+     auth = ("operator", settings.operator_password)
+     with TestClient(create_app(settings)) as client:
+@@ -212,7 +212,7 @@ def test_upgrade_v5_with_existing_load_defaults_held_to_zero(tmp_path, settings,
+             "INSERT INTO loads (source, filename, loaded_by, loaded_at, accepted, repeats, rejected)"
+             " VALUES ('internal', 'old.csv', 'tester', '2026-02-03T14:30:00Z', 2, 1, 3) RETURNING id"
+         ).fetchone()
+-    assert migrate.upgrade(database_url) == [6]
++    assert migrate.upgrade(database_url) == [6, 7]
+     auth = ("viewer", settings.viewer_password)
+     with TestClient(create_app(settings)) as client:
+         load = client.get(f"/api/v1/loads/{load_id}", auth=auth)
+diff --git a/tests/test_openapi.py b/tests/test_openapi.py
+index 7515a57..43df06f 100644
+--- a/tests/test_openapi.py
++++ b/tests/test_openapi.py
+@@ -29,6 +29,7 @@ EXPECTED_PATHS = {
+     "/api/v1/executions/{id}/versions": {"get"},
+     "/api/v1/breaks": {"get"},
+     "/api/v1/breaks/{id}": {"get"},
++    "/api/v1/pairs": {"get"},
+ }
+ 
+ 
+diff --git a/tests/test_pairs.py b/tests/test_pairs.py
+new file mode 100644
+index 0000000..3590d42
+--- /dev/null
++++ b/tests/test_pairs.py
+@@ -0,0 +1,199 @@
++"""Persisted pairs and agreement counts (RCD-13)."""
++
++from datetime import date
++
++import psycopg
++
++from recondesk import matching
++from test_loads_post import VIEWER, _change, _current_executions, _post, _row, _text
++
++PAIRS = "/api/v1/pairs"
++DAYS = "/api/v1/days"
++DAY = "2026-02-03"
++SCOPE = {"broker": "BRK1", "trade_date": DAY}
++
++
++def _get(client, url, **params):
++    response = client.get(url, params=params, auth=VIEWER)
++    assert response.status_code == 200, response.text
++    return response.json()
++
++
++def _load(client, *rows, source="broker"):
++    response = _post(client, _text(list(rows)), source=source)
++    assert response.status_code == 201, response.text
++    assert response.json()["accepted"] == len(rows), response.text
++    return response.json()["id"]
++
++
++def _both(client, *rows):
++    _load(client, *rows)
++    _load(client, *rows, source="internal")
++
++
++def _mixed(client):
++    first, second, third = (_row(exec_id=f"E-{n}") for n in range(1, 4))
++    _load(client, first, second, third)
++    _load(client, dict(first, price="72.5000"), second, dict(third, price="73"), source="internal")
++
++
++def _identities(page):
++    return [
++        (item["trade_date"], item["broker"], item["broker_execution"]["exec_id"], item["basis"])
++        for item in page["items"]
++    ]
++
++
++def _day(client):
++    return _get(client, f"{DAYS}/BRK1/{DAY}")
++
++
++def test_pairs_for_two_agreements_and_one_mismatch_returns_exact_pairs(client, database_url):
++    _mixed(client)
++    executions = _current_executions(client)
++    details = {
++        (row["source"], row["exec_id"]): _get(client, f"/api/v1/executions/{row['id']}")
++        for row in executions
++    }
++    assert matching.run_pending(database_url) == 1
++    page = _get(client, PAIRS)
++    assert page["total"] == 2
++    assert _identities(page) == [(DAY, "BRK1", key, "EXACT") for key in ("E-1", "E-2")]
++    assert _current_executions(client) == executions
++    for detail in details.values():
++        assert _get(client, f"/api/v1/executions/{detail['id']}") == detail
++    for key, pair in zip(("E-1", "E-2"), page["items"], strict=True):
++        assert pair == {
++            **SCOPE,
++            "basis": "EXACT",
++            "price_difference": "0",
++            **{
++                f"{source}_execution": details[source, key]
++                for source in ("broker", "internal")
++            },
++        }
++    assert _day(client)["counts"]["agree"] == 2
++    assert _get(client, DAYS)["items"][0]["counts"]["agree"] == 2
++
++
++def test_match_day_when_pair_membership_changes_reports_change(client, database_url):
++    _both(client, _row())
++    with psycopg.connect(database_url) as conn:
++        day = date.fromisoformat(DAY)
++        assert matching.match_day(conn, "BRK1", day) is True
++        (first_id,) = conn.execute("SELECT id FROM pairs").fetchone()
++        assert matching.match_day(conn, "BRK1", day) is False
++        [(new_id,)] = conn.execute("SELECT id FROM pairs").fetchall()
++        assert first_id != new_id
++        assert conn.execute("SELECT event FROM break_events").fetchall() == []
++
++
++def test_match_day_when_only_break_event_is_written_reports_change(client, database_url):
++    _load(client, _row())
++    with psycopg.connect(database_url) as conn:
++        day = date.fromisoformat(DAY)
++        assert matching.match_day(conn, "BRK1", day) is True
++        assert matching.match_day(conn, "BRK1", day) is False
++        assert conn.execute("SELECT event FROM break_events").fetchall() == [("OPENED",)]
++        assert conn.execute("SELECT id FROM pairs").fetchall() == []
++
++
++def test_pairs_after_correction_and_cancel_refreshes_matched_day(client, database_url):
++    _both(client, _row(broker="BRK2"))
++    _mixed(client)
++    assert matching.run_pending(database_url) == 2
++    other = _get(client, PAIRS, broker="BRK2")
++    assert other["total"] == 1
++
++    def check(*keys):
++        page = _get(client, PAIRS, **SCOPE)
++        assert _identities(page) == [(DAY, "BRK1", key, "EXACT") for key in keys]
++        assert page["total"] == _day(client)["counts"]["agree"] == len(keys)
++        return page["items"]
++
++    check("E-1", "E-2")
++    (canonical,) = [
++        row for row in _current_executions(client)
++        if row["source"] == "internal" and row["exec_id"] == "E-3"
++    ]
++    correction_load = _load(client, _change("C-3", ref="E-3", price="72.5"), source="internal")
++    assert matching.run_pending(database_url) == 1
++    *_, corrected = check("E-1", "E-2", "E-3")
++    assert corrected["internal_execution"] == dict(
++        canonical, version=2, price="72.5", load_id=correction_load
++    )
++    _load(client, _change("X-1", record_type="CANCEL"))
++    assert _day(client)["matching"] is True
++    check("E-1", "E-2", "E-3")
++    assert matching.run_pending(database_url) == 1
++    check("E-2", "E-3")
++    assert _get(client, PAIRS, broker="BRK2") == other
++
++
++def test_pairs_with_filters_returns_only_matching_rows(client, database_url):
++    next_day = "2026-02-04"
++    _both(client, _row(), _row(broker="BRK2"), _row(trade_date=next_day))
++    assert matching.run_pending(database_url) == 3
++    for key, basis in (("T-1", "TOLERANCE"), ("O-1", "OPERATOR")):
++        _load(client, _row(exec_id=key, price="72.25"))
++        _load(client, _row(exec_id=key), source="internal")
++        with psycopg.connect(database_url) as conn:
++            conn.execute(
++                "INSERT INTO pairs (broker, trade_date, broker_execution_id, internal_execution_id,"
++                " basis, price_difference) SELECT b.broker, b.trade_date, b.id, i.id, %s,"
++                " b.price - i.price FROM executions b JOIN executions i"
++                " USING (broker, trade_date, exec_id) WHERE b.broker = %s AND b.trade_date = %s"
++                " AND b.exec_id = %s AND b.source = 'broker' AND i.source = 'internal'",
++                (basis, "BRK1", DAY, key),
++            )
++    exact = (DAY, "BRK1", "E-1", "EXACT")
++    other_broker = (DAY, "BRK2", "E-1", "EXACT")
++    other_day = (next_day, "BRK1", "E-1", "EXACT")
++    operator = (DAY, "BRK1", "O-1", "OPERATOR")
++    tolerance = (DAY, "BRK1", "T-1", "TOLERANCE")
++    for params, expected in (
++        ({"broker": "BRK1"}, [exact, operator, tolerance, other_day]),
++        ({"trade_date": DAY}, [exact, operator, tolerance, other_broker]),
++        ({"basis": "EXACT"}, [exact, other_broker, other_day]),
++        ({"basis": "TOLERANCE"}, [tolerance]),
++        ({"basis": "OPERATOR"}, [operator]),
++        ({**SCOPE, "basis": "TOLERANCE"}, [tolerance]),
++        ({**SCOPE, "trade_date": next_day, "basis": "OPERATOR"}, []),
++    ):
++        page = _get(client, PAIRS, **params)
++        assert page["total"] == len(expected)
++        assert _identities(page) == expected
++        if params.get("basis") in {"TOLERANCE", "OPERATOR"} and expected:
++            assert page["items"][0]["price_difference"] == "-0.25"
++
++
++def test_pairs_with_lowercase_basis_returns_parameter_invalid(client):
++    response = client.get(PAIRS, params={"basis": "exact"}, auth=VIEWER)
++    assert response.status_code == 422, response.text
++    error = response.json()["error"]
++    assert error["code"] == "PARAMETER_INVALID"
++    assert error["details"]["parameter"] == "basis"
++
++
++def test_pairs_with_small_pages_returns_ordered_slices(client, database_url):
++    next_day = "2026-02-04"
++    _both(client, _row(trade_date=next_day), _row(broker="BRK2"), _row(exec_id="E-9"), _row())
++    assert matching.run_pending(database_url) == 3
++    expected = [
++        (DAY, "BRK1", "E-1", "EXACT"),
++        (DAY, "BRK1", "E-9", "EXACT"),
++        (DAY, "BRK2", "E-1", "EXACT"),
++        (next_day, "BRK1", "E-1", "EXACT"),
++    ]
++    for number in range(1, 6):
++        page = _get(client, PAIRS, page=number, page_size=1)
++        assert (page["page"], page["page_size"], page["total"]) == (number, 1, 4)
++        assert _identities(page) == expected[number - 1:number]
++
++
++def test_pairs_for_loaded_unmatched_day_returns_empty_page(client):
++    _both(client, _row())
++    assert _get(client, PAIRS, **SCOPE) == {"items": [], "total": 0, "page": 1, "page_size": 50}
++    day = _day(client)
++    assert day["matching"] is True
++    assert day["counts"]["agree"] == 0
+-- 
+2.43.0
+
