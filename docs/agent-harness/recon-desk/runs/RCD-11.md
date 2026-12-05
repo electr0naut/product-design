@@ -1,8 +1,8 @@
 # RCD-11: BLOCKED for a human
 
-## RCD-11 · gatekeeper (t_6dfeeeb5) is blocked (transient)
+## RCD-11 · gatekeeper (t_6dfeeeb5) is blocked (needs_input)
 
-Reason: gates exited 2 without a usable report: harness.gates error: base 6e4e344f24 is not the trusted main (5be8388649): main was changed outside the reviewer runner
+Reason: gatekeeper runner: cannot read the ticket key from card title 'Run the RCD-11 gates and report the result'
 
 Head: the gates have not run on this ticket.
 
