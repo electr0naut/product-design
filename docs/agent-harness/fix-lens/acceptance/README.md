@@ -621,6 +621,7 @@ the tickets FXL-71 to FXL-74 and PRD US-022 (AC-120 to AC-122, with AC-053 to AC
 | `acc-search-files.test.js` | FXL-72 | 8 |
 | `acc-list-pages.test.js` | FXL-73 | 7 |
 | `acc-order-sort.test.js` | FXL-74 | 7 |
+| `acc-source-checks.test.js` | FXL-75 | 4 |
 
 `acc-search` tests `parseQuery` and `matches` of `src/filters.js` (and that there is no `src/search.js`), the search as a filter through
 `render(result, { search })` (text without ASCII case, `|` for any of the four delimiters, `tag=value` exact and
@@ -643,3 +644,15 @@ files 978 tests pass and 1 fails: `acc-pick > a thousand averages on a half at t
 same way on every run, so it is a conflict, not a timing flake; the file is older and is left unchanged for the
 owner to retire or keep. The product tests of the reference build fail only the 8 that fail in this container
 before step 3 (`dictionary` 5, `filework` gzip 3).
+
+## FXL-75 (2026-12-05): the source checks leave the runtime test
+
+`acc-source-checks.test.js` (4 tests) checks that `test/filework.test.js` reads nothing under `src/` and no longer
+imports `auditSource`, that `test_worker_offline_wrapper_forwards_and_posts` still drives `open` and `view`, that
+`test/static-checks.test.js` has `test_static_checks_worker_modules_stay_contained` with the four modules and the
+four checks, and runs those checks itself. On FXL-71's tree 3 fail and the check of the modules passes; on the
+reference change (the loop moved as the ticket says, the two imports removed) all 4 pass, and so do
+`static-checks.test.js` and `filework.test.js` apart from its 3 gzip tests, which fail the same way on FXL-71's
+tree in the reviewer's container and pass on the VM. The copies are refreshed and FXL-75 is loaded only after
+FXL-74 finishes, so the file does not run against FXL-72 to FXL-74. Once FXL-75 lands, `test/filework.test.js`
+leaves `[mutation] source_text_tests` by a kit change.
