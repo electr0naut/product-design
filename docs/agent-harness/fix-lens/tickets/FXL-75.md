@@ -5,6 +5,9 @@ rank = 75
 blocked_by = ["FXL-74"]
 labels = []
 +++
+**Withdrawn on 2026-12-06 (Ubay Gonzalez).** A change to tests alone has no test that fails on the old code, so the
+fail-to-pass gate cannot accept it. Its cards were archived and nothing of it landed. Kept for the record.
+
 No change of behaviour. The mutation gate mutates `src/` and must not run a test that reads the text of `src/`
 (the mutation tool writes its own code into the files it changes, so such a test fails on every mutant). Today
 two tests in `test/filework.test.js` end with a loop that reads source files and checks their text:

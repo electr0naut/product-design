@@ -621,7 +621,6 @@ the tickets FXL-71 to FXL-74 and PRD US-022 (AC-120 to AC-122, with AC-053 to AC
 | `acc-search-files.test.js` | FXL-72 | 8 |
 | `acc-list-pages.test.js` | FXL-73 | 7 |
 | `acc-order-sort.test.js` | FXL-74 | 7 |
-| `acc-source-checks.test.js` | FXL-75 | 5 |
 
 `acc-search` tests `parseQuery` and `matches` of `src/filters.js` (and that there is no `src/search.js`), the search as a filter through
 `render(result, { search })` (text without ASCII case, `|` for any of the four delimiters, `tag=value` exact and
@@ -692,3 +691,11 @@ tests: it also checks that the gzip search test still calls `checkSearchParity` 
 `present` joins the modules. On FXL-74's tree 4 fail and the check of the modules passes; on a reference change
 (both loops moved, the two imports removed) all 5 pass, with `static-checks.test.js` and `filework.test.js` as
 before.
+
+## FXL-75 withdrawn (2026-12-06): `acc-source-checks.test.js` removed
+
+FXL-75 only moved checks between two test files. The fail-to-pass gate needs, for every criterion, a test that
+fails on the old code and passes on the new; a change to tests alone has none, so the gate refused it, rightly.
+Ubay withdrew the ticket (its cards were archived on 2026-12-06) and `acc-source-checks.test.js` is removed. Its
+one test that had passed ("the four modules pass the same checks") is retired by D-20261206-8.
+`test/filework.test.js` stays in `[mutation] source_text_tests`, as before.
