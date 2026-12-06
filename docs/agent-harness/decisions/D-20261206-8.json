@@ -1,0 +1,10 @@
+{
+  "id": "D-20261206-8",
+  "action": "retire_hidden",
+  "repo": "fix-lens",
+  "key": "FXL-75",
+  "tests": [
+    "test/acc-source-checks.test.js > the four modules pass the same checks"
+  ],
+  "reason": "FXL-75 is withdrawn (Ubay Gonzalez archived its cards on 2026-12-06): it only moved checks between two test files, and a change to tests alone has no test that fails on the old code, so the fail-to-pass gate refused it. Its hidden file acc-source-checks.test.js is removed in the commit refreshed by D-20261206-9. This one test of that file passed at FXL-74's landing (it repeats checks the product's own tests still make in test/filework.test.js); the other tests of the file never passed."
+}
