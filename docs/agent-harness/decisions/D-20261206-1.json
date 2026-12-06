@@ -1,0 +1,6 @@
+{
+  "id": "D-20261206-1",
+  "action": "refresh_cards",
+  "key": "FXL-74",
+  "reason": "FXL-74-block-t_1a310c48-1: AC6 forbade any change to an existing test, while the ticket's own placement of div#order-tools makes one assertion of test_page_search_form_follows_paste_lifecycle in test/page.test.js false. The ticket was amended at 1e96ff1 (AC6 now names that one assertion and its replacement, citing D-20261205-19) and Ubay recorded the amended text on the host by hand on 2026-12-06 ('recorded: FXL-74 in /home/ubay/.local/state/agent-harness/tickets'). The implementer refused the same permission given as a board comment because it could not verify it; this puts the text in ticket.md, which it reads as the ticket. Nothing is unblocked by this decision."
+}
