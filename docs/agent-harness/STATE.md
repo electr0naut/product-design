@@ -1,12 +1,13 @@
 # Harness state
 
-Written by the runner at 2026-12-06T17:29:08+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-06T17:36:43+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- hold: hidden regression after FXL-74
-- finished: FXL-74
-- holds now: accept FXL-74 (hidden regression after FXL-74)
+- decision applied D-20261206-2: refreshed the fix-lens copies from 0582b5b7150b: design sha256 c62f0c3bf957, 73 hidden test files [commit 284e75bd8cda, 2026-12-06T16:35:22+00:00, signature: by a listed key]
+- decision applied D-20261206-3: released accept FXL-74 (t_27d1461f), held after a hidden regression [commit 284e75bd8cda, 2026-12-06T16:35:22+00:00, signature: by a listed key]
+- decision applied D-20261206-4: loaded 1 ticket(s) from 0582b5b7150b. FXL-75: triage t_48a0de9c, gate t_bedcfbc7, triage waits on accept FXL-74 [commit 284e75bd8cda, 2026-12-06T16:35:22+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -102,12 +103,13 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-75** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
 
 ## Holds
-- accept FXL-74 (hidden regression after FXL-74)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-74', 'enabled': True, 'passed': 978, 'total': 983, 'regressions': ['test/acc-orderbook.test.js > 9,000 fills of one order are read in under 1 second', 'test/acc-orders-page.test.js > on the last page of the list First and Previous work and Next and Last do not'], 'trusted_main': '75b610023a7022b36a3e1f291db73644ccb5cfb2'}
