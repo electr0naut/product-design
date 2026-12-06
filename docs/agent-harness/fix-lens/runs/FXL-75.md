@@ -1,11 +1,13 @@
 # FXL-75: BLOCKED for a human
 
-## FXL-75 · planner (t_754eb10f) is blocked (needs_input)
+## FXL-75 · implementer (fix 1) (t_7c7b3bb7) is blocked (needs_input)
 
-Reason: AC1 requires eliminating all source reads and the auditSource import, but current main has a second source-reading loop in test/filework.test.js > test_view_search_gzip_file_matches_paste. The ticket authorizes moving only the wrapper loop. Please authorize moving the second loop’s static assertions too, including the checks on src/present.js, while preserving the gzip behavior assertions.
+Reason: The fail-to-pass gate overlays both authorized test changes onto the base, so the relocated containment test passes there too and the gate marks AC1–AC4 missing. The full suite passes on the branch; an owner-approved verification path for test-only relocations is needed because the ticket forbids additional changes.
 
-Head: the gates have not run on this ticket.
+Head the latest gates ran on (full sha): `9d2623af06634ec8eee3560bde880fe518392594`
 
-Host records for this load: gates x0, review x0, approval x0.
+Host records for this load: gates x1, review x0, approval x0.
 
-Fix passes: no fix pass
+Fix passes: pass 1 (gates)
+
+Latest gates: passed False; missing ACs ['AC1', 'AC2', 'AC3', 'AC4']
