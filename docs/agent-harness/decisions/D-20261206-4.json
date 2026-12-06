@@ -1,0 +1,10 @@
+{
+  "id": "D-20261206-4",
+  "action": "load_tickets",
+  "key": "FXL-75",
+  "tickets": [
+    "FXL-75"
+  ],
+  "commit": "0582b5b7150bfa7224dcc58c3a7b10980290ac55",
+  "reason": "FXL-75 moves the worker source checks from test/filework.test.js into test/static-checks.test.js (no change of behaviour), so the mutation gate no longer needs to leave a runtime test file out. Blocked by FXL-74, which has landed. Its hidden test acc-source-checks is in the copies since D-20261205-16 and fails 3 of 4 until this ticket, as expected."
+}

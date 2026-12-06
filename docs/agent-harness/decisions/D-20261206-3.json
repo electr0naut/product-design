@@ -1,0 +1,6 @@
+{
+  "id": "D-20261206-3",
+  "action": "release",
+  "key": "FXL-74",
+  "reason": "The hold after FXL-74 is for the two older hidden tests of D-20261206-2, which pass on the landed code away from the VM and are timing failures of a busy machine; D-20261206-2 refreshes them. FXL-74's own acc-order-sort passes 7 of 7; gates passed; mutation real (77 killed, 20 survived); the patch changes one existing assertion, the one AC6 names (test/page.test.js, the search form's next sibling), and otherwise only adds tests. If either test fails again at the next landing it is a real fault and the queue holds again."
+}
