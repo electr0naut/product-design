@@ -1,13 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-06T17:36:43+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-06T17:39:20+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- decision applied D-20261206-2: refreshed the fix-lens copies from 0582b5b7150b: design sha256 c62f0c3bf957, 73 hidden test files [commit 284e75bd8cda, 2026-12-06T16:35:22+00:00, signature: by a listed key]
-- decision applied D-20261206-3: released accept FXL-74 (t_27d1461f), held after a hidden regression [commit 284e75bd8cda, 2026-12-06T16:35:22+00:00, signature: by a listed key]
-- decision applied D-20261206-4: loaded 1 ticket(s) from 0582b5b7150b. FXL-75: triage t_48a0de9c, gate t_bedcfbc7, triage waits on accept FXL-74 [commit 284e75bd8cda, 2026-12-06T16:35:22+00:00, signature: by a listed key]
-- holds now: none
+- block: FXL-75 · planner
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -103,10 +100,10 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-75** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-75** (open): gatekeeper: todo, implementer: todo, planner: blocked, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-75 · planner (`t_754eb10f`), head `None`: AC1 requires eliminating all source reads and the auditSource import, but current main has a second source-reading loop in test/filework.test.js > test_view_search_gzip_file_matches_paste. The ticket authorizes moving only the wrapper loop. Please authorize moving the second loop’s static assertions too, including the checks on src/present.js, while preserving the gzip behavior assertions.
 
 ## Holds
 - none
