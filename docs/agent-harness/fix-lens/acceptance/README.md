@@ -621,7 +621,7 @@ the tickets FXL-71 to FXL-74 and PRD US-022 (AC-120 to AC-122, with AC-053 to AC
 | `acc-search-files.test.js` | FXL-72 | 8 |
 | `acc-list-pages.test.js` | FXL-73 | 7 |
 | `acc-order-sort.test.js` | FXL-74 | 7 |
-| `acc-source-checks.test.js` | FXL-75 | 4 |
+| `acc-source-checks.test.js` | FXL-75 | 5 |
 
 `acc-search` tests `parseQuery` and `matches` of `src/filters.js` (and that there is no `src/search.js`), the search as a filter through
 `render(result, { search })` (text without ASCII case, `|` for any of the four delimiters, `tag=value` exact and
@@ -682,3 +682,13 @@ At FXL-74's landing two tests that had passed failed on the VM and pass, on the 
 "9,000 fills of one order are read in under 1 second" (one read takes about 0.6 s on an idle machine) and
 `acc-orders-page` "on the last page of the list ..." (401 orders drawn). The first now measures the fastest of three
 reads against the same 1 second limit; both have 60 seconds before the runner gives up. No rule is changed.
+
+## FXL-75 amended (2026-12-06): a second loop, and `src/present.js`
+
+FXL-75's planner blocked, rightly: FXL-72 had added a second source-reading loop to `test/filework.test.js`, at the
+end of `test_view_search_gzip_file_matches_paste` (`worker`, `filework`, `present`), which the ticket did not
+name. The ticket now moves both loops, and the static test covers five modules. `acc-source-checks.test.js` has 5
+tests: it also checks that the gzip search test still calls `checkSearchParity` and checks `file.reads`, and
+`present` joins the modules. On FXL-74's tree 4 fail and the check of the modules passes; on a reference change
+(both loops moved, the two imports removed) all 5 pass, with `static-checks.test.js` and `filework.test.js` as
+before.
