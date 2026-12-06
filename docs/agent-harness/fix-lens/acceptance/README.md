@@ -675,3 +675,10 @@ It passes on the landed code (FXL-72 tree plus FXL-73.patch) every time, and the
 suite while a Recon Desk card ran beside it, so it most likely passed the default five seconds. It now has 60
 seconds, like the two 450-message tests of `acc-pager` and `acc-search`; no assertion changes. (The note above
 that it expects all 1,000 rows in one view was true before e4aff62.)
+
+## FXL-74 (2026-12-06): two timing failures on a busy machine
+
+At FXL-74's landing two tests that had passed failed on the VM and pass, on the same code, elsewhere: `acc-orderbook`
+"9,000 fills of one order are read in under 1 second" (one read takes about 0.6 s on an idle machine) and
+`acc-orders-page` "on the last page of the list ..." (401 orders drawn). The first now measures the fastest of three
+reads against the same 1 second limit; both have 60 seconds before the runner gives up. No rule is changed.

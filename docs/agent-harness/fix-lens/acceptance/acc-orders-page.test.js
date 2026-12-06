@@ -196,7 +196,7 @@ test("on the last page of the list First and Previous work and Next and Last do 
   buttons[0].click();
   buttons[1].click();
   expect(calls).toEqual([1, 2]);
-});
+}, 60000); // 401 orders drawn: more than five seconds on a busy machine
 
 test("on the page: the order pager moves the list only; a filter and Decode go back to its first page, a pick does not", async () => {
   await boot();
