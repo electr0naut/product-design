@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-06T16:25:47+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-06T17:29:08+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- decision applied D-20261206-1: ticket.md written for FXL-74; card text replaced on: gatekeeper, reviewer, scribe [commit 61cc740f6393, 2026-12-06T15:24:22+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-74
+- finished: FXL-74
+- holds now: accept FXL-74 (hidden regression after FXL-74)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -99,19 +101,19 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-74** (open): gatekeeper: todo, implementer: triage, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-74 (hidden regression after FXL-74)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-73', 'enabled': True, 'passed': 972, 'total': 983, 'regressions': ['test/acc-pick.test.js > a thousand averages on a half at the ninth decimal, each checked against whole-number arithmetic'], 'trusted_main': '4d605b7afd0d5e7e70f89da353fc2d3b4ab3157b'}
+{'ticket': 'FXL-74', 'enabled': True, 'passed': 978, 'total': 983, 'regressions': ['test/acc-orderbook.test.js > 9,000 fills of one order are read in under 1 second', 'test/acc-orders-page.test.js > on the last page of the list First and Previous work and Next and Last do not'], 'trusted_main': '75b610023a7022b36a3e1f291db73644ccb5cfb2'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-11 19:00 +0100: 1 calls, $0.87 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.25)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 2 calls, $1.20 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.5)
 
 ## Profiles
 | profile | default | fallbacks |
