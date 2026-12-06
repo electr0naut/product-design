@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-06T18:20:48+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-06T18:34:10+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- decision applied D-20261206-5: refreshed the fix-lens copies from 082afa2b562a: design sha256 c62f0c3bf957, 73 hidden test files [commit 19b5ffb0adf7, 2026-12-06T17:19:03+00:00, signature: by a listed key]
-- decision applied D-20261206-6: ticket.md written for FXL-75; card text replaced on: planner, implementer, gatekeeper, reviewer, scribe [commit 19b5ffb0adf7, 2026-12-06T17:19:03+00:00, signature: by a listed key]
-- decision applied D-20261206-7: unblocked t_754eb10f (FXL-75 · planner) [commit 19b5ffb0adf7, 2026-12-06T17:19:03+00:00, signature: by a listed key]
+- block: FXL-75 · implementer (fix 1)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -102,10 +100,10 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-75** (open): gatekeeper: todo, implementer: todo, planner: ready, reviewer: todo, scribe: todo, triage: done
+- **FXL-75** (open): gatekeeper (fix 1): todo, implementer: done, implementer (fix 1): blocked, planner: done, reviewer (fix 1): todo, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-75 · implementer (fix 1) (`t_7c7b3bb7`), head `9d2623af06634ec8eee3560bde880fe518392594`: The fail-to-pass gate overlays both authorized test changes onto the base, so the relocated containment test passes there too and the gate marks AC1–AC4 missing. The full suite passes on the branch; an owner-approved verification path for test-only relocations is needed because the ticket forbids additional changes.
 
 ## Holds
 - none
