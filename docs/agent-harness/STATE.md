@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-06T01:06:01+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-06T02:13:00+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- finished: RCD-17
+- finished: RCD-18
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -95,7 +95,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **RCD-15** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-16** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **RCD-17** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **RCD-18** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **RCD-18** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-71** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -111,6 +111,7 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 {'ticket': 'FXL-73', 'enabled': True, 'passed': 972, 'total': 983, 'regressions': ['test/acc-pick.test.js > a thousand averages on a half at the ninth decimal, each checked against whole-number arithmetic'], 'trusted_main': '4d605b7afd0d5e7e70f89da353fc2d3b4ab3157b'}
 
 ## Claude's usage windows
+- `five_hour`, resets 2026-12-06 06:00 +0100: 1 calls, $0.89 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 - `seven_day`, resets 2026-12-11 19:00 +0100: 1 calls, $0.87 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.25)
 
 ## Profiles
