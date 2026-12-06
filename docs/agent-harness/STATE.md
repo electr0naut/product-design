@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-06T17:39:20+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-06T18:20:48+0100. Host-only copy: `state.json`.
 Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 
 ## What changed
-- block: FXL-75 · planner
+- decision applied D-20261206-5: refreshed the fix-lens copies from 082afa2b562a: design sha256 c62f0c3bf957, 73 hidden test files [commit 19b5ffb0adf7, 2026-12-06T17:19:03+00:00, signature: by a listed key]
+- decision applied D-20261206-6: ticket.md written for FXL-75; card text replaced on: planner, implementer, gatekeeper, reviewer, scribe [commit 19b5ffb0adf7, 2026-12-06T17:19:03+00:00, signature: by a listed key]
+- decision applied D-20261206-7: unblocked t_754eb10f (FXL-75 · planner) [commit 19b5ffb0adf7, 2026-12-06T17:19:03+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -100,10 +102,10 @@ Kit: `33b8a32c5a14470f273a3a720f6a192b788b3b70`
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-75** (open): gatekeeper: todo, implementer: todo, planner: blocked, reviewer: todo, scribe: todo, triage: done
+- **FXL-75** (open): gatekeeper: todo, implementer: todo, planner: ready, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- FXL-75 · planner (`t_754eb10f`), head `None`: AC1 requires eliminating all source reads and the auditSource import, but current main has a second source-reading loop in test/filework.test.js > test_view_search_gzip_file_matches_paste. The ticket authorizes moving only the wrapper loop. Please authorize moving the second loop’s static assertions too, including the checks on src/present.js, while preserving the gzip behavior assertions.
+- none
 
 ## Holds
 - none
