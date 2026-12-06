@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-8",
+  "action": "refresh_copies",
+  "key": "FXL-71",
+  "commit": "7c8a2cb9dbc8a00dc9250fce7975081afaf81c71",
+  "reason": "FXL-71 landed with 7 of its own hidden acc-search tests failing because design section 68 never said how the pasted text reaches render; FXL-71 passes it as an argument, render(result, view, handlers, pasteText), and the hidden test called render(result, view). Section 68 now names that argument (approved in advance by Ubay Gonzalez on 2026-12-05, 'preapproved, I dont want it stopped') and acc-search passes the text. Checked in a throwaway container: acc-search 15 of 15 on the landed FXL-71 code and on the reference build. No card runs, so no card reads the copies while they change."
+}

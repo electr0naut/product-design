@@ -1,0 +1,835 @@
+From 39255c49a537bb18759f9880745d22278ee3cdcc Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 16:19:32 +0100
+Subject: [PATCH] FXL-42 Show FIX sessions and repeats in the page
+
+---
+ src/filters.js       |   5 +-
+ src/main.js          |  10 +-
+ src/render.js        |  62 ++++++++-
+ styles.css           |  50 +++++++
+ test/filters.test.js |  20 +++
+ test/page.test.js    | 155 ++++++++++++++++++++++
+ test/render.test.js  | 303 ++++++++++++++++++++++++++++++++++++++++++-
+ test/styles.test.js  |  17 +++
+ 8 files changed, 611 insertions(+), 11 deletions(-)
+
+diff --git a/src/filters.js b/src/filters.js
+index 6ea4083..dba84fc 100644
+--- a/src/filters.js
++++ b/src/filters.js
+@@ -44,13 +44,14 @@ export const hasFindings = message => (message.findings?.length ?? 0) > 0;
+ 
+ /** Return the original messages that pass all active filters, in log order. */
+ export function applyFilters(decoded, chosen) {
+-  const account = chosen.account;
++  const { account, session } = chosen;
+   const activeParties = partyFilters.filter(({ key }) => chosen[key] != null);
+   const findingsOnly = chosen.findings === true;
+-  if (account == null && activeParties.length === 0 && !findingsOnly) return decoded;
++  if (account == null && session == null && activeParties.length === 0 && !findingsOnly) return decoded;
+ 
+   const accountNumbers = account == null ? null : accountMatches(decoded, account);
+   return decoded.filter(message => {
++    if (session != null && message.session !== session) return false;
+     if (accountNumbers !== null && !accountNumbers.has(message.number)) {
+       return false;
+     }
+diff --git a/src/main.js b/src/main.js
+index 1d38d02..2b0888c 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -1,4 +1,4 @@
+-import { analyse } from './analyse.js';
++import { analyse, reanalyse } from './analyse.js';
+ import { render } from './render.js';
+ 
+ document.querySelector('#not-started').remove();
+@@ -23,6 +23,7 @@ themeButton.hidden = false;
+ const input = document.querySelector('#paste');
+ const view = { orderId: null, orderMessage: null, filters: {}, page: 1 };
+ let result;
++let sessionRules = {};
+ const handlers = {
+   pick(id, number = null) {
+     view.orderId = id;
+@@ -44,6 +45,12 @@ const handlers = {
+     }
+     renderFirstPage();
+   },
++  setSessionRule(key, rule) {
++    sessionRules = { ...sessionRules, [key]: rule };
++    result = reanalyse(result, sessionRules);
++    delete view.filters.session;
++    handlers.clear();
++  },
+   setPage(page) {
+     view.page = page;
+     renderCurrent();
+@@ -58,6 +65,7 @@ function renderFirstPage() {
+ }
+ 
+ document.querySelector('#decode-button').addEventListener('click', () => {
++  sessionRules = {};
+   result = analyse(input.value);
+   view.orderId = null;
+   view.orderMessage = null;
+diff --git a/src/render.js b/src/render.js
+index d996b11..c4f209e 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -91,6 +91,10 @@ function renderTrades(section, summary, leftOut) {
+   }
+ }
+ 
++function hasActiveFilters(chosen) {
++  return chosen.session != null || chosen.findings === true || FILTERS.some(({ key }) => chosen[key] != null);
++}
++
+ function renderFilters(section, decoded, view, handlers) {
+   const panel = add(section, 'div', 'filters');
+   const options = filterOptions(decoded);
+@@ -112,13 +116,55 @@ function renderFilters(section, decoded, view, handlers) {
+   checkbox.checked = chosen.findings === true;
+   add(label, 'span', null, 'Only messages with findings');
+   checkbox.addEventListener('change', () => handlers?.setFilter?.('findings', checkbox.checked ? true : null));
+-  if (checkbox.checked || FILTERS.some(({ key }) => chosen[key] != null)) {
++  if (hasActiveFilters(chosen)) {
+     const button = add(panel, 'button', 'clear-filters', 'Clear filters');
+     button.type = 'button';
+     button.addEventListener('click', () => handlers?.setFilter?.(null, null));
+   }
+ }
+ 
++const SESSION_COLUMNS = ['Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low',
++  'Resends', 'Rejects', 'Restarts', 'Late'];
++
++function endpoint({ compId, subId, locationId }) {
++  return compId + (subId ? `/${subId}` : '') + (locationId ? `@${locationId}` : '');
++}
++
++const sessionTime = sendingTime => sendingTime == null ? NOT_AVAILABLE : time(sendingTime);
++
++function renderSessions(section, sessions, pairs, chosenId, handlers) {
++  const panel = add(section, 'div', 'sessions');
++  const table = add(panel, 'table', 'session-table');
++  const head = add(table, 'thead');
++  const columns = add(head, 'tr');
++  for (const label of SESSION_COLUMNS) add(columns, 'th', null, label);
++  const body = add(table, 'tbody');
++  for (const session of sessions) {
++    const { id, a, b, beginString, count, first, last, gaps, tooLow, resends, rejects, restarts, late } = session;
++    const selected = id === chosenId;
++    const row = add(body, 'tr');
++    row.classList.toggle('selected', selected);
++    const cell = add(row, 'td');
++    const pick = add(cell, 'button', 'session-pick', `${endpoint(a)} ↔ ${endpoint(b)}`);
++    pick.type = 'button';
++    pick.addEventListener('click', () => handlers?.setFilter?.('session', selected ? null : id));
++    add(cell, 'span', 'session-version', beginString);
++    const values = [`${count.ab} → · ${count.ba} ←`, sessionTime(first), sessionTime(last),
++      gaps, tooLow, resends, rejects, restarts, late];
++    for (const value of values) add(row, 'td', null, value);
++  }
++  for (const { key, basis, rule, compIds, text } of pairs) {
++    if (basis === 'single') continue;
++    const paragraph = add(panel, 'p', 'pair-rule');
++    add(paragraph, 'span', 'pair-text', `${compIds.join(' ↔ ')}: ${text}`);
++    const next = rule === 'comp' ? 'sub' : 'comp';
++    const label = next === 'sub' ? 'Separate by SubID and LocationID' : 'Read as one session';
++    const button = add(paragraph, 'button', 'pair-switch', label);
++    button.type = 'button';
++    button.addEventListener('click', () => handlers?.setSessionRule?.(key, next));
++  }
++}
++
+ function renderPager(section, info, narrowed, handlers) {
+   const pager = add(section, 'nav', 'pager');
+   add(pager, 'span', 'page-info', pageLabel(info, narrowed));
+@@ -146,6 +192,7 @@ function meaning(message, tag) {
+ 
+ function orderTerms(messages) {
+   const message = messages.find(entry => valueOf(entry, 35) === 'D') ?? messages[0];
++  if (!message) return '';
+   const price = valueOf(message, 44);
+   return [meaning(message, 54), valueOf(message, 38), valueOf(message, 55),
+     price ? `@ ${price}` : '', meaning(message, 40)].filter(Boolean).join(' ');
+@@ -192,7 +239,7 @@ function addTimelineId(row, tag, label, id, number, handlers) {
+ }
+ 
+ function eventClass(event) {
+-  if (event.name === 'SequenceGap') return 'event gap';
++  if (event.name === 'SequenceGap' || event.name === 'SequenceTooLow') return 'event gap';
+   if (['SessionReject', 'BusinessReject', 'CancelReject'].includes(event.name)) return 'event reject';
+   return event.kind === 'order' ? 'event order' : 'event session';
+ }
+@@ -211,6 +258,7 @@ function renderTimeline(section, events, handlers) {
+     add(row, 'span', 'badge', event.name);
+     add(row, 'span', 'dir', direction(event.sender, event.target));
+     add(row, 'span', 'seq', sequence(event.seqNum));
++    if (typeof event.repeats === 'number') add(row, 'span', 'repeat', `repeats #${event.repeats}`);
+     add(row, 'span', 'detail', event.detail);
+     addTimelineId(row, 11, 'ClOrdID', event.clOrdId, event.number, handlers);
+     addTimelineId(row, 37, 'OrderID', event.orderId, event.number, handlers);
+@@ -230,6 +278,7 @@ function renderCard(section, message, handlers) {
+   add(head, 'span', 'dir', direction(value(49), value(56)));
+   add(head, 'span', 'seq', sequence(value(34)));
+   add(head, 'span', 'time', time(value(52)));
++  if (typeof message.repeats === 'number') add(card, 'p', 'repeats', `Repeats message #${message.repeats}.`);
+ 
+   const flagged = new Set(message.findings?.map(finding => finding.index));
+   if (hasFindings(message)) {
+@@ -289,7 +338,7 @@ function renderMessages(section, entries, handlers, narrowed) {
+ 
+ /** Replace generated output without replacing the page's headings.
+  * Optional view: { orderId, orderMessage, filters, page }.
+- * Optional handlers: { pick, clear, setFilter, setPage }.
++ * Optional handlers: { pick, clear, setFilter, setPage, setSessionRule }.
+  */
+ export function render(result, view, handlers) {
+   const summary = document.querySelector('#summary');
+@@ -306,7 +355,7 @@ export function render(result, view, handlers) {
+   const group = view?.orderId == null ? null : findOrder(groups, view.orderId, view.orderMessage);
+   const chosen = view?.filters ?? {};
+   const total = result.decoded.length + result.errors.length;
+-  const narrowed = Boolean(group) || chosen.findings === true || FILTERS.some(({ key }) => chosen[key] != null);
++  const narrowed = Boolean(group) || hasActiveFilters(chosen);
+   const passing = narrowed ? applyFilters(result.decoded, chosen) : result.decoded;
+   let decoded = passing;
+   let errors = result.errors;
+@@ -316,7 +365,7 @@ export function render(result, view, handlers) {
+     const numbers = new Set(group.numbers);
+     decoded = passing.filter(message => numbers.has(message.number));
+     shown = new Set(decoded.map(message => message.number));
+-    const wholeOrder = result.decoded.filter(message => numbers.has(message.number));
++    const wholeOrder = result.decoded.filter(message => numbers.has(message.number) && typeof message.repeats !== 'number');
+     renderOrderStory(summary, group, wholeOrder, handlers);
+   }
+   if (narrowed) {
+@@ -336,4 +385,7 @@ export function render(result, view, handlers) {
+     renderPager(summary, info, narrowed, handlers);
+     renderPager(decode, info, narrowed, handlers);
+   }
++  if (result.sessions?.length) {
++    renderSessions(summary, result.sessions, result.pairs ?? [], chosen.session, handlers);
++  }
+ }
+diff --git a/styles.css b/styles.css
+index 5c3bfbc..822a663 100644
+--- a/styles.css
++++ b/styles.css
+@@ -281,3 +281,53 @@ button {
+   color: var(--ink);
+ }
+ .pager button:disabled { color: var(--muted); cursor: default; }
++
++.sessions {
++  margin-top: 1rem;
++  overflow-x: auto;
++}
++.session-table {
++  width: 100%;
++  border-collapse: collapse;
++  background: var(--panel);
++  font-size: .875rem;
++  font-variant-numeric: tabular-nums;
++}
++.session-table th, .session-table td {
++  padding: .4rem .6rem;
++  border-bottom: 1px solid var(--line);
++  text-align: left;
++}
++.session-table th { background: var(--soft); }
++.session-table td:not(:first-child) { white-space: nowrap; }
++.session-table tr.selected { background: var(--order-bg); }
++.session-pick, .pair-switch {
++  padding: .2rem .45rem;
++  background: var(--panel);
++  color: var(--accent);
++  overflow-wrap: anywhere;
++}
++.session-version {
++  display: block;
++  color: var(--muted);
++}
++.pair-rule {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  gap: .3rem .75rem;
++  margin-top: .5rem;
++  color: var(--muted);
++  font-size: .875rem;
++  overflow-wrap: anywhere;
++}
++.repeat, .repeats {
++  color: var(--muted);
++  font-size: .875rem;
++}
++.repeat {
++  background: var(--soft);
++  border-radius: .25rem;
++  padding: .125rem .45rem;
++}
++.repeats { margin-top: .4rem; }
+diff --git a/test/filters.test.js b/test/filters.test.js
+index 8907578..949273a 100644
+--- a/test/filters.test.js
++++ b/test/filters.test.js
+@@ -245,3 +245,23 @@ test('test_apply_filters_account_and_findings_keep_flagged_order_members_only',
+   decoded[0].findings = [];
+   expectSelection(applyFilters(decoded, { account: 'ACC1', findings: true }), decoded, 1);
+ });
++
++
++test('test_apply_filters_session_intersects_existing_filters_and_null_preserves_results', () => {
++  const cli = [49, 'CLI'];
++  const brk = [56, 'BRK'];
++  const decoded = decodeLog(
++    ['D', cli, brk, [11, 'C1'], [1, 'Desk']],
++    ['D', cli, [56, 'OTHER'], [11, 'C2'], [1, 'Desk']],
++    ['D', cli, brk, [11, 'C3'], [1, 'Another desk']],
++    ['G', cli, brk, [41, 'C1'], [11, 'C4']],
++    ['8', [49, 'BRK'], [56, 'CLI'], [11, 'C4']],
++  );
++  const session = decoded[0].session;
++  const other = { account: 'Desk', senderCompId: 'CLI', findings: true };
++  expectSelection(applyFilters(decoded, other), decoded, 0, 1, 3);
++  expectSelection(applyFilters(decoded, { session }), decoded, 0, 2, 3, 4);
++  expectSelection(applyFilters(decoded, { ...other, session }), decoded, 0, 3);
++  expect(applyFilters(decoded, { session: null })).toBe(decoded);
++  expectSelection(applyFilters(decoded, { ...other, session: null }), decoded, 0, 1, 3);
++});
+diff --git a/test/page.test.js b/test/page.test.js
+index b3cbf07..6210f23 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -342,3 +342,158 @@ test('test_page_findings_filter_from_second_page_resets_to_first', async () => {
+   expect([...document.querySelectorAll('.pager .page-prev')].map(node => node.disabled)).toEqual([true, true]);
+   expect(get('.findings-stat').textContent).toBe('225 with findings');
+ });
++
++
++const at = n => `20261126-10:00:0${n}.000`;
++const cliFrame = (type, sub, loc, seq, stamp, ...fields) => buildMessage([[8, 'FIX.4.4'], [35, type],
++  [49, 'CLI'], [50, sub], [142, loc], [56, 'BRK'], [34, seq], [52, stamp], ...fields]);
++const brkFrame = (type, sub, loc, seq, stamp, ...fields) => buildMessage([[8, 'FIX.4.4'], [35, type],
++  [49, 'BRK'], [56, 'CLI'], [57, sub], [143, loc], [34, seq], [52, stamp], ...fields]);
++
++const splitSessionFrames = () => [
++  cliFrame('A', 'D2', 'LON', '1', at(1)),
++  cliFrame('A', 'OTHER', 'NY', '1', at(2)),
++  brkFrame('A', 'D2', 'LON', '1', at(3)),
++  brkFrame('A', 'OTHER', 'NY', '1', at(4)),
++  cliFrame('0', 'D2', 'LON', '2', at(5)),
++  cliFrame('0', 'OTHER', 'NY', '2', at(6)),
++];
++
++const bigOrderFrames = () => {
++  const newOrder = cliFrame('D', 'D2', 'LON', '2', at(5), [11, 'BIG'], [55, 'AAA'], [54, '1'], [38, '300']);
++  const executions = Array.from({ length: 220 }, (_, i) => brkFrame('8', 'D2', 'LON', String(i + 2), at(6),
++    [11, 'BIG'], [37, 'O1'], [17, `EX${i + 1}`], [150, i === 219 ? '2' : '0'],
++    [39, i === 219 ? '2' : '0'], [14, String(i + 1)], [6, '5'], [31, '5'], [32, '1']));
++  return [
++    cliFrame('A', 'D2', 'LON', '1', at(1)),
++    brkFrame('A', 'D2', 'LON', '1', at(2)),
++    cliFrame('A', 'OTHER', 'NY', '1', at(3)),
++    brkFrame('A', 'OTHER', 'NY', '1', at(4)),
++    newOrder,
++    ...executions,
++  ];
++};
++
++const sessionCaptions = () => pageTexts('#summary button.session-pick');
++const sessionRows = () => [...document.querySelectorAll('#summary table.session-table tbody tr')];
++const sessionMessageCells = () => sessionRows().map(row => row.cells[1].textContent);
++const selectedSessionRows = () => [...document.querySelectorAll('#summary table.session-table tbody tr.selected')];
++const clearFilters = () => get('.clear-filters');
++const eventNumbers = () => pageTexts('#timeline .event .num');
++const uniqueEventNumbers = () => [...new Set(eventNumbers())];
++const pairText = () => get('#summary p.pair-rule .pair-text').textContent;
++const pairSwitch = () => get('#summary p.pair-rule .pair-switch');
++const pickSession = caption => {
++  const button = [...document.querySelectorAll('#summary button.session-pick')]
++    .find(node => node.textContent === caption);
++  expect(button, caption).toBeDefined();
++  button.click();
++};
++
++test('test_page_pair_switch_redraws_and_decode_forgets_chosen_rule', async () => {
++  await start();
++  decodeFrames(splitSessionFrames());
++  const split = 'Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.';
++  const merged = 'You chose to read this pair as one session.';
++  const separate = 'You chose to separate this pair by SubID and LocationID.';
++  const captions = ['CLI/D2@LON ↔ BRK', 'CLI/OTHER@NY ↔ BRK'];
++
++  expect(sessionCaptions()).toEqual(captions);
++  expect(sessionMessageCells()).toEqual(['2 → · 1 ←', '2 → · 1 ←']);
++  expect(pairText()).toBe(`CLI ↔ BRK: ${split}`);
++  expect(pairSwitch().textContent).toBe('Read as one session');
++  const firstCell = get('#summary table.session-table tbody tr td');
++  expect([...firstCell.children].map(node => `${node.localName}.${node.className}`))
++    .toEqual(['button.session-pick', 'span.session-version']);
++  expect(firstCell.querySelector('span.session-version').textContent).toBe('FIX.4.4');
++
++  press('#summary .pair-switch');
++  expect(sessionCaptions()).toEqual(['CLI ↔ BRK']);
++  expect(sessionMessageCells()).toEqual(['4 → · 2 ←']);
++  expect(pairText()).toBe(`CLI ↔ BRK: ${merged}`);
++  expect(pairSwitch().textContent).toBe('Separate by SubID and LocationID');
++
++  press('#summary .pair-switch');
++  expect(sessionCaptions()).toEqual(captions);
++  expect(sessionMessageCells()).toEqual(['2 → · 1 ←', '2 → · 1 ←']);
++  expect(pairText()).toBe(`CLI ↔ BRK: ${separate}`);
++  expect(pairSwitch().textContent).toBe('Read as one session');
++
++  press('#summary .pair-switch');
++  expect(sessionCaptions()).toEqual(['CLI ↔ BRK']);
++  expect(sessionMessageCells()).toEqual(['4 → · 2 ←']);
++  expect(pairSwitch().textContent).toBe('Separate by SubID and LocationID');
++
++  press('#decode-button');
++  expect(sessionCaptions()).toEqual(captions);
++  expect(sessionMessageCells()).toEqual(['2 → · 1 ←', '2 → · 1 ←']);
++  expect(pairText()).toBe(`CLI ↔ BRK: ${split}`);
++  expect(pairSwitch().textContent).toBe('Read as one session');
++});
++
++test('test_page_session_selection_clears_on_clear_switch_and_decode', async () => {
++  await start();
++  decodeFrames(splitSessionFrames());
++  const allCards = ['#1', '#2', '#3', '#4', '#5', '#6'];
++  const narrowedCards = ['#1', '#3', '#5'];
++  const whole = expectedRows => {
++    expect(pageCards()).toEqual(allCards);
++    expect(uniqueEventNumbers()).toEqual(allCards);
++    expect(selectedSessionRows()).toEqual([]);
++    expect(clearFilters()).toBeNull();
++    expect(sessionCaptions()).toHaveLength(expectedRows);
++  };
++  whole(2);
++
++  pickSession('CLI/D2@LON ↔ BRK');
++  expect(pageCards()).toEqual(narrowedCards);
++  expect(eventNumbers()).toEqual(narrowedCards);
++  expect(pageTexts('#summary .stat')).toEqual(['3 of 6 messages', '0 sequence gaps', '0 orders']);
++  expect(clearFilters().textContent).toBe('Clear filters');
++  expect(selectedSessionRows()).toHaveLength(1);
++  expect(selectedSessionRows()[0]).toBe(sessionRows()[0]);
++  expect(sessionCaptions()).toEqual(['CLI/D2@LON ↔ BRK', 'CLI/OTHER@NY ↔ BRK']);
++  expect(sessionMessageCells()).toEqual(['2 → · 1 ←', '2 → · 1 ←']);
++
++  pickSession('CLI/D2@LON ↔ BRK');
++  whole(2);
++
++  pickSession('CLI/D2@LON ↔ BRK');
++  expect(pageCards()).toEqual(narrowedCards);
++  press('.clear-filters');
++  whole(2);
++
++  pickSession('CLI/D2@LON ↔ BRK');
++  expect(pageCards()).toEqual(narrowedCards);
++  press('#summary .pair-switch');
++  whole(1);
++  expect(pairSwitch().textContent).toBe('Separate by SubID and LocationID');
++
++  pickSession('CLI ↔ BRK');
++  expect(pageTexts('#summary .stat')[0]).toBe('6 of 6 messages');
++  expect(clearFilters()).not.toBeNull();
++  expect(selectedSessionRows()).toHaveLength(1);
++  press('#decode-button');
++  whole(2);
++  expect(pairSwitch().textContent).toBe('Read as one session');
++});
++
++test('test_page_rule_switch_from_selected_order_page_two_resets_view', async () => {
++  await start();
++  decodeFrames(bigOrderFrames());
++  expectVisiblePage('1 to 200 of 225', '#1');
++  expect(sessionCaptions()).toEqual(['CLI/D2@LON ↔ BRK', 'CLI/OTHER@NY ↔ BRK']);
++
++  pressOrderLink('#decode .card:nth-of-type(5)', 'BIG');
++  expect(get('.order-story strong')?.textContent).toBe('BIG · O1');
++  expectVisiblePage('1 to 200 of 221 shown', '#5');
++  press('#summary .page-next');
++  expectVisiblePage('201 to 221 of 221 shown', '#205');
++  expect(sessionRows()).toHaveLength(2);
++
++  press('#summary .pair-switch');
++  expect(get('.order-story')).toBeNull();
++  expectVisiblePage('1 to 200 of 225', '#1');
++  expect(sessionCaptions()).toEqual(['CLI ↔ BRK']);
++  expect(pairSwitch().textContent).toBe('Separate by SubID and LocationID');
++});
+diff --git a/test/render.test.js b/test/render.test.js
+index 951373c..aa710ee 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -513,16 +513,19 @@ test('test_render_summary_section_order_after_stats', () => {
+   show(order('D', 'C1', [55, 'VOD.L'], [54, '1']), fix('0'));
+   const children = [...select('#summary').children];
+   expect(children.map(node => `${node.localName}.${node.className}`))
+-    .toEqual(['div.stats', 'div.trades', 'div.filters']);
++    .toEqual(['div.stats', 'div.trades', 'div.filters', 'div.sessions']);
+   const trades = children[1];
+   const filters = children[2];
++  const sessions = children[3];
+   expect(trades.matches('div.trades')).toBe(true);
+   expect(filters.matches('div.filters')).toBe(true);
++  expect(sessions.matches('div.sessions')).toBe(true);
+   expect(children.indexOf(trades)).toBeLessThan(children.indexOf(filters));
++  expect(children.indexOf(filters)).toBeLessThan(children.indexOf(sessions));
+ 
+   render(analyseLog(order('D', 'C1', [55, 'VOD.L'], [54, '1'])), viewOrder('C1'));
+   expect([...select('#summary').children].map(node => node.className))
+-    .toEqual(['order-story', 'stats', 'trades', 'filters']);
++    .toEqual(['order-story', 'stats', 'trades', 'filters', 'sessions']);
+ });
+ 
+ test('test_render_trades_table_headers_and_rows', () => {
+@@ -894,9 +897,13 @@ test('test_render_200_entry_boundary_shows_whole_or_last_partial_page', () => {
+ test('test_render_multipage_pagers_follow_filters_and_cards_with_exact_controls', () => {
+   render(heartbeatLog(201));
+   const controls = [['page-first', 'First'], ['page-prev', 'Previous'], ['page-next', 'Next'], ['page-last', 'Last']];
+-  expect(pagers()).toEqual([select('#summary').lastElementChild, select('#decode').lastElementChild]);
+   const [top, bottom] = pagers();
++  expect(top).toBe(select('#summary nav.pager'));
++  expect(bottom).toBe(select('#decode').lastElementChild);
++  expect([...select('#summary').children].map(node => `${node.localName}.${node.className}`))
++    .toEqual(['div.stats', 'div.trades', 'div.filters', 'nav.pager', 'div.sessions']);
+   expect(top.previousElementSibling.matches('div.filters')).toBe(true);
++  expect(top.nextElementSibling.matches('div.sessions')).toBe(true);
+   expect(bottom.previousElementSibling).toBe(cards().at(-1));
+   for (const pager of [top, bottom]) {
+     expect(pager.childNodes).toHaveLength(5);
+@@ -905,6 +912,9 @@ test('test_render_multipage_pagers_follow_filters_and_cards_with_exact_controls'
+     expect(buttons.map(button => [button.localName, button.getAttribute('type'), button.className, button.textContent]))
+       .toEqual(controls.map(([className, text]) => ['button', 'button', className, text]));
+   }
++  const figures = sessionCells();
++  render(heartbeatLog(201), { page: 2 });
++  expect(sessionCells()).toEqual(figures);
+ });
+ 
+ test('test_render_450_messages_labels_both_pagers_with_exact_page_ranges', () => {
+@@ -1358,3 +1368,290 @@ test('test_render_messages_without_group_layout_have_plain_rows', () => {
+   }
+   expect(withLayout).toEqual(['1', '2']);
+ });
++
++// ---- FXL-42: the sessions panel, the session filter and repeats ----
++
++const partyFrame = (type, sender, target, ...fields) =>
++  buildMessage([[8, 'FIX.4.4'], [35, type], [49, sender], [56, target], ...fields]);
++const atTime = clock => `20261126-10:00:${clock}`;
++const childrenNames = node => [...node.children].map(child => `${child.localName}.${child.className}`);
++const sessionPanel = () => select('#summary div.sessions');
++const sessionTable = () => select('#summary div.sessions table.session-table');
++const sessionHeaders = () => texts(all('#summary div.sessions thead th'));
++const sessionRows = () => all('#summary div.sessions tbody tr');
++const sessionCells = () => sessionRows().map(cells);
++const sessionButtons = () => all('#summary div.sessions button.session-pick');
++const pairRules = () => all('#summary div.sessions p.pair-rule');
++
++const threeSessionText = () => [
++  partyFrame('A', 'CLI', 'BRK', [50, 'D2'], [142, 'LON'], [34, 1], [52, atTime('01.000')]),
++  partyFrame('A', 'ALP', 'BRK', [34, 1], [52, atTime('06.000')]),
++  partyFrame('A', 'XYZ', 'BRK', [34, 1], [52, atTime('08.000')]),
++  partyFrame('D', 'CLI', 'BRK', [50, 'D2'], [142, 'LON'], [34, 2], [11, 'C1'], [52, atTime('02.000')]),
++  partyFrame('D', 'ALP', 'BRK', [34, 2], [11, 'C2'], [52, atTime('06.500')]),
++  partyFrame('8', 'BRK', 'CLI', [34, 1], [11, 'C1'], [17, 'E1'], [52, atTime('04.000')]),
++  partyFrame('8', 'BRK', 'XYZ', [34, 1], [11, 'C3'], [17, 'E3'], [52, atTime('10.000')]),
++  partyFrame('0', 'ALP', 'BRK', [34, 2], [52, atTime('07.000')]),
++  partyFrame('3', 'BRK', 'CLI', [34, 2], [45, 1], [52, atTime('05.000')]),
++  partyFrame('2', 'XYZ', 'BRK', [34, 2], [7, 1], [16, 0], [52, atTime('09.000')]),
++  partyFrame('8', 'BRK', 'ALP', [34, 1], [11, 'C2'], [17, 'E2'], [52, atTime('07.000')]),
++  partyFrame('0', 'CLI', 'BRK', [50, 'D2'], [142, 'LON'], [34, 4], [52, atTime('03.000')]),
++  partyFrame('0', 'CLI', 'BRK', [50, 'D2'], [142, 'LON'], [34, 5], [52, atTime('09.000')]),
++].join('\n');
++
++test('test_render_three_sessions_show_ordered_headers_and_whole_log_figures', () => {
++  const result = analyse(threeSessionText());
++  expect(result.sessions).toHaveLength(3);
++  render(result);
++  expect(childrenNames(select('#summary')))
++    .toEqual(['div.stats', 'div.trades', 'div.filters', 'div.sessions']);
++  expect(sessionTable()).not.toBeNull();
++  expect(sessionHeaders())
++    .toEqual(['Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low', 'Resends', 'Rejects', 'Restarts', 'Late']);
++  expect(sessionRows()).toHaveLength(3);
++  expect(sessionRows().map(row => row.cells.length)).toEqual([10, 10, 10]);
++  expect(sessionCells()).toEqual([
++    ['CLI ↔ BRKFIX.4.4', '4 → · 2 ←', '10:00:01.000', '10:00:09.000', '1', '0', '0', '1', '0', '0'],
++    ['ALP ↔ BRKFIX.4.4', '3 → · 1 ←', '10:00:06.000', '10:00:07.000', '0', '1', '0', '0', '0', '0'],
++    ['XYZ ↔ BRKFIX.4.4', '2 → · 1 ←', '10:00:08.000', '10:00:09.000', '0', '0', '1', '0', '0', '0'],
++  ]);
++
++  const legacy = { ...result };
++  delete legacy.sessions;
++  delete legacy.pairs;
++  render(legacy);
++  expect(sessionPanel()).toBeNull();
++  expect(childrenNames(select('#summary'))).toEqual(['div.stats', 'div.trades', 'div.filters']);
++
++  show('nothing to decode');
++  expect(sessionPanel()).toBeNull();
++
++  render(analyse('x'.repeat(10_485_761)));
++  expect(sessionPanel()).toBeNull();
++  expect(select('#summary').children).toHaveLength(0);
++});
++
++test('test_render_session_rows_show_endpoints_then_begin_string', () => {
++  const result = analyse([
++    partyFrame('A', 'CLI', 'BRK', [50, 'D2'], [142, 'LON'], [34, 1]),
++    partyFrame('A', 'CLI', 'BRK', [57, 'D1'], [143, 'NY'], [34, 1]),
++    partyFrame('A', 'CLI', 'BRK', [50, 'S9'], [57, 'D8'], [143, 'CHI'], [34, 1]),
++  ].join('\n'));
++  expect(result.sessions).toHaveLength(3);
++  render(result);
++  expect(sessionRows()).toHaveLength(3);
++  for (const row of sessionRows()) {
++    const cell = row.cells[0];
++    expect(cell.children).toHaveLength(2);
++    const [button, version] = cell.children;
++    expect(`${button.localName}.${button.className}`).toBe('button.session-pick');
++    expect(button.getAttribute('type')).toBe('button');
++    expect(`${version.localName}.${version.className}`).toBe('span.session-version');
++  }
++  expect(texts(sessionButtons())).toEqual([
++    'CLI/D2@LON ↔ BRK', 'CLI ↔ BRK/D1@NY', 'CLI/S9 ↔ BRK/D8@CHI',
++  ]);
++  expect(texts(all('#summary div.sessions span.session-version'))).toEqual(['FIX.4.4', 'FIX.4.4', 'FIX.4.4']);
++});
++
++test('test_render_session_without_sending_time_shows_dashes', () => {
++  const result = analyse(buildMessage([[8, 'FIX.4.4'], [35, 'A'], [49, 'CLI'], [56, 'BRK'], [34, 1]]));
++  expect(result.sessions).toHaveLength(1);
++  expect(result.sessions[0].first).toBeNull();
++  render(result);
++  expect(sessionRows()).toHaveLength(1);
++  expect(sessionCells()[0].slice(2, 4)).toEqual(['–', '–']);
++});
++
++test('test_render_session_button_toggles_exact_id_and_selected_row', () => {
++  const result = analyse(threeSessionText());
++  const setFilter = vi.fn();
++  render(result, {}, { setFilter });
++  sessionButtons()[1].click();
++  expect(setFilter.mock.calls).toEqual([['session', 2]]);
++  render(result, { filters: { session: 2 } }, { setFilter });
++  expect(sessionRows().map(row => row.className)).toEqual(['', 'selected', '']);
++  setFilter.mockClear();
++  select('#summary div.sessions tbody tr.selected button.session-pick').click();
++  expect(setFilter.mock.calls).toEqual([['session', null]]);
++});
++
++test('test_render_session_filter_narrows_cards_and_events_not_session_figures', () => {
++  const pattern = [0, 1, 2, 0, 1, 2, 1, 2, 1, 2, 1, 2];
++  const parties = ['CLI', 'ALP', 'XYZ'];
++  const counts = { CLI: 0, ALP: 0, XYZ: 0 };
++  const result = analyse(pattern.map((pick, index) => {
++    const party = parties[pick];
++    counts[party] += 1;
++    return partyFrame('0', party, 'BRK', [34, counts[party]],
++      [52, atTime(`${String(index + 1).padStart(2, '0')}.000`)], [58, `m${index + 1}`]);
++  }).join('\n'));
++  expect(result.sessions.map(session => session.id)).toEqual([1, 2, 3]);
++  expect(result.sessions[0].a.compId).toBe('CLI');
++
++  render(result);
++  expect(cardNumbers()).toEqual(messageNumbers(1, 12));
++  expect(timelineNumbers()).toEqual(messageNumbers(1, 12));
++  const figures = sessionCells();
++  const order = texts(sessionButtons());
++
++  render(result, { filters: { session: 1 } }, { setFilter: vi.fn() });
++  expect(cardNumbers()).toEqual(['#1', '#4']);
++  expect(timelineNumbers()).toEqual(['#1', '#4']);
++  expect(stats()).toEqual(['2 of 12 messages', '0 sequence gaps', '0 orders']);
++  expect(select('#summary div.filters button.clear-filters').textContent).toBe('Clear filters');
++  expect(sessionCells()).toEqual(figures);
++  expect(texts(sessionButtons())).toEqual(order);
++  expect(sessionRows().map(row => row.className)).toEqual(['selected', '', '']);
++});
++
++test('test_render_logon_pair_rule_switches_between_sub_and_comp', () => {
++  const text = [
++    partyFrame('A', 'CLI', 'BRK', [50, 'D2'], [142, 'LON'], [34, 1]),
++    partyFrame('0', 'ABC', 'BRK', [34, 1]),
++    partyFrame('A', 'CLI', 'BRK', [50, 'D3'], [142, 'LON'], [34, 1]),
++    partyFrame('A', 'DEF', 'BRK', [50, 'E1'], [34, 1]),
++    partyFrame('A', 'DEF', 'BRK', [50, 'E2'], [34, 1]),
++  ].join('\n');
++  const result = analyse(text);
++  const splitPairs = result.pairs.filter(pair => pair.basis !== 'single');
++  expect(splitPairs.map(pair => pair.compIds.join(' ↔ '))).toEqual(['CLI ↔ BRK', 'DEF ↔ BRK']);
++
++  const handler = vi.fn();
++  render(result, {}, { setSessionRule: handler });
++  expect(pairRules()).toHaveLength(2);
++  expect(pairRules().map(childrenNames))
++    .toEqual([['span.pair-text', 'button.pair-switch'], ['span.pair-text', 'button.pair-switch']]);
++  expect(texts(all('#summary div.sessions p.pair-rule span.pair-text'))).toEqual([
++    'CLI ↔ BRK: Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.',
++    'DEF ↔ BRK: Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.',
++  ]);
++  expect(texts(all('#summary div.sessions p.pair-rule button.pair-switch')))
++    .toEqual(['Read as one session', 'Read as one session']);
++  for (const button of all('#summary div.sessions button.pair-switch')) {
++    expect(button.getAttribute('type')).toBe('button');
++  }
++
++  pairRules()[1].querySelector('button.pair-switch').click();
++  expect(handler.mock.calls).toEqual([[splitPairs[1].key, 'comp']]);
++
++  const chosenHandler = vi.fn();
++  render(analyse(text, { [splitPairs[0].key]: 'comp' }), {}, { setSessionRule: chosenHandler });
++  expect(pairRules()).toHaveLength(2);
++  const [chosenRule] = pairRules();
++  expect(chosenRule.querySelector('span.pair-text').textContent)
++    .toBe('CLI ↔ BRK: You chose to read this pair as one session.');
++  const switchButton = chosenRule.querySelector('button.pair-switch');
++  expect(switchButton.textContent).toBe('Separate by SubID and LocationID');
++  switchButton.click();
++  expect(chosenHandler.mock.calls).toEqual([[splitPairs[0].key, 'sub']]);
++});
++
++test('test_render_repeat_event_marks_own_row_without_marking_resent', () => {
++  const result = analyse([
++    partyFrame('A', 'A', 'B', [34, 1]),
++    partyFrame('1', 'A', 'B', [34, 3], [112, 'Q']),
++    partyFrame('0', 'A', 'B', [34, 2]),
++    partyFrame('1', 'A', 'B', [34, 3], [112, 'Q'], [43, 'Y']),
++  ].join('\n'));
++  render(result);
++  const rowWith = (badge, number) => rows().find(row =>
++    row.querySelector('span.badge').textContent === badge
++    && (number == null || row.querySelector('span.num').textContent === number));
++
++  const tooLow = rowWith('SequenceTooLow');
++  expect([...tooLow.classList]).toEqual(['event', 'gap']);
++  expect(tooLow.querySelector('span.detail').textContent).toBe('expected 4, received 2');
++
++  const resent = rowWith('Resent');
++  expect([...resent.classList]).toEqual(['event', 'session']);
++  expect(resent.querySelector('span.repeat')).toBeNull();
++  expect(resent.querySelector('span.detail').textContent).toBe('repeats #2');
++
++  const repeatEvent = rowWith('TestRequest', '#4');
++  expect([...repeatEvent.classList]).toEqual(['event', 'session']);
++  const marker = repeatEvent.querySelector('span.repeat');
++  expect(marker.textContent).toBe('repeats #2');
++  expect(marker.nextElementSibling).toBe(repeatEvent.querySelector('span.detail'));
++  expect(rowWith('TestRequest', '#2').querySelector('span.repeat')).toBeNull();
++  expect(stats()[3]).toBe('1 sequence gap');
++});
++
++test('test_render_repeat_card_puts_repeat_paragraph_before_findings', () => {
++  const flagged = buildMessage([[8, 'FIX.4.4'], [35, '0'], [49, 'A'], [56, 'B'], [34, 1]]);
++  const result = analyse([flagged, flagged, fix('0', [34, 2], [52, stamp], [58, 'other'])].join('\n'));
++  expect(result.decoded[1].repeats).toBe(1);
++  render(result);
++  const [original, copy, unrelated] = cards();
++  expect(childrenOf(copy)).toEqual(['header.card-head', 'p.repeats', 'ul.findings', 'table.fields']);
++  const paragraph = copy.querySelector('p.repeats');
++  expect(paragraph.textContent).toBe('Repeats message #1.');
++  expect(paragraph.previousElementSibling).toBe(copy.querySelector('header.card-head'));
++  expect(paragraph.nextElementSibling).toBe(copy.querySelector('ul.findings'));
++  expect(childrenOf(original)).toEqual(['header.card-head', 'ul.findings', 'table.fields']);
++  expect(original.querySelector('p.repeats')).toBeNull();
++  expect(unrelated.querySelector('p.repeats')).toBeNull();
++});
++
++test('test_render_order_story_with_repeated_partial_fill_keeps_final_fill_state', () => {
++  const newOrder = partyFrame('D', 'A', 'B', [34, 1], [11, 'C1'], [55, 'ABC'], [54, '1'],
++    [38, 10], [40, 2], [44, 5], [52, stamp]);
++  const partial = partyFrame('8', 'B', 'A', [34, 2], [37, 'O1'], [11, 'C1'], [17, 'E1'], [150, 'F'],
++    [39, 1], [14, 2], [6, 5], [32, 2], [31, 5], [52, stamp]);
++  const final = partyFrame('8', 'B', 'A', [34, 3], [37, 'O1'], [11, 'C1'], [17, 'E2'], [150, 'F'],
++    [39, 2], [14, 10], [6, 5], [32, 8], [31, 5], [52, stamp]);
++  const result = analyse([newOrder, partial, final, partial].join('\n'));
++  expect(result.decoded[3].repeats).toBe(2);
++  render(result, viewOrder('O1'));
++  expect(storyText('span.order-state')).toBe('Filled · 10 filled @ 5');
++  expect(storyText('span.order-terms')).toBe('Buy 10 ABC @ 5 Limit');
++  expect(cardNumbers()).toEqual(['#1', '#2', '#3', '#4']);
++});
++
++test('test_render_selected_multipage_order_keeps_whole_log_sessions_last', () => {
++  const { result, numbers } = interleavedOrderLog({ reciprocal: true });
++  expect(numbers.A).toHaveLength(250);
++  render(result);
++  const whole = sessionCells();
++  expect(whole).toHaveLength(result.sessions.length);
++  const wholeOrder = texts(sessionButtons());
++
++  render(result, { ...viewOrder('C-A'), page: 2 });
++  expect(childrenNames(select('#summary')))
++    .toEqual(['div.order-story', 'div.stats', 'div.trades', 'div.filters', 'nav.pager', 'div.sessions']);
++  expect(sessionPanel()).toBe(select('#summary').lastElementChild);
++  expect(sessionCells()).toEqual(whole);
++  expect(texts(sessionButtons())).toEqual(wholeOrder);
++  expect(cardNumbers()).toEqual(numbers.A.slice(200));
++});
++
++test('test_render_session_identifiers_with_markup_remain_literal_text', () => {
++  const text = [
++    partyFrame('A', '<b>CLI</b>', 'BRK', [50, 'selected'], [142, '<i>LON</i>'], [34, 1], [52, atTime('01.000')]),
++    partyFrame('A', '<b>CLI</b>', 'BRK', [50, 'D3'], [142, '<i>LON</i>'], [34, 1], [52, atTime('02.000')]),
++  ].join('\n');
++  const result = analyse(text);
++  expect(result.sessions).toHaveLength(2);
++  render(result);
++  expect(sessionPanel()).not.toBeNull();
++  expect(sessionPanel().className).toBe('sessions');
++  expect(texts(sessionButtons())).toEqual([
++    '<b>CLI</b>/selected@<i>LON</i> ↔ BRK',
++    '<b>CLI</b>/D3@<i>LON</i> ↔ BRK',
++  ]);
++  expect(select('#summary div.sessions p.pair-rule span.pair-text').textContent)
++    .toBe('<b>CLI</b> ↔ BRK: Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.');
++  expect(select('#summary div.sessions b, #summary div.sessions i')).toBeNull();
++  expect(select('#summary div.sessions [data-marker]')).toBeNull();
++  expect(sessionRows().map(row => row.className)).toEqual(['', '']);
++  const allowedClasses = ['sessions', 'session-table', 'session-pick', 'session-version',
++    'selected', 'pair-rule', 'pair-text', 'pair-switch'];
++  for (const node of all('#summary div.sessions *')) {
++    for (const name of node.getAttributeNames()) expect(['class', 'type']).toContain(name);
++    for (const name of node.classList) expect(allowedClasses).toContain(name);
++  }
++  expect(select('#summary div.sessions .selected')).toBeNull();
++
++  render(result, { filters: { session: 2 } });
++  expect(sessionRows().map(row => row.className)).toEqual(['', 'selected']);
++});
+diff --git a/test/styles.test.js b/test/styles.test.js
+index aeb8359..eeef063 100644
+--- a/test/styles.test.js
++++ b/test/styles.test.js
+@@ -163,3 +163,20 @@ test('test_styles_entry_numbers_use_existing_theme_colours', () => {
+     expect(styleFor(theme).has('--accent-ink'), theme).toBe(true);
+   }
+ });
++
++
++test('test_styles_sessions_table_and_chosen_row_use_theme_tokens', () => {
++  const table = styleFor('.session-table');
++  expect(table.get('border-collapse')).toBe('collapse');
++  const chosen = styleFor('.session-table tr.selected');
++  expect(chosen.get('background')).toMatch(/^var\(--[\w-]+\)$/);
++  const tokens = styleFor(':root');
++  for (const style of [table, chosen, ...['.session-version', '.pair-rule', '.repeat', '.repeats'].map(styleFor)]) {
++    expect(style.size).toBeGreaterThan(0);
++    for (const property of ['color', 'background', 'background-color', 'border-color']) {
++      if (!style.has(property)) continue;
++      const token = /^var\((--[\w-]+)\)$/.exec(style.get(property))?.[1];
++      expect(tokens.has(token), `${property}: ${style.get(property)}`).toBe(true);
++    }
++  }
++});
+-- 
+2.43.0
+

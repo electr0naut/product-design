@@ -1,0 +1,901 @@
+From b21b9839ae99c4d3dd2ce82e86122eef8c6a6180 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@example.invalid>
+Date: Tue, 1 Dec 2026 11:11:35 +0100
+Subject: [PATCH 1/2] FXL-60: put the order book on the page
+
+Render the picked order's banner from result.orders (state, reason and
+reject text, order-book fills and average, ended, as-of message and the
+base span), add div.order-list with its seven-column table, picked row,
+filter-narrowed rows and its own order pager, add card check notes and
+the also sentence, and add the timeline answer spans. main.js keeps
+view.orderPage apart from view.page: setOrderPage redraws without
+scrolling, and setFilter and Decode reset it. styles.css gains the new
+rules from the existing theme tokens.
+---
+ src/main.js          |   8 +-
+ src/render.js        | 146 +++++++++++++++++++++----
+ styles.css           |  32 ++++++
+ test/page.test.js    |  53 +++++++++
+ test/readers.test.js |   2 +-
+ test/render.test.js  | 252 +++++++++++++++++++++++++++++++++++++++----
+ 6 files changed, 451 insertions(+), 42 deletions(-)
+
+diff --git a/src/main.js b/src/main.js
+index 2b0888c..39ec899 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -21,7 +21,7 @@ themeButton.addEventListener('click', () => {
+ themeButton.hidden = false;
+ 
+ const input = document.querySelector('#paste');
+-const view = { orderId: null, orderMessage: null, filters: {}, page: 1 };
++const view = { orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 };
+ let result;
+ let sessionRules = {};
+ const handlers = {
+@@ -43,6 +43,7 @@ const handlers = {
+     } else {
+       view.filters[key] = value;
+     }
++    view.orderPage = 1;
+     renderFirstPage();
+   },
+   setSessionRule(key, rule) {
+@@ -57,6 +58,10 @@ const handlers = {
+     const results = document.querySelector('.results');
+     if (typeof results?.scrollIntoView === 'function') results.scrollIntoView();
+   },
++  setOrderPage(page) {
++    view.orderPage = page;
++    renderCurrent();
++  },
+ };
+ const renderCurrent = () => render(result, view, handlers);
+ function renderFirstPage() {
+@@ -70,5 +75,6 @@ document.querySelector('#decode-button').addEventListener('click', () => {
+   view.orderId = null;
+   view.orderMessage = null;
+   view.filters = {};
++  view.orderPage = 1;
+   renderFirstPage();
+ });
+diff --git a/src/render.js b/src/render.js
+index f8c0a62..69e138c 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -199,30 +199,99 @@ function orderTerms(orders) {
+   return [shown.side, orderQty, symbol, present(price) ? `@ ${price}` : '', shown.type].filter(present).join(' ');
+ }
+ 
+-function orderState(orders) {
+-  const report = orders.findLast(order => order.report);
+-  if (!report) return '';
+-  const { shown, cumQty, avgPx } = report;
+-  const totalFilled = Number(cumQty);
+-  const state = [shown.status];
+-  if (Number.isFinite(totalFilled) && totalFilled > 0) {
+-    state.push(present(avgPx) ? `${cumQty} filled @ ${avgPx}` : `${cumQty} filled`);
++// The banner reads the order book's entry for the picked order, not the last report.
++function orderStateText(entry) {
++  const { state, filled, avgPx, ended } = entry;
++  const asOf = state.asOf;
++  const parts = [];
++  if (present(state.shown)) parts.push(state.shown);
++  if (present(state.rejReason)) parts.push(`reason: ${state.rejReason}`);
++  if (present(state.text)) parts.push(`"${state.text}"`);
++  const quantity = filled == null ? null : parse(filled);
++  if (quantity !== null && compare(quantity, ZERO) > 0) {
++    const text = figure(shown(quantity));
++    parts.push(avgPx ? `${text} filled @ ${figure(avgPx)}` : `${text} filled`);
+   }
+-  return state.filter(present).join(' · ');
++  if (present(ended)) parts.push(ended);
++  parts.push(`as of message ${asOf}`);
++  return parts.join(' · ');
+ }
+ 
+-function renderOrderStory(section, group, orders, handlers) {
++function renderOrderStory(section, group, orders, entry, handlers) {
+   const story = add(section, 'div', 'order-story');
+   add(story, 'strong', null, [...group.clOrdIds, ...group.orderIds].join(' · '));
+   const terms = orderTerms(orders);
+   if (terms) add(story, 'span', 'order-terms', terms);
+-  const state = orderState(orders);
+-  if (state) add(story, 'span', 'order-state', state);
++  if (entry?.state) add(story, 'span', 'order-state', orderStateText(entry));
++  if (entry && entry.base != null) add(story, 'span', 'order-base', `fills counted from message ${entry.base}`);
+   const button = add(story, 'button', 'show-all', 'Show all messages');
+   button.type = 'button';
+   button.addEventListener('click', () => handlers?.clear?.());
+ }
+ 
++const ORDER_COLUMNS = ['Order', 'Session', 'Terms', 'State', 'Filled', 'Avg px', 'Findings'];
++
++const orderFilledText = filled => {
++  const quantity = filled == null ? null : parse(filled);
++  return quantity === null ? NOT_AVAILABLE : figure(shown(quantity));
++};
++const orderAverageText = average => average == null ? NOT_AVAILABLE : figure(average);
++const orderCellState = entry => {
++  const parts = [];
++  if (entry.state && present(entry.state.shown)) parts.push(entry.state.shown);
++  if (present(entry.ended)) parts.push(entry.ended);
++  return parts.join(' · ');
++};
++
++function orderTermsOf(entry, byNumber) {
++  const record = byNumber.get(entry.terms);
++  return record?.order ? orderTerms([record.order]) : '';
++}
++
++function renderOrderPager(panel, info, isFiltered, handlers) {
++  const pager = add(panel, 'nav', 'pager order-pager');
++  add(pager, 'span', 'page-info', pageLabel(info, isFiltered, 'orders'));
++  const { page, pages } = info;
++  const controls = [
++    [add(pager, 'button', 'page-first', 'First'), 1, page === 1],
++    [add(pager, 'button', 'page-prev', 'Previous'), page - 1, page === 1],
++    [add(pager, 'button', 'page-next', 'Next'), page + 1, page === pages],
++    [add(pager, 'button', 'page-last', 'Last'), pages, page === pages],
++  ];
++  for (const [button, destination, disabled] of controls) {
++    button.type = 'button';
++    button.disabled = disabled;
++    button.addEventListener('click', () => handlers?.setOrderPage?.(destination));
++  }
++}
++
++function renderOrderList(section, { orders, byNumber, passing, view, picked, isFiltered, handlers }) {
++  const panel = add(section, 'div', 'order-list');
++  const table = add(panel, 'table', 'order-table');
++  const head = add(table, 'thead');
++  const columns = add(head, 'tr');
++  for (const label of ORDER_COLUMNS) add(columns, 'th', null, label);
++  const body = add(table, 'tbody');
++  const listed = orders.filter(entry => entry.numbers.some(number => passing.has(number)));
++  const info = pageOf(listed, view?.orderPage);
++  for (const entry of info.items) {
++    const row = add(body, 'tr');
++    row.classList.toggle('selected', entry.numbers[0] === picked);
++    const pickCell = add(row, 'td');
++    const button = add(pickCell, 'button', 'order-pick', entry.ids.join(' · '));
++    button.type = 'button';
++    button.addEventListener('click', () => handlers?.pick?.(entry.ids[0], entry.numbers[0]));
++    add(row, 'td', null, entry.sessions.join(', '));
++    add(row, 'td', null, orderTermsOf(entry, byNumber));
++    add(row, 'td', null, orderCellState(entry));
++    add(row, 'td', null, orderFilledText(entry.filled));
++    add(row, 'td', null, orderAverageText(entry.avgPx));
++    const findingsCell = add(row, 'td', null, entry.findings);
++    if (entry.findings > 0) findingsCell.classList.toggle('flagged', true);
++  }
++  if (info.pages > 1) renderOrderPager(panel, info, isFiltered, handlers);
++}
++
+ function addOrderButton(parent, id, number, text, handlers) {
+   const button = add(parent, 'button', 'order-link', text);
+   button.type = 'button';
+@@ -244,7 +313,7 @@ function eventClass(event) {
+   return event.kind === 'order' ? 'event order' : 'event session';
+ }
+ 
+-function renderTimeline(section, events, ordersByNumber, handlers) {
++function renderTimeline(section, events, ordersByNumber, handlers, byNumber) {
+   if (!events.length) {
+     add(section, 'p', 'empty', NO_EVENTS);
+     return;
+@@ -265,12 +334,36 @@ function renderTimeline(section, events, ordersByNumber, handlers) {
+     addTimelineId(row, 'OrderID', event.orderId, order?.orderId, event.number, handlers);
+     addTimelineId(row, 'OrigClOrdID', event.origClOrdId, order?.origClOrdId, event.number, handlers);
+     if (event.execRefId != null) add(row, 'span', 'ref', `ExecRefID ${event.execRefId}`);
++    const answer = answerText(byNumber.get(event.number));
++    if (answer !== null) {
++      add(row, 'span', 'answer', answer);
++      row.classList.toggle('warn', answer === 'not answered');
++    }
+   }
+ }
+ 
+ const GROUP_DEPTH_CLASSES = ['depth-1', 'depth-2', 'depth-3', 'depth-4'];
+ 
+-function renderCard(section, message, hasGroups, handlers) {
++function alsoName(number, byNumber) {
++  const to = byNumber.get(number)?.head?.to;
++  return present(to) ? `#${number} (to ${to})` : `#${number}`;
++}
++
++function alsoSentence(numbers, byNumber) {
++  const items = numbers.map(number => alsoName(number, byNumber));
++  const last = items[items.length - 1];
++  const joined = items.length === 1 ? last : `${items.slice(0, -1).join(', ')} and ${last}`;
++  return `The same execution is in ${items.length === 1 ? 'message' : 'messages'} ${joined}.`;
++}
++
++function answerText(record) {
++  if (!record) return null;
++  if (Object.hasOwn(record, 'answers')) return `answers #${record.answers}`;
++  if (!Object.hasOwn(record, 'answer')) return null;
++  return record.answer == null ? 'not answered' : `answered by #${record.answer}`;
++}
++
++function renderCard(section, message, hasGroups, handlers, byNumber) {
+   const card = add(section, 'article', 'card');
+   const head = add(card, 'header', 'card-head');
+   const { from, to, seq, time } = message.head;
+@@ -288,6 +381,8 @@ function renderCard(section, message, hasGroups, handlers) {
+       add(list, 'li', 'finding', finding.text);
+     }
+   }
++  for (const note of message.notes ?? []) add(card, 'p', 'check-note', note);
++  if (message.also?.length) add(card, 'p', 'also', alsoSentence(message.also, byNumber));
+ 
+   const fields = add(card, 'table', 'fields');
+   const tableHead = add(fields, 'thead');
+@@ -322,11 +417,11 @@ function messageEntries(decoded, errors) {
+     ...errors.map(error => ({ number: error.number, error }))].sort((a, b) => a.number - b.number);
+ }
+ 
+-function renderMessages(section, entries, empty, hasGroups, handlers) {
++function renderMessages(section, entries, empty, hasGroups, handlers, byNumber) {
+   if (!entries.length) add(section, 'p', 'empty', empty);
+   for (const { message, error, number } of entries) {
+     if (message) {
+-      renderCard(section, message, hasGroups, handlers);
++      renderCard(section, message, hasGroups, handlers, byNumber);
+     } else {
+       const card = add(section, 'article', 'card malformed');
+       const head = add(card, 'header', 'card-head');
+@@ -338,8 +433,8 @@ function renderMessages(section, entries, empty, hasGroups, handlers) {
+ }
+ 
+ /** Replace generated output without replacing the page's headings.
+- * Optional view: { orderId, orderMessage, filters, page }.
+- * Optional handlers: { pick, clear, setFilter, setPage, setSessionRule }.
++ * Optional view: { orderId, orderMessage, filters, page, orderPage }.
++ * Optional handlers: { pick, clear, setFilter, setPage, setSessionRule, setOrderPage }.
+  */
+ export function render(result, view, handlers) {
+   const summary = document.querySelector('#summary');
+@@ -354,6 +449,9 @@ export function render(result, view, handlers) {
+   }
+   const groups = orderGroups(result.decoded);
+   const group = view?.orderId == null ? null : findOrder(groups, view.orderId, view.orderMessage);
++  const orders = result.orders ?? [];
++  const entry = group ? orders.find(order => order.numbers[0] === group.numbers[0]) ?? null : null;
++  const byNumber = new Map(result.decoded.map(record => [record.number, record]));
+   const { reader, has, filters } = result;
+   const chosen = selectedFilters(filters, has, view?.filters ?? {});
+   const isFiltered = Object.keys(chosen).length > 0;
+@@ -371,7 +469,7 @@ export function render(result, view, handlers) {
+     const wholeOrder = result.decoded
+       .filter(({ number, repeats }) => numbers.has(number) && typeof repeats !== 'number')
+       .map(({ order }) => order);
+-    renderOrderStory(summary, group, wholeOrder, handlers);
++    renderOrderStory(summary, group, wholeOrder, entry, handlers);
+   }
+   if (narrowed) {
+     errors = [];
+@@ -380,15 +478,21 @@ export function render(result, view, handlers) {
+   renderStats(summary, { reader, has, decoded, errors, events, groups, shown, total, narrowed });
+   const tradeScope = narrowed ? shown : undefined;
+   renderTrades(summary, tradeSummary(result.decoded, tradeScope), leftOutFills(result.decoded, tradeScope));
++  if (orders.length) {
++    renderOrderList(summary, {
++      orders, byNumber, passing: new Set(passing.map(message => message.number)),
++      view, picked: group?.numbers[0], isFiltered, handlers,
++    });
++  }
+   renderFilters(summary, result, chosen, isFiltered, handlers);
+ 
+   const info = pageOf(messageEntries(decoded, errors), view?.page);
+   const ordersByNumber = new Map(info.items.filter(entry => entry.message)
+     .map(({ number, message }) => [number, message.order]));
+-  renderTimeline(timeline, events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, handlers);
++  renderTimeline(timeline, events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, handlers, byNumber);
+   const nouns = reader.noun[1];
+   const empty = total === 0 ? reader.empty : `No ${nouns} match the current filters.`;
+-  renderMessages(decode, info.items, empty, has.groups, handlers);
++  renderMessages(decode, info.items, empty, has.groups, handlers, byNumber);
+   if (info.pages > 1) {
+     renderPager(summary, info, narrowed, nouns, handlers);
+     renderPager(decode, info, narrowed, nouns, handlers);
+diff --git a/styles.css b/styles.css
+index 16a9581..fd1cdb6 100644
+--- a/styles.css
++++ b/styles.css
+@@ -337,3 +337,35 @@ span.reader, .stat, .findings-stat { font-weight: 600; }
+   padding: .125rem .45rem;
+ }
+ .repeats { margin-top: .4rem; }
++
++
++/* FXL-60: the order list, its picked row and the order-book annotations. */
++.order-list {
++  margin-top: 1rem;
++  padding: .75rem 1rem;
++  border: 1px solid var(--line);
++  border-radius: .65rem;
++  background: var(--panel);
++  overflow-x: auto;
++}
++.order-table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
++.order-table th, .order-table td { padding: .35rem .6rem; text-align: right; white-space: nowrap; }
++.order-table th { border-bottom: 1px solid var(--line); color: var(--muted); font-size: .8rem; }
++.order-table td { border-top: 1px solid var(--soft); }
++.order-table th:first-child, .order-table td:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
++.order-table tr.selected { background: var(--order-bg); }
++.order-pick {
++  padding: 0 .15rem;
++  border: 0;
++  border-bottom: 1px dashed var(--accent);
++  border-radius: 0;
++  background: none;
++  color: var(--accent);
++  font-size: inherit;
++  text-align: left;
++  overflow-wrap: anywhere;
++}
++.order-pick:hover { background: var(--order-bg); color: var(--order); }
++.order-table td.flagged { color: var(--warn); font-weight: 650; }
++.check-note, .also, .order-base { color: var(--muted); font-size: .8rem; }
++span.answer { color: var(--muted); }
+diff --git a/test/page.test.js b/test/page.test.js
+index b41b394..a6dffb1 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -515,3 +515,56 @@ test('test_page_rule_switch_from_selected_order_page_two_resets_view', async ()
+   expect(sessionCaptions()).toEqual(['CLI ↔ BRK']);
+   expect(pairSwitch().textContent).toBe('Separate by SubID and LocationID');
+ });
++
++// ---- FXL-60: the order list's own pager ----
++
++const manyOrderFrames = count => Array.from({ length: count }, (_, index) =>
++  buildMessage([[8, 'FIX.4.4'], [35, 'D'], [49, 'A'], [56, 'B'], [34, index + 1],
++    [11, `C${index + 1}`], [55, 'ABC'], [54, '1'], [38, '1']]));
++const orderPageInfo = () => get('#summary nav.order-pager .page-info')?.textContent;
++const orderFirstPick = () => get('#summary div.order-list tbody tr button.order-pick')?.textContent;
++const messagePageInfo = () => get('#summary > nav.pager .page-info')?.textContent;
++const senderFilter = () => [...document.querySelectorAll('.filter')]
++  .find(label => label.firstElementChild.textContent === 'SenderCompID').querySelector('select');
++
++test('test_page_order_pager_next_moves_list_not_messages', async () => {
++  await start();
++  decodeFrames(manyOrderFrames(401));
++  expect(orderPageInfo()).toBe('Orders 1 to 200 of 401');
++  expect(messagePageInfo()).toBe('Messages 1 to 200 of 401');
++  expect(pageCards()).toEqual(Array.from({ length: 200 }, (_, index) => `#${index + 1}`));
++  press('#summary nav.order-pager .page-next');
++  expect(orderPageInfo()).toBe('Orders 201 to 400 of 401');
++  expect(orderFirstPick()).toBe('C201');
++  expect(messagePageInfo()).toBe('Messages 1 to 200 of 401');
++  expect(pageCards()).toEqual(Array.from({ length: 200 }, (_, index) => `#${index + 1}`));
++});
++
++test('test_page_order_pick_and_show_all_keep_order_page', async () => {
++  await start();
++  decodeFrames(manyOrderFrames(401));
++  press('#summary nav.order-pager .page-next');
++  expect(orderPageInfo()).toBe('Orders 201 to 400 of 401');
++  press('#summary div.order-list tbody tr:first-child button.order-pick');
++  expect(get('.order-story strong')?.textContent).toBe('C201');
++  expect(orderPageInfo()).toBe('Orders 201 to 400 of 401');
++  expect(orderFirstPick()).toBe('C201');
++  press('.order-story .show-all');
++  expect(get('.order-story')).toBeNull();
++  expect(orderPageInfo()).toBe('Orders 201 to 400 of 401');
++});
++
++test('test_page_filter_and_decode_reset_order_page_to_first', async () => {
++  await start();
++  decodeFrames(manyOrderFrames(401));
++  press('#summary nav.order-pager .page-next');
++  expect(orderPageInfo()).toBe('Orders 201 to 400 of 401');
++  const sender = senderFilter();
++  sender.value = 'A';
++  sender.dispatchEvent(new Event('change'));
++  expect(orderPageInfo()).toBe('Orders 1 to 200 of 401 shown');
++  press('#summary nav.order-pager .page-next');
++  expect(orderPageInfo()).toBe('Orders 201 to 400 of 401 shown');
++  press('#decode-button');
++  expect(orderPageInfo()).toBe('Orders 1 to 200 of 401');
++});
+diff --git a/test/readers.test.js b/test/readers.test.js
+index 95b49a0..d1f3770 100644
+--- a/test/readers.test.js
++++ b/test/readers.test.js
+@@ -183,7 +183,7 @@ function expectExportPage() {
+ function expectOrderStory() {
+   expect(get('#summary .order-story strong')?.textContent).toBe('Client-1 · Venue-1');
+   expect(get('#summary .order-terms')?.textContent).toBe('Buyer 20 ABC @ 10.50 At limit');
+-  expect(get('#summary .order-state')?.textContent).toBe('Part done · 4 filled @ 10.50');
++  expect(get('#summary .order-state')?.textContent).toBe('Part done · 4 filled @ 10.5 · as of message 2');
+ }
+ 
+ test('test_render_export_reading_draws_projection_and_trading_summary', async () => {
+diff --git a/test/render.test.js b/test/render.test.js
+index 9f317ce..c9b2af1 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -6,6 +6,8 @@ import { analyse } from '../src/analyse.js';
+ import { lookup, enumName } from '../src/dictionary.js';
+ import { buildMessage } from './helpers/fix.js';
+ import { tradeSummary } from '../src/summary.js';
++import { orderBook } from '../src/orderbook.js';
++import { orderGroups } from '../src/orders.js';
+ 
+ const html = readFileSync('index.html', 'utf8');
+ beforeEach(() => {
+@@ -381,17 +383,17 @@ test('test_render_order_state_uses_last_report_and_omits_empty_parts', () => {
+   const previous = order('8', 'C', [39, '2'], [14, '100'], [6, '7']);
+   const showLast = (...fields) => render(analyseLog(previous, order('8', 'C', ...fields)), viewOrder('C'));
+   showLast([39, '1'], [14, '2.5']);
+-  expect(storyText('span.order-state')).toBe('PartiallyFilled · 2.5 filled');
++  expect(storyText('span.order-state')).toBe('PartiallyFilled · 100 filled @ 7 · as of message 2');
+   for (const qty of ['0', '-2', 'abc', 'Infinity', undefined]) {
+     showLast([39, '0'], [6, '22'], ...(qty == null ? [] : [[14, qty]]));
+-    expect(storyText('span.order-state')).toBe('New');
++    expect(storyText('span.order-state')).toBe('New · 100 filled @ 7 · as of message 2');
+   }
+   showLast([14, '3'], [6, '21']);
+-  expect(storyText('span.order-state')).toBe('3 filled @ 21');
++  expect(storyText('span.order-state')).toBe('100 filled @ 7 · as of message 2');
+   showLast([39, '?']);
+-  expect(storyText('span.order-state')).toBe('?');
++  expect(storyText('span.order-state')).toBe('? · 100 filled @ 7 · as of message 2');
+   showLast();
+-  expect(select('#summary .order-state')).toBeNull();
++  expect(storyText('span.order-state')).toBe('100 filled @ 7 · as of message 2');
+   render(analyseLog(order('D', 'C', [39, '2'], [14, '10'])), viewOrder('C'));
+   expect(select('#summary .order-state')).toBeNull();
+ });
+@@ -403,7 +405,7 @@ test('test_render_fxl15_fix44_order_story_matches_example', () => {
+   render(result, viewOrder('O1'));
+   expect(storyText('strong')).toBe('C1 · O1');
+   expect(storyText('span.order-terms')).toBe('Buy 500 VOD.L @ 71.25 Limit');
+-  expect(storyText('span.order-state')).toBe('Filled · 500 filled @ 71.25');
++  expect(storyText('span.order-state')).toBe('Filled · 500 filled @ 71.25 · as of message 3');
+ });
+ 
+ test('test_render_selected_stats_count_visible_messages_gaps_and_orders', () => {
+@@ -493,7 +495,7 @@ test('test_render_literal_order_and_story_values_leave_attributes_fixed', () =>
+   expect(texts(all('#decode .order-link'))).toEqual([id, id, exchange]);
+   expect(storyText('strong')).toBe(`${id} · ${exchange}`);
+   expect(storyText('.order-terms')).toBe(symbol);
+-  expect(storyText('.order-state')).toBe(state);
++  expect(storyText('.order-state')).toBe(`${state} · as of message 2`);
+   expect(shape()).toEqual(fixed);
+   expect(select('.marker, [data-marker], #summary i, #summary u, #timeline b')).toBeNull();
+ });
+@@ -555,10 +557,12 @@ test('test_render_summary_section_order_after_stats', () => {
+   show(order('D', 'C1', [55, 'VOD.L'], [54, '1']), fix('0'));
+   const children = [...select('#summary').children];
+   expect(children.map(node => `${node.localName}.${node.className}`))
+-    .toEqual(['div.stats', 'div.trades', 'div.filters', 'div.sessions']);
++    .toEqual(['div.stats', 'div.trades', 'div.order-list', 'div.filters', 'div.sessions']);
+   const trades = children[1];
+-  const filters = children[2];
+-  const sessions = children[3];
++  const orderPanel = children[2];
++  const filters = children[3];
++  const sessions = children[4];
++  expect(orderPanel.matches('div.order-list')).toBe(true);
+   expect(trades.matches('div.trades')).toBe(true);
+   expect(filters.matches('div.filters')).toBe(true);
+   expect(sessions.matches('div.sessions')).toBe(true);
+@@ -567,7 +571,7 @@ test('test_render_summary_section_order_after_stats', () => {
+ 
+   render(analyseLog(order('D', 'C1', [55, 'VOD.L'], [54, '1'])), viewOrder('C1'));
+   expect([...select('#summary').children].map(node => node.className))
+-    .toEqual(['order-story', 'stats', 'trades', 'filters', 'sessions']);
++    .toEqual(['order-story', 'stats', 'trades', 'order-list', 'filters', 'sessions']);
+ });
+ 
+ test('test_render_trades_table_headers_and_rows', () => {
+@@ -1524,7 +1528,7 @@ test('test_render_three_sessions_show_ordered_headers_and_whole_log_figures', ()
+   expect(result.sessions).toHaveLength(3);
+   render(result);
+   expect(childrenNames(select('#summary')))
+-    .toEqual(['div.stats', 'div.trades', 'div.filters', 'div.sessions']);
++    .toEqual(['div.stats', 'div.trades', 'div.order-list', 'div.filters', 'div.sessions']);
+   expect(sessionTable()).not.toBeNull();
+   expect(sessionHeaders())
+     .toEqual(['Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low', 'Resends', 'Rejects', 'Restarts', 'Late']);
+@@ -1541,7 +1545,7 @@ test('test_render_three_sessions_show_ordered_headers_and_whole_log_figures', ()
+   delete legacy.pairs;
+   render(legacy);
+   expect(sessionPanel()).toBeNull();
+-  expect(childrenNames(select('#summary'))).toEqual(['div.stats', 'div.trades', 'div.filters']);
++  expect(childrenNames(select('#summary'))).toEqual(['div.stats', 'div.trades', 'div.order-list', 'div.filters']);
+ 
+   show('nothing to decode');
+   expect(sessionPanel()).toBeNull();
+@@ -1723,7 +1727,7 @@ test('test_render_order_story_with_repeated_partial_fill_keeps_final_fill_state'
+   const result = analyse([newOrder, partial, final, partial].join('\n'));
+   expect(result.decoded[3].repeats).toBe(2);
+   render(result, viewOrder('O1'));
+-  expect(storyText('span.order-state')).toBe('Filled · 10 filled @ 5');
++  expect(storyText('span.order-state')).toBe('Filled · 10 filled @ 5 · as of message 3');
+   expect(storyText('span.order-terms')).toBe('Buy 10 ABC @ 5 Limit');
+   expect(cardNumbers()).toEqual(['#1', '#2', '#3', '#4']);
+ });
+@@ -1738,7 +1742,8 @@ test('test_render_selected_multipage_order_keeps_whole_log_sessions_last', () =>
+ 
+   render(result, { ...viewOrder('C-A'), page: 2 });
+   expect(childrenNames(select('#summary')))
+-    .toEqual(['div.order-story', 'div.stats', 'div.trades', 'div.filters', 'nav.pager', 'div.sessions']);
++    .toEqual(['div.order-story', 'div.stats', 'div.trades', 'div.order-list',
++      'div.filters', 'nav.pager', 'div.sessions']);
+   expect(sessionPanel()).toBe(select('#summary').lastElementChild);
+   expect(sessionCells()).toEqual(whole);
+   expect(texts(sessionButtons())).toEqual(wholeOrder);
+@@ -1876,7 +1881,7 @@ function exportRow(number, overrides = {}) {
+ 
+ function exportReading(decoded = [exportRow(1), exportRow(2), exportRow(3)], overrides = {}) {
+   return {
+-    ok: true, decoded, errors: [], timeline: [], sessions: [], pairs: [],
++    ok: true, decoded, orders: [], errors: [], timeline: [], sessions: [], pairs: [],
+     reader: { id: 'test', name: 'Test export', noun: ['row', 'rows'], empty: 'No export rows were read.' },
+     has: { sequence: false, sessions: false, findings: false, groups: false },
+     filters: [{ key: 'venue', label: 'Trading venue' }, { key: 'account', label: 'Desk name' }],
+@@ -2005,7 +2010,7 @@ test('test_render_projected_fields_show_optional_tags_and_explicit_links', () =>
+ });
+ 
+ test('test_render_projected_order_facts_drive_banner_and_trade_summary', () => {
+-  const result = exportReading([
++  const decoded = [
+     exportRow(1, { order: exportOrder({ kind: 'acknowledgement', report: true, orderQty: '90',
+       shown: { status: 'Waiting' } }) }),
+     exportRow(2, { order: exportOrder({ price: '10.50' }) }),
+@@ -2013,11 +2018,12 @@ test('test_render_projected_order_facts_drive_banner_and_trade_summary', () => {
+       lastQty: '4', lastPx: '10.5', cumQty: '4.0', avgPx: '10.50', shown: { status: 'Part done' } }) }),
+     exportRow(4, { repeats: 3, order: exportOrder({ kind: 'fill', report: true, counts: false, execId: 'E1',
+       lastQty: '100', lastPx: '99', cumQty: '100', avgPx: '99', shown: { status: 'Ignored' } }) }),
+-  ]);
++  ];
++  const result = { ...exportReading(decoded), orders: orderBook(decoded, orderGroups(decoded)).orders };
+   render(result, viewOrder('Client-1'));
+   expect(storyText('strong')).toBe('Client-1 · Venue-1');
+   expect(storyText('.order-terms')).toBe('Buyer 20 ABC @ 10.50 At limit');
+-  expect(storyText('.order-state')).toBe('Part done · 4.0 filled @ 10.50');
++  expect(storyText('.order-state')).toBe('Part done · 4 filled @ 10.5 · as of message 3');
+   expect(tradeRows()).toEqual([['ABC', '1', '4', '10.5', '0', '0', '–', '+4']]);
+ });
+ 
+@@ -2062,3 +2068,211 @@ test('test_render_custom_reader_page_two_uses_plural_range', () => {
+   expectPageLabel('Rows 201 to 400 of 450');
+   expect(cardNumbers()).toEqual(messageNumbers(201, 400));
+ });
++
++// ---- FXL-60: the order book on the page ----
++
++const orderList = () => select('#summary div.order-list');
++const orderRows = () => all('#summary div.order-list table.order-table tbody tr');
++const orderHeaders = () => texts(all('#summary div.order-list table.order-table thead th'));
++const orderPager = () => select('#summary div.order-list nav.order-pager');
++const orderPageInfo = () => select('#summary div.order-list nav.order-pager span.page-info')?.textContent;
++const newOrderFrame = (clOrdId, seq, ...fields) => order('D', clOrdId, [34, seq], [52, stamp], [60, stamp], ...fields);
++const reportFrame = (clOrdId, seq, ...fields) => report(clOrdId, [34, seq], [52, stamp], ...fields);
++const completeOrderFrames = () => [
++  newOrderFrame('C1', 1, [1, 'ACC1'], [55, 'ABC'], [54, '1'], [38, '10'], [44, '71.25'], [40, '2']),
++  reportFrame('C1', 1, [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '1'], [55, 'ABC'], [54, '1'],
++    [32, '2'], [31, '5'], [151, '8'], [14, '2'], [6, '5']),
++  newOrderFrame('C2', 2, [1, 'ACC2'], [55, 'XYZ'], [54, '2'], [38, '5'], [44, '9'], [40, '2']),
++];
++const manyOrderFrames = count => Array.from({ length: count }, (_, index) =>
++  newOrderFrame(`C${index + 1}`, index + 1, [55, 'ABC'], [54, '1'], [38, '1'], [40, '1']));
++
++test('test_render_rejected_order_banner_with_reason_and_text', () => {
++  render(analyseLog(
++    newOrderFrame('C1', 1, [55, 'ABC'], [54, '1'], [38, '10'], [40, '1']),
++    reportFrame('C1', 1, [37, 'O1'], [150, '8'], [39, '8'], [103, '5'], [58, 'bad price'],
++      [14, '0'], [6, '0'], [151, '10']),
++  ), viewOrder('C1'));
++  expect(storyText('span.order-state')).toBe('Rejected · reason: UnknownOrder · "bad price" · as of message 2');
++});
++
++test('test_render_rejected_order_banner_without_reason_or_text', () => {
++  render(analyseLog(
++    newOrderFrame('C1', 1, [55, 'ABC'], [54, '1'], [38, '10'], [40, '1']),
++    reportFrame('C1', 1, [37, 'O1'], [150, '8'], [39, '8'], [14, '0'], [6, '0'], [151, '10']),
++  ), viewOrder('C1'));
++  expect(storyText('span.order-state')).toBe('Rejected · as of message 2');
++});
++
++test('test_render_ioc_order_banner_with_partial_fill_and_cancel', () => {
++  render(analyseLog(
++    newOrderFrame('C1', 1, [55, 'ABC'], [54, '1'], [38, '10'], [59, '3'], [40, '1']),
++    reportFrame('C1', 1, [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '1'], [55, 'ABC'], [54, '1'],
++      [32, '1'], [31, '1'], [151, '9'], [14, '1'], [6, '1']),
++    reportFrame('C1', 2, [37, 'O1'], [17, 'E2'], [150, 'F'], [39, '1'], [55, 'ABC'], [54, '1'],
++      [32, '2'], [31, '2'], [151, '7'], [14, '3'], [6, '1.66666667']),
++    reportFrame('C1', 3, [37, 'O1'], [17, 'E3'], [150, '4'], [39, '4'], [14, '3'], [6, '1.66666667'], [151, '7']),
++  ), viewOrder('C1'));
++  expect(storyText('span.order-state'))
++    .toBe('Canceled · 3 filled @ ≈1.66666667 · filled in part, the rest cancelled · as of message 4');
++});
++
++test('test_render_order_base_span_between_state_and_button', () => {
++  render(analyseLog(
++    reportFrame('C1', 1, [37, 'O1'], [150, 'F'], [39, '1'], [55, 'ABC'], [54, '1'],
++      [32, '2'], [31, '5'], [151, '3'], [14, '5'], [6, '5']),
++  ), viewOrder('C1'));
++  const state = select('#summary .order-story span.order-state');
++  const base = select('#summary .order-story span.order-base');
++  expect(state.textContent).toBe('PartiallyFilled · 5 filled @ 5 · as of message 1');
++  expect(base.textContent).toBe('fills counted from message 1');
++  expect(state.nextElementSibling).toBe(base);
++  expect(base.nextElementSibling.matches('button.show-all')).toBe(true);
++});
++
++test('test_render_order_without_report_has_no_state_or_base_spans', () => {
++  const frames = [newOrderFrame('C1', 1, [55, 'ABC'], [54, '1'], [38, '10'], [40, '1'])];
++  render(analyseLog(...frames), viewOrder('C1'));
++  expect(select('#summary .order-story span.order-state')).toBeNull();
++  expect(select('#summary .order-story span.order-base')).toBeNull();
++  render(analyseLog(...frames, reportFrame('C1', 1, [37, 'O1'], [150, '0'], [39, '0'],
++    [14, '0'], [6, '0'], [151, '10'])), viewOrder('C1'));
++  expect(select('#summary .order-story span.order-state').textContent).toBe('New · as of message 2');
++  expect(select('#summary .order-story span.order-base')).toBeNull();
++});
++
++test('test_render_order_list_has_seven_headers_and_one_row_per_order', () => {
++  render(analyseLog(...completeOrderFrames()));
++  expect(orderHeaders()).toEqual(['Order', 'Session', 'Terms', 'State', 'Filled', 'Avg px', 'Findings']);
++  expect(orderRows()).toHaveLength(2);
++  expect(orderRows().map(cells)).toEqual([
++    ['C1 · O1', '1', 'Buy 10 ABC @ 71.25 Limit', 'PartiallyFilled', '2', '5', '0'],
++    ['C2', '1', 'Sell 5 XYZ @ 9 Limit', '', '0', '–', '0'],
++  ]);
++  expect(orderRows()[0].querySelector('button.order-pick').getAttribute('type')).toBe('button');
++});
++
++test('test_render_log_without_orders_has_no_order_list_div', () => {
++  show(fix('0', [34, 1]), fix('0', [34, 2]));
++  expect(orderList()).toBeNull();
++  render(analyseLog(...completeOrderFrames()));
++  expect(orderList()).not.toBeNull();
++  expect(select('#summary div.order-list table.order-table')).not.toBeNull();
++  render(analyseLog(fix('0', [34, 1])));
++  expect(orderList()).toBeNull();
++});
++
++test('test_render_order_pick_button_calls_pick_with_first_id_and_message', () => {
++  const pick = vi.fn();
++  render(analyseLog(...completeOrderFrames()), undefined, { pick });
++  orderRows()[0].querySelector('button.order-pick').click();
++  expect(pick.mock.calls).toEqual([['C1', 1]]);
++});
++
++test('test_render_picked_order_row_has_selected_class_and_list_not_narrowed', () => {
++  const result = analyseLog(...completeOrderFrames());
++  render(result, viewOrder('O1'));
++  expect(cardNumbers()).toEqual(['#1', '#2']);
++  expect(orderRows()).toHaveLength(2);
++  expect(orderRows().map(row => row.matches('.selected'))).toEqual([true, false]);
++  expect(orderRows()[0].querySelector('button.order-pick').textContent).toBe('C1 · O1');
++});
++
++test('test_render_filter_narrows_order_list_to_matching_orders', () => {
++  const result = analyseLog(...completeOrderFrames());
++  render(result, { filters: { account: 'ACC1' } });
++  expect(orderRows()).toHaveLength(1);
++  expect(orderRows()[0].querySelector('button.order-pick').textContent).toBe('C1 · O1');
++  render(result, { filters: { account: 'ACC2' } });
++  expect(texts(all('#summary div.order-list button.order-pick'))).toEqual(['C2']);
++  render(result, { filters: { account: 'NONE' } });
++  expect(orderList()).not.toBeNull();
++  expect(orderRows()).toHaveLength(0);
++});
++
++test('test_render_order_pager_with_401_orders_shows_range_and_next_calls_setOrderPage', () => {
++  const setOrderPage = vi.fn();
++  render(analyseLog(...manyOrderFrames(401)), undefined, { setOrderPage });
++  expect(orderRows()).toHaveLength(200);
++  expect(orderPager().matches('nav.pager.order-pager')).toBe(true);
++  expect(orderPageInfo()).toBe('Orders 1 to 200 of 401');
++  orderPager().querySelector('button.page-next').click();
++  expect(setOrderPage.mock.calls).toEqual([[2]]);
++});
++
++test('test_render_two_hundred_or_fewer_orders_have_no_order_pager', () => {
++  render(analyseLog(...manyOrderFrames(200)));
++  expect(orderRows()).toHaveLength(200);
++  expect(orderPager()).toBeNull();
++  render(analyseLog(...manyOrderFrames(1)));
++  expect(orderRows()).toHaveLength(1);
++  expect(orderPager()).toBeNull();
++});
++
++test('test_render_order_pager_with_filter_ends_in_shown', () => {
++  render(analyseLog(...manyOrderFrames(401)), { filters: { senderCompId: 'A' } });
++  expect(orderPageInfo()).toBe('Orders 1 to 200 of 401 shown');
++});
++
++test('test_render_card_shows_check_notes_and_also_sentence_singular_and_plural', () => {
++  const badFill = reportFrame('C1', 1, [37, 'O1'], [150, 'F'], [32, 'abc'], [31, '5']);
++  const duplicate = seq => reportFrame('C1', seq, [37, 'O1'], [17, 'E9'], [150, 'F'], [39, '1'],
++    [55, 'ABC'], [54, '1'], [32, '1'], [31, '5'], [151, '9'], [14, '1'], [6, '5']);
++  const singular = analyseLog(
++    newOrderFrame('C1', 1, [55, 'ABC'], [54, '1'], [38, '10'], [40, '1']), badFill,
++    duplicate(2), duplicate(3),
++  );
++  singular.decoded[3].head = { ...singular.decoded[3].head, to: 'DROP' };
++  render(singular);
++  const noted = cards()[1];
++  const notedNames = childrenOf(noted);
++  expect(noted.querySelector('p.check-note').textContent)
++    .toBe('Not checked: this fill has no usable quantity or price.');
++  expect(notedNames.indexOf('p.check-note')).toBeGreaterThan(notedNames.indexOf('ul.findings'));
++  expect(notedNames.at(-1)).toBe('table.fields');
++  expect(cards()[2].querySelector('p.also').textContent)
++    .toBe('The same execution is in message #4 (to DROP).');
++
++  const plural = analyseLog(
++    newOrderFrame('C1', 1, [55, 'ABC'], [54, '1'], [38, '10'], [40, '1']), badFill,
++    duplicate(2), duplicate(3), duplicate(4),
++  );
++  plural.decoded[3].head = { ...plural.decoded[3].head, to: 'DROP' };
++  plural.decoded[4].head = { ...plural.decoded[4].head, to: 'AUDIT' };
++  render(plural);
++  expect(cards()[2].querySelector('p.also').textContent)
++    .toBe('The same execution is in messages #4 (to DROP) and #5 (to AUDIT).');
++});
++
++test('test_render_timeline_shows_answered_by_answers_and_not_answered_with_warn', () => {
++  const request = (seq, id) => order('H', 'C1', [34, seq], [52, stamp], [790, id]);
++  render(analyseLog(
++    newOrderFrame('C1', 1, [55, 'ABC'], [54, '1'], [38, '10'], [40, '1']),
++    request(2, 'R1'),
++    reportFrame('C1', 1, [37, 'O1'], [150, 'I'], [790, 'R1'], [39, '1'], [55, 'ABC'], [54, '1'],
++      [14, '0'], [6, '0'], [151, '10']),
++    request(3, 'R2'),
++  ));
++  expect(texts(all('#timeline span.answer'))).toEqual(['answered by #3', 'answers #2', 'not answered']);
++  const unanswered = rows().find(row => row.querySelector('.num').textContent === '#4');
++  expect([...unanswered.classList]).toContain('warn');
++  const answered = rows().find(row => row.querySelector('.num').textContent === '#2');
++  expect([...answered.classList]).not.toContain('warn');
++});
++
++test('test_render_order_list_draws_markup_as_text_with_no_log_classes', () => {
++  const id = '<b class="evil">C1</b>';
++  const text = '<i data-marker="1">bad</i>';
++  render(analyseLog(
++    newOrderFrame(id, 1, [55, 'ABC'], [54, '1'], [38, '10'], [40, '1']),
++    reportFrame(id, 1, [37, '<u>O1</u>'], [150, '8'], [39, '8'], [58, text], [14, '0'], [6, '0'], [151, '10']),
++  ), viewOrder(id));
++  expect(texts(all('#summary div.order-list button.order-pick'))).toEqual([`${id} · <u>O1</u>`]);
++  expect(select('#summary div.order-list b, #summary div.order-list i, #summary div.order-list u')).toBeNull();
++  const allowed = ['order-list', 'order-table', 'order-pick', 'selected', 'flagged', 'pager',
++    'order-pager', 'page-info', 'page-first', 'page-prev', 'page-next', 'page-last'];
++  for (const node of all('#summary div.order-list *')) {
++    for (const name of node.getAttributeNames()) expect(['class', 'type']).toContain(name);
++    for (const name of node.classList) expect(allowed, name).toContain(name);
++  }
++});
+-- 
+2.43.0
+
+
+From 2f613d88da8db3e0977f050798317964580fda06 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 1 Dec 2026 11:21:50 +0100
+Subject: [PATCH 2/2] FXL-60 fix 1: draw span.answer only on a message's own
+ timeline row
+
+A timeline diagnostic for a frame (SequenceGap, SequenceTooLow, Resent,
+HeartbeatLate, RestartWithoutLogout) shares its message's number, so the
+per-number answer lookup put span.answer and the warn toggle on those rows
+too. Attach the answer only to the message's own event, which is the last
+event emitted for the number.
+---
+ src/render.js                  | 19 +++++++++---
+ test/render-answer-row.test.js | 53 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+), 4 deletions(-)
+ create mode 100644 test/render-answer-row.test.js
+
+diff --git a/src/render.js b/src/render.js
+index 69e138c..5adc15d 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -313,11 +313,20 @@ function eventClass(event) {
+   return event.kind === 'order' ? 'event order' : 'event session';
+ }
+ 
++// A message's own event is the last one emitted for its number: the timeline appends
++// diagnostics for the same frame (a gap, a late heartbeat, a restart) before it.
++function ownEvents(events) {
++  const last = new Map();
++  for (const event of events) last.set(event.number, event);
++  return new Set(last.values());
++}
++
+ function renderTimeline(section, events, ordersByNumber, handlers, byNumber) {
+   if (!events.length) {
+     add(section, 'p', 'empty', NO_EVENTS);
+     return;
+   }
++  const own = ownEvents(events);
+   const list = add(section, 'ol', 'events');
+   for (const event of events) {
+     const row = add(list, 'li');
+@@ -334,10 +343,12 @@ function renderTimeline(section, events, ordersByNumber, handlers, byNumber) {
+     addTimelineId(row, 'OrderID', event.orderId, order?.orderId, event.number, handlers);
+     addTimelineId(row, 'OrigClOrdID', event.origClOrdId, order?.origClOrdId, event.number, handlers);
+     if (event.execRefId != null) add(row, 'span', 'ref', `ExecRefID ${event.execRefId}`);
+-    const answer = answerText(byNumber.get(event.number));
+-    if (answer !== null) {
+-      add(row, 'span', 'answer', answer);
+-      row.classList.toggle('warn', answer === 'not answered');
++    if (own.has(event)) {
++      const answer = answerText(byNumber.get(event.number));
++      if (answer !== null) {
++        add(row, 'span', 'answer', answer);
++        row.classList.toggle('warn', answer === 'not answered');
++      }
+     }
+   }
+ }
+diff --git a/test/render-answer-row.test.js b/test/render-answer-row.test.js
+new file mode 100644
+index 0000000..cdee816
+--- /dev/null
++++ b/test/render-answer-row.test.js
+@@ -0,0 +1,53 @@
++// @vitest-environment jsdom
++import { test, expect, beforeEach } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { render } from '../src/render.js';
++import { analyse } from '../src/analyse.js';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++beforeEach(() => {
++  document.body.replaceChildren(...new DOMParser().parseFromString(html, 'text/html').body.children);
++});
++
++const fix = (type, ...fields) => buildMessage([[8, 'FIX.4.4'], [35, type], [49, 'A'], [56, 'B'], ...fields]);
++const venueMessage = (type, ...fields) => buildMessage([[8, 'FIX.4.4'], [35, type], [49, 'B'], [56, 'A'], ...fields]);
++
++test('test_render_answer_only_on_the_message_own_timeline_row', () => {
++  render(analyse([
++    fix('D', [34, 1], [11, 'ONE']),
++    fix('H', [34, 2], [11, 'ONE'], [790, 'R1']),
++    venueMessage('8', [34, 1], [11, 'ONE'], [150, 'I'], [790, 'R1']),
++    fix('H', [34, 5], [11, 'ONE'], [790, 'R2']),
++  ].join('\n')));
++  const rows = [...document.querySelectorAll('#timeline > ol.events > li.event')]
++    .filter(row => row.querySelector('span.num').textContent === '#4');
++  expect(rows.map(row => [
++    row.querySelector('span.badge').textContent,
++    row.className,
++    [...row.querySelectorAll('span.answer')].map(span => span.textContent),
++  ])).toEqual([
++    ['SequenceGap', 'event gap', []],
++    ['OrderStatusRequest', 'event order warn', ['not answered']],
++  ]);
++});
++
++test('test_render_answer_not_on_a_late_heartbeat_row', () => {
++  render(analyse([
++    buildMessage([[8, 'FIX.4.4'], [35, 'A'], [49, 'A'], [56, 'B'], [34, 1], [108, 1], [52, '20260101-12:00:00.000']]),
++    buildMessage([[8, 'FIX.4.4'], [35, 'A'], [49, 'B'], [56, 'A'], [34, 1], [108, 1], [52, '20260101-12:00:00.000']]),
++    buildMessage([[8, 'FIX.4.4'], [35, 'H'], [49, 'A'], [56, 'B'], [34, 2], [11, 'ONE'], [790, 'R1'], [52, '20260101-12:00:01.000']]),
++    buildMessage([[8, 'FIX.4.4'], [35, '8'], [49, 'B'], [56, 'A'], [34, 2], [11, 'ONE'], [37, 'O1'],
++      [150, 'I'], [790, 'R1'], [52, '20260101-12:00:05.000']]),
++  ].join('\n')));
++  const rows = [...document.querySelectorAll('#timeline > ol.events > li.event')]
++    .filter(row => row.querySelector('span.num').textContent === '#4');
++  expect(rows.map(row => [
++    row.querySelector('span.badge').textContent,
++    row.className,
++    [...row.querySelectorAll('span.answer')].map(span => span.textContent),
++  ])).toEqual([
++    ['HeartbeatLate', 'event warn', []],
++    ['OrderStatus', 'event order', ['answers #3']],
++  ]);
++});
+-- 
+2.43.0
+

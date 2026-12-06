@@ -1,0 +1,8 @@
+{
+  "id": "D-20261202-7",
+  "action": "load_tickets",
+  "key": "FXL-62",
+  "tickets": ["FXL-62"],
+  "commit": "70592b922d1d533a29ca111baf3a4a080a6c32c0",
+  "reason": "Second ticket of phase 3, step 1 (technical design section 56): the view split from the drawing. PRD v3.0 and the design were approved by Ubay Gonzalez on 2026-12-02, 'approved'. FXL-61, which blocks it, finished on the trusted main with 823 of 823 hidden tests passing. The queue is empty; its hidden tests are refreshed by D-20261202-6."
+}

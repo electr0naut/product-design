@@ -1,0 +1,8 @@
+{
+  "id": "D-20261202-4",
+  "action": "load_tickets",
+  "key": "FXL-61",
+  "tickets": ["FXL-61"],
+  "commit": "47c205ab749b0601c34b34607f33d6735f8dd26f",
+  "reason": "First ticket of phase 3, step 1 (technical design section 60): src/pieces.js and checkMessage with bytes. PRD v3.0 and the design were approved by Ubay Gonzalez on 2026-12-02, 'approved'. The queue is empty; its hidden tests are refreshed by D-20261202-3."
+}

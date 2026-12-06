@@ -1,0 +1,762 @@
+From 6c47f6c8654d8509229503ed565e90f54a619374 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@example.invalid>
+Date: Tue, 1 Dec 2026 18:06:58 +0100
+Subject: [PATCH 1/2] RCD-4: read and validate a load file
+
+---
+ src/recondesk/csvfile.py | 281 ++++++++++++++++++++++++++++++
+ tests/test_csvfile.py    | 368 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 649 insertions(+)
+ create mode 100644 src/recondesk/csvfile.py
+ create mode 100644 tests/test_csvfile.py
+
+diff --git a/src/recondesk/csvfile.py b/src/recondesk/csvfile.py
+new file mode 100644
+index 0000000..927c55d
+--- /dev/null
++++ b/src/recondesk/csvfile.py
+@@ -0,0 +1,281 @@
++"""Reading and validating a load file (technical design, section 4).
++
++A pure module: it touches no database and imports only the standard library,
++``errors`` and ``values``. ``read`` answers the accepted records and the
++rejections of one file, or raises ``ApiError`` when the whole file is refused.
++"""
++
++from __future__ import annotations
++
++import csv
++import io
++import re
++from dataclasses import dataclass
++from datetime import date, datetime
++from decimal import Decimal
++
++from recondesk.errors import ApiError
++from recondesk.values import parse_date, parse_decimal, parse_time
++
++#: The most bytes a file may hold.
++MAX_BYTES = 20_971_520
++#: The most records a file may hold.
++MAX_RECORDS = 100_000
++
++FILE_TOO_LARGE = "FILE_TOO_LARGE"
++FILE_NOT_UTF8 = "FILE_NOT_UTF8"
++FILE_EMPTY = "FILE_EMPTY"
++HEADER_DUPLICATE_COLUMN = "HEADER_DUPLICATE_COLUMN"
++HEADER_MISSING_COLUMN = "HEADER_MISSING_COLUMN"
++FILE_TOO_MANY_RECORDS = "FILE_TOO_MANY_RECORDS"
++
++FIELD_COUNT = "FIELD_COUNT"
++REQUIRED = "REQUIRED"
++INVALID_VALUE = "INVALID_VALUE"
++MUST_BE_EMPTY = "MUST_BE_EMPTY"
++NOT_SUPPORTED_YET = "NOT_SUPPORTED_YET"
++
++#: The twelve columns, in the order of the format table.
++COLUMNS = (
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++)
++
++_RECORD_TYPES = frozenset({"NEW", "CORRECT", "CANCEL"})
++_SIDES = frozenset({"BUY", "SELL"})
++_BROKER = re.compile(r"[A-Z0-9]{1,16}")
++_CURRENCY = re.compile(r"[A-Z]{3}")
++
++_EXEC_ID_MAX = 64
++_ORDER_ID_MAX = 64
++_SYMBOL_MAX = 32
++_REF_EXEC_ID_MAX = 64
++
++#: Checked for every record type.
++_ALWAYS_REQUIRED = frozenset({"record_type", "broker", "trade_date", "exec_id"})
++#: The only columns checked for ``CORRECT`` and ``CANCEL`` before the last step.
++_LATE_CHECKED = frozenset({"record_type", "broker", "trade_date", "exec_id", "ref_exec_id"})
++
++
++@dataclass(frozen=True)
++class Record:
++    """One accepted ``NEW`` record, with its values parsed."""
++
++    line: int
++    record_type: str
++    broker: str
++    trade_date: date
++    exec_id: str
++    order_id: str
++    side: str
++    symbol: str
++    quantity: Decimal
++    price: Decimal
++    currency: str
++    executed_at: datetime
++
++
++@dataclass(frozen=True)
++class Rejection:
++    """One refused record: its line, the column at fault and the reason."""
++
++    line: int
++    column: str | None
++    code: str
++    message: str
++
++
++@dataclass(frozen=True)
++class FileResult:
++    """The accepted records and the rejections of one file, both in file order."""
++
++    records: list[Record]
++    rejections: list[Rejection]
++
++
++def read(data: bytes) -> FileResult:
++    """Read and validate a file, or raise ``ApiError`` when it is refused whole."""
++    if len(data) > MAX_BYTES:
++        raise ApiError(413, FILE_TOO_LARGE, f"the file is larger than {MAX_BYTES} bytes.")
++    try:
++        text = data.decode("utf-8")
++    except UnicodeDecodeError as exc:
++        raise ApiError(422, FILE_NOT_UTF8, "the file is not valid UTF-8.") from exc
++    text = text.removeprefix("\ufeff")
++
++    rows = _rows(text)
++    header_at: int | None = None
++    for position, (_line, row) in enumerate(rows):
++        if row:
++            header_at = position
++            break
++    if header_at is None:
++        raise ApiError(422, FILE_EMPTY, "the file has no header line.")
++    header = rows[header_at][1]
++    body = [(line, row) for line, row in rows[header_at + 1 :] if row]
++    if not body:
++        raise ApiError(422, FILE_EMPTY, "the file has a header and no record.")
++
++    positions = _header_positions(header)
++    if len(body) > MAX_RECORDS:
++        raise ApiError(422, FILE_TOO_MANY_RECORDS, f"the file has more than {MAX_RECORDS} records.")
++
++    records: list[Record] = []
++    rejections: list[Rejection] = []
++    for line, row in body:
++        if len(row) != len(header):
++            rejections.append(
++                Rejection(
++                    line,
++                    None,
++                    FIELD_COUNT,
++                    f"the record has {len(row)} fields but the header has {len(header)}.",
++                )
++            )
++            continue
++        values = {column: row[positions[column]] for column in COLUMNS}
++        rejection, record = _validate(line, values)
++        if rejection is not None:
++            rejections.append(rejection)
++        elif record is not None:
++            records.append(record)
++    return FileResult(records=records, rejections=rejections)
++
++
++def _rows(text: str) -> list[tuple[int, list[str]]]:
++    """Every row with the line it starts on; a quoted line break counts its lines."""
++    reader = csv.reader(io.StringIO(text, newline=""))
++    rows: list[tuple[int, list[str]]] = []
++    previous = 0
++    for row in reader:
++        rows.append((previous + 1, row))
++        previous = reader.line_num
++    return rows
++
++
++def _header_positions(header: list[str]) -> dict[str, int]:
++    duplicate = [column for column in COLUMNS if header.count(column) > 1]
++    if duplicate:
++        raise ApiError(
++            422,
++            HEADER_DUPLICATE_COLUMN,
++            f"the header names {', '.join(duplicate)} more than once.",
++            {"columns": duplicate},
++        )
++    missing = [column for column in COLUMNS if column not in header]
++    if missing:
++        raise ApiError(
++            422,
++            HEADER_MISSING_COLUMN,
++            f"the header is missing {', '.join(missing)}.",
++            {"columns": missing},
++        )
++    return {column: header.index(column) for column in COLUMNS}
++
++
++def _validate(line: int, values: dict[str, str]) -> tuple[Rejection | None, Record | None]:
++    """The first rejection of one record, or the accepted ``Record``."""
++    record_type = values["record_type"]
++    if not record_type:
++        return _rejection(line, "record_type", REQUIRED), None
++    if record_type not in _RECORD_TYPES:
++        return _rejection(line, "record_type", INVALID_VALUE, record_type), None
++
++    new = record_type == "NEW"
++    for column in COLUMNS:
++        if column == "record_type":
++            continue
++        if not new and column not in _LATE_CHECKED:
++            continue
++        value = values[column]
++        if column == "ref_exec_id":
++            if new:
++                if value:
++                    return _rejection(line, column, MUST_BE_EMPTY, value), None
++                continue
++            if not value:
++                return _rejection(line, column, REQUIRED), None
++            if not _printable(value, _REF_EXEC_ID_MAX):
++                return _rejection(line, column, INVALID_VALUE, value), None
++            continue
++        if not value:
++            return _rejection(line, column, REQUIRED), None
++        if not _valid(column, value):
++            return _rejection(line, column, INVALID_VALUE, value), None
++
++    if not new:
++        return _rejection(line, "record_type", NOT_SUPPORTED_YET, record_type), None
++    return None, Record(
++        line=line,
++        record_type=record_type,
++        broker=values["broker"],
++        trade_date=parse_date(values["trade_date"]),
++        exec_id=values["exec_id"],
++        order_id=values["order_id"],
++        side=values["side"],
++        symbol=values["symbol"],
++        quantity=parse_decimal(values["quantity"]),
++        price=parse_decimal(values["price"]),
++        currency=values["currency"],
++        executed_at=parse_time(values["executed_at"]),
++    )
++
++
++def _valid(column: str, value: str) -> bool:
++    """Whether a non-empty value of a ``NEW`` record obeys its column's rule."""
++    if column == "broker":
++        return _BROKER.fullmatch(value) is not None
++    if column == "trade_date":
++        return parse_date(value) is not None
++    if column == "exec_id":
++        return _printable(value, _EXEC_ID_MAX)
++    if column == "order_id":
++        return _printable(value, _ORDER_ID_MAX)
++    if column == "side":
++        return value in _SIDES
++    if column == "symbol":
++        return _printable(value, _SYMBOL_MAX)
++    if column == "quantity":
++        quantity = parse_decimal(value)
++        return quantity is not None and quantity > 0
++    if column == "price":
++        price = parse_decimal(value)
++        return price is not None and price >= 0
++    if column == "currency":
++        return _CURRENCY.fullmatch(value) is not None
++    if column == "executed_at":
++        return parse_time(value) is not None
++    return False
++
++
++def _printable(value: str, maximum: int) -> bool:
++    """Printable ASCII with no space, from ``!`` to ``~``, and at most ``maximum``."""
++    return 1 <= len(value) <= maximum and all(0x21 <= ord(character) <= 0x7E for character in value)
++
++
++def _quoted(value: str) -> str:
++    """The value at fault, cut to its first 40 characters, in quotes."""
++    return '"' + value[:40] + '"'
++
++
++def _rejection(line: int, column: str, code: str, value: str | None = None) -> Rejection:
++    """Build the rejection for one failing check."""
++    if code == REQUIRED:
++        message = f"{column} is required."
++    elif code == INVALID_VALUE:
++        message = f"{column} has an invalid value {_quoted(value or '')}."
++    elif code == MUST_BE_EMPTY:
++        message = f"{column} must be empty, got {_quoted(value or '')}."
++    else:
++        message = f"{column} {_quoted(value or '')} is not supported yet."
++    return Rejection(line=line, column=column, code=code, message=message)
+diff --git a/tests/test_csvfile.py b/tests/test_csvfile.py
+new file mode 100644
+index 0000000..e878825
+--- /dev/null
++++ b/tests/test_csvfile.py
+@@ -0,0 +1,368 @@
++"""Tests for reading and validating a load file (ticket RCD-4)."""
++
++from __future__ import annotations
++
++import ast
++import csv
++import io
++from datetime import date
++from decimal import Decimal
++from pathlib import Path
++
++import pytest
++
++from recondesk import csvfile
++from recondesk.csvfile import read
++from recondesk.errors import ApiError
++
++COLUMNS = [
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++]
++
++
++def _row(**changes: str) -> dict[str, str]:
++    row = {
++        "record_type": "NEW",
++        "broker": "BRK1",
++        "trade_date": "2026-02-03",
++        "exec_id": "E-1",
++        "order_id": "O-1",
++        "side": "BUY",
++        "symbol": "AAPL",
++        "quantity": "100.5",
++        "price": "72.5",
++        "currency": "USD",
++        "executed_at": "2026-02-03T14:30:00Z",
++        "ref_exec_id": "",
++    }
++    row.update(changes)
++    return row
++
++
++def _flat(row: dict[str, str], columns: list[str] = COLUMNS) -> list[str]:
++    return [row[column] for column in columns]
++
++
++def _text(rows: list[object], columns: list[str] = COLUMNS, newline: str = "\n") -> str:
++    buffer = io.StringIO()
++    writer = csv.writer(buffer, lineterminator=newline)
++    writer.writerow(columns)
++    for row in rows:
++        if isinstance(row, dict):
++            writer.writerow(_flat(row, columns))
++        else:
++            writer.writerow(row)
++    return buffer.getvalue()
++
++
++def _file(
++    rows: list[object],
++    columns: list[str] = COLUMNS,
++    newline: str = "\n",
++    bom: bool = False,
++) -> bytes:
++    data = _text(rows, columns, newline).encode()
++    return b"\xef\xbb\xbf" + data if bom else data
++
++
++def _only_rejection(data: bytes) -> object:
++    result = read(data)
++    assert len(result.rejections) == 1, result.rejections
++    return result.rejections[0]
++
++
++def _rejected_code(data: bytes, code: str, status: int = 422) -> ApiError:
++    with pytest.raises(ApiError) as caught:
++        read(data)
++    error = caught.value
++    assert error.code == code
++    assert error.status == status
++    return error
++
++
++def test_read_valid_new_records_with_column_variants() -> None:
++    rows = [
++        _row(),
++        _row(
++            exec_id="E-2",
++            order_id="O-2",
++            symbol="MSFT",
++            quantity="3",
++            price="0",
++            executed_at="2026-02-03T15:00:00.250Z",
++        ),
++    ]
++    base = read(_file(rows))
++    assert base.rejections == []
++    assert len(base.records) == 2
++    first, second = base.records
++    assert first.line == 2 and second.line == 3
++    assert first.trade_date == date(2026, 2, 3)
++    assert first.quantity == Decimal("100.5")
++    assert first.price == Decimal("72.5")
++    assert first.executed_at.tzinfo is not None
++    assert first.executed_at.utcoffset().total_seconds() == 0
++    assert second.quantity == Decimal(3)
++    assert second.price == Decimal(0)
++    assert second.executed_at.microsecond == 250000
++
++    reordered = [COLUMNS[i] for i in (11, 0, 9, 5, 2, 8, 1, 7, 6, 10, 4, 3)]
++    assert read(_file(rows, reordered)).records == base.records
++    with_note = COLUMNS + ["note"]
++    note_rows = [dict(row, note="x") for row in rows]
++    assert read(_file(note_rows, with_note)).records == base.records
++    assert read(_file(rows, newline="\r\n")).records == base.records
++    assert read(_file(rows, bom=True)).records == base.records
++
++
++def test_read_file_too_large_raises_413(monkeypatch: pytest.MonkeyPatch) -> None:
++    data = _file([_row()])
++    monkeypatch.setattr(csvfile, "MAX_BYTES", len(data) - 1)
++    _rejected_code(data, "FILE_TOO_LARGE", 413)
++    monkeypatch.setattr(csvfile, "MAX_BYTES", len(data))
++    assert len(read(data).records) == 1
++
++
++def test_read_file_not_utf8_and_empty() -> None:
++    good = _file([_row()])
++    _rejected_code(good + b"\xff\xfe", "FILE_NOT_UTF8")
++    _rejected_code(b"", "FILE_EMPTY")
++    _rejected_code(b"\n\n\r\n", "FILE_EMPTY")
++    _rejected_code(b"\xef\xbb\xbf", "FILE_EMPTY")
++    _rejected_code(_file([]), "FILE_EMPTY")
++
++
++def test_read_header_duplicate_column() -> None:
++    duplicate = COLUMNS + ["symbol"]
++    error = _rejected_code(_file([_row()], duplicate), "HEADER_DUPLICATE_COLUMN")
++    assert error.details["columns"] == ["symbol"]
++
++    unknown = COLUMNS + ["note", "note"]
++    result = read(_file([dict(_row(), note="n")], unknown))
++    assert len(result.records) == 1 and result.rejections == []
++
++    both = [column for column in COLUMNS if column != "currency"] + ["symbol"]
++    error = _rejected_code(_file([_row()], both), "HEADER_DUPLICATE_COLUMN")
++    assert error.details["columns"] == ["symbol"]
++
++
++def test_read_header_missing_column() -> None:
++    columns = [column for column in COLUMNS if column not in ("currency", "side")]
++    error = _rejected_code(_file([_flat(_row(), columns)], columns), "HEADER_MISSING_COLUMN")
++    assert error.details["columns"] == ["side", "currency"]
++
++    columns = ["Symbol" if column == "symbol" else column for column in COLUMNS]
++    row = _row()
++    values = ["AAPL" if column == "Symbol" else row[column] for column in columns]
++    error = _rejected_code(_file([values], columns), "HEADER_MISSING_COLUMN")
++    assert error.details["columns"] == ["symbol"]
++
++
++def test_read_file_too_many_records(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr(csvfile, "MAX_RECORDS", 3)
++    four = [_row(exec_id=f"E-{i}") for i in range(4)]
++    _rejected_code(_file(four), "FILE_TOO_MANY_RECORDS")
++    three = [_row(exec_id=f"E-{i}") for i in range(3)]
++    assert len(read(_file(three)).records) == 3
++    assert len(read(_file([three[0], [], three[1], [], three[2], []])).records) == 3
++
++
++def test_read_field_count_mismatch() -> None:
++    good_one = _flat(_row(exec_id="E-1"))
++    good_two = _flat(_row(exec_id="E-2"))
++    too_few = _flat(_row(exec_id="E-3"))[:-1]
++    too_many = _flat(_row(exec_id="E-4")) + ["extra"]
++    result = read(_file([good_one, too_few, too_many, good_two]))
++    assert [record.line for record in result.records] == [2, 5]
++    assert [
++        (rejection.line, rejection.column, rejection.code) for rejection in result.rejections
++    ] == [
++        (3, None, "FIELD_COUNT"),
++        (4, None, "FIELD_COUNT"),
++    ]
++
++
++def test_read_invalid_value_text_fields() -> None:
++    cases = [
++        ("record_type", "new"),
++        ("broker", "brk-1"),
++        ("broker", "A" * 17),
++        ("trade_date", "2026-02-30"),
++        ("exec_id", "E 1"),
++        ("exec_id", "E" * 65),
++        ("order_id", "O\t1"),
++        ("side", "Buy"),
++        ("symbol", "A" * 33),
++    ]
++    for column, value in cases:
++        rejection = _only_rejection(_file([_row(**{column: value})]))
++        assert (rejection.column, rejection.code, rejection.line) == (
++            column,
++            "INVALID_VALUE",
++            2,
++        )
++
++
++def test_read_invalid_value_numeric_fields() -> None:
++    for value in ("0", "0.0", "-5", "1e3"):
++        rejection = _only_rejection(_file([_row(quantity=value)]))
++        assert (rejection.column, rejection.code) == ("quantity", "INVALID_VALUE")
++    for value in ("-1", "1.123456789"):
++        rejection = _only_rejection(_file([_row(price=value)]))
++        assert (rejection.column, rejection.code) == ("price", "INVALID_VALUE")
++
++    result = read(_file([_row(price="0", quantity="0.00000001")]))
++    assert result.rejections == []
++    assert result.records[0].price == Decimal(0)
++    assert result.records[0].quantity == Decimal("0.00000001")
++
++
++def test_read_invalid_value_currency_and_time() -> None:
++    for value in ("eur", "EURO"):
++        rejection = _only_rejection(_file([_row(currency=value)]))
++        assert (rejection.column, rejection.code) == ("currency", "INVALID_VALUE")
++    rejection = _only_rejection(_file([_row(executed_at="2026-02-03T14:30:00")]))
++    assert (rejection.column, rejection.code) == ("executed_at", "INVALID_VALUE")
++
++
++def test_read_required_fields() -> None:
++    for column in (
++        "order_id",
++        "side",
++        "symbol",
++        "quantity",
++        "price",
++        "currency",
++        "executed_at",
++    ):
++        rejection = _only_rejection(_file([_row(**{column: ""})]))
++        assert (rejection.column, rejection.code) == (column, "REQUIRED")
++    for column in ("record_type", "broker", "trade_date", "exec_id"):
++        rejection = _only_rejection(_file([_row(**{column: ""})]))
++        assert (rejection.column, rejection.code) == (column, "REQUIRED")
++
++    cancel = _row(
++        record_type="CANCEL",
++        order_id="",
++        side="",
++        symbol="",
++        quantity="",
++        price="",
++        currency="",
++        executed_at="",
++        ref_exec_id="E-9",
++    )
++    for column in ("broker", "trade_date", "exec_id"):
++        rejection = _only_rejection(_file([dict(cancel, **{column: ""})]))
++        assert (rejection.column, rejection.code) == (column, "REQUIRED")
++
++
++def test_read_must_be_empty_ref_exec_id() -> None:
++    rejection = _only_rejection(_file([_row(ref_exec_id="E-9")]))
++    assert (rejection.column, rejection.code, rejection.line) == (
++        "ref_exec_id",
++        "MUST_BE_EMPTY",
++        2,
++    )
++
++
++def test_read_first_rejection_wins() -> None:
++    result = read(_file([_row(side="Buy", currency="eur")]))
++    assert result.records == []
++    assert len(result.rejections) == 1
++    assert (result.rejections[0].column, result.rejections[0].code) == (
++        "side",
++        "INVALID_VALUE",
++    )
++
++    bad = _flat(_row(broker="brk-1")) + ["extra"]
++    rejection = _only_rejection(_file([bad]))
++    assert (rejection.column, rejection.code) == (None, "FIELD_COUNT")
++
++
++def test_read_cancel_and_correct_record_types() -> None:
++    cancel = _row(
++        record_type="CANCEL",
++        order_id="",
++        side="",
++        symbol="",
++        quantity="",
++        price="",
++        currency="",
++        executed_at="",
++        ref_exec_id="E-9",
++    )
++    rejection = _only_rejection(_file([cancel]))
++    assert (rejection.column, rejection.code) == ("record_type", "NOT_SUPPORTED_YET")
++
++    correct = dict(cancel, record_type="CORRECT", ref_exec_id="")
++    rejection = _only_rejection(_file([correct]))
++    assert (rejection.column, rejection.code) == ("ref_exec_id", "REQUIRED")
++
++    rejection = _only_rejection(_file([dict(cancel, trade_date="nope")]))
++    assert (rejection.column, rejection.code) == ("trade_date", "INVALID_VALUE")
++
++
++def test_read_quoted_values_and_no_trimming() -> None:
++    result = read(
++        _file(
++            [
++                _row(exec_id="E-1", order_id="ORD,1"),
++                _row(exec_id="E-2", order_id='ORD"2'),
++            ]
++        )
++    )
++    assert result.rejections == []
++    assert [record.order_id for record in result.records] == ["ORD,1", 'ORD"2']
++
++    columns = COLUMNS + ["note"]
++    result = read(
++        _file(
++            [
++                dict(_row(exec_id="E-1"), note="first line\nsecond line"),
++                dict(_row(exec_id="E-2"), note="plain"),
++            ],
++            columns,
++        )
++    )
++    assert result.rejections == []
++    assert [(record.line, record.exec_id) for record in result.records] == [
++        (2, "E-1"),
++        (4, "E-2"),
++    ]
++
++    rejection = _only_rejection(_file([_row(side=" BUY")]))
++    assert (rejection.column, rejection.code) == ("side", "INVALID_VALUE")
++
++
++def test_read_rejection_message_truncated() -> None:
++    value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwx"
++    assert len(value) == 60
++    rejection = _only_rejection(_file([_row(symbol=value)]))
++    assert rejection.code == "INVALID_VALUE"
++    assert value[:40] in rejection.message
++    assert value[40:] not in rejection.message
++
++
++def test_csvfile_source_no_forbidden_imports() -> None:
++    source = Path(csvfile.__file__).read_text(encoding="utf-8")
++    forbidden = {"psycopg", "fastapi"}
++    for node in ast.walk(ast.parse(source)):
++        if isinstance(node, ast.Import):
++            names = {alias.name.split(".")[0] for alias in node.names}
++        elif isinstance(node, ast.ImportFrom):
++            names = {(node.module or "").split(".")[0]}
++        else:
++            continue
++        assert not (names & forbidden), node.lineno
+-- 
+2.43.0
+
+
+From 75c0fad9eae3cf1282a5056e7f79b9a6611a00da Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Tue, 1 Dec 2026 18:41:59 +0100
+Subject: [PATCH 2/2] RCD-4 fix 1: a field longer than the csv limit no longer
+ breaks the read
+
+---
+ src/recondesk/csvfile.py         | 23 ++++++++++++++++-------
+ tests/test_csvfile_long_field.py | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 46 insertions(+), 7 deletions(-)
+ create mode 100644 tests/test_csvfile_long_field.py
+
+diff --git a/src/recondesk/csvfile.py b/src/recondesk/csvfile.py
+index 927c55d..55d1b3c 100644
+--- a/src/recondesk/csvfile.py
++++ b/src/recondesk/csvfile.py
+@@ -154,13 +154,22 @@ def read(data: bytes) -> FileResult:
+ 
+ def _rows(text: str) -> list[tuple[int, list[str]]]:
+     """Every row with the line it starts on; a quoted line break counts its lines."""
+-    reader = csv.reader(io.StringIO(text, newline=""))
+-    rows: list[tuple[int, list[str]]] = []
+-    previous = 0
+-    for row in reader:
+-        rows.append((previous + 1, row))
+-        previous = reader.line_num
+-    return rows
++    # No field can be longer than the file, and the file is at most ``MAX_BYTES`` bytes, so the
++    # reader's own limit (131,072 characters by default) is raised to that: a long field in an
++    # ignored column is read and dropped, and a long value in a named column is rejected by its
++    # rule, instead of the whole read dying on ``csv.Error``.
++    limit = csv.field_size_limit()
++    csv.field_size_limit(max(limit, MAX_BYTES))
++    try:
++        reader = csv.reader(io.StringIO(text, newline=""))
++        rows: list[tuple[int, list[str]]] = []
++        previous = 0
++        for row in reader:
++            rows.append((previous + 1, row))
++            previous = reader.line_num
++        return rows
++    finally:
++        csv.field_size_limit(limit)
+ 
+ 
+ def _header_positions(header: list[str]) -> dict[str, int]:
+diff --git a/tests/test_csvfile_long_field.py b/tests/test_csvfile_long_field.py
+new file mode 100644
+index 0000000..fc747f9
+--- /dev/null
++++ b/tests/test_csvfile_long_field.py
+@@ -0,0 +1,30 @@
++"""A field longer than the csv module's default limit (ticket RCD-4)."""
++
++from __future__ import annotations
++
++from recondesk.csvfile import read
++
++HEADER = (
++    "record_type,broker,trade_date,exec_id,order_id,side,symbol,"
++    "quantity,price,currency,executed_at,ref_exec_id,note"
++)
++LONG = "x" * 200_000
++
++
++def _data(symbol: str, note: str) -> bytes:
++    record = f"NEW,BRK1,2026-02-03,E-1,O-1,BUY,{symbol},100.5,72.5,USD,2026-02-03T14:30:00Z,,{note}"
++    return f"{HEADER}\n{record}\n".encode()
++
++
++def test_long_field_in_an_ignored_column_is_ignored() -> None:
++    result = read(_data("AAPL", LONG))
++
++    assert len(result.records) == 1
++    assert result.rejections == []
++
++
++def test_long_symbol_is_an_invalid_value() -> None:
++    result = read(_data(LONG, ""))
++
++    assert result.records == []
++    assert [(r.column, r.code) for r in result.rejections] == [("symbol", "INVALID_VALUE")]
+-- 
+2.43.0
+

@@ -1,0 +1,433 @@
+From 76a22a44068ea9c373ac91155a84eb7398681489 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sat, 5 Dec 2026 12:52:24 +0100
+Subject: [PATCH] FXL-71 Search pasted FIX messages
+
+---
+ index.html           |   5 ++
+ src/filters.js       |  25 ++++++++
+ src/main.js          |  32 +++++++++-
+ src/present.js       |  19 ++++--
+ src/render.js        |   4 +-
+ test/filters.test.js |  49 ++++++++++++++
+ test/page.test.js    | 148 +++++++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 273 insertions(+), 9 deletions(-)
+
+diff --git a/index.html b/index.html
+index b54d121..1e34702 100644
+--- a/index.html
++++ b/index.html
+@@ -42,6 +42,11 @@
+       <textarea id="paste" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"></textarea>
+       <button id="decode-button" type="button">Decode</button>
+     </form>
++    <form id="search-form">
++      <label for="search">Search</label>
++      <input id="search" type="search" maxlength="200" placeholder="text, tag=value or #number" autocomplete="off" disabled>
++      <button id="find" type="submit" disabled>Find</button>
++    </form>
+     <section id="summary" aria-label="Decode summary" aria-live="polite"></section>
+     <div class="results">
+       <section id="timeline"><h2>Timeline</h2></section>
+diff --git a/src/filters.js b/src/filters.js
+index 9d2ece8..30d6f00 100644
+--- a/src/filters.js
++++ b/src/filters.js
+@@ -1,5 +1,30 @@
+ import { orderGroups } from './orders.js';
+ 
++/** Classify a submitted query, without altering the spelling of text or field values. */
++export function parseQuery(text) {
++  const trimmed = text.trim();
++  if (!trimmed) return null;
++  const number = /^#(\d+)$/.exec(trimmed);
++  if (number) return { kind: 'number', number: Number(number[1]) };
++  const field = /^(\d+)=(.+)$/s.exec(trimmed);
++  if (field) return { kind: 'field', tag: Number(field[1]), value: field[2] };
++  return { kind: 'text', text: trimmed };
++}
++
++const pipeDelimited = text => text.replace(/\x01|\^A|<SOH>/g, '|');
++const asciiLower = text => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
++
++/** Match against the raw text and original number of a single candidate. */
++export function matches(query, text, number) {
++  if (query === null) return true;
++  if (query.kind === 'number') return number === query.number;
++  const normalized = pipeDelimited(text);
++  if (query.kind === 'field') {
++    return `|${normalized}|`.includes(`|${query.tag}=${pipeDelimited(query.value)}|`);
++  }
++  return asciiLower(normalized).includes(asciiLower(pipeDelimited(query.text)));
++}
++
+ const filterKeys = decoded => Object.keys(decoded[0]?.filterValues ?? {});
+ 
+ /** List the distinct nonempty values projected by the reader, per filter key. */
+diff --git a/src/main.js b/src/main.js
+index c339b4c..195d643 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -22,6 +22,13 @@ themeButton.hidden = false;
+ 
+ const input = document.querySelector('#paste');
+ const decodeButton = document.querySelector('#decode-button');
++const searchForm = document.querySelector('#search-form');
++const searchBox = document.querySelector('#search');
++const findButton = document.querySelector('#find');
++function enableSearch(enabled) {
++  searchBox.disabled = !enabled;
++  findButton.disabled = !enabled;
++}
+ const chooser = document.querySelector('#file-input');
+ const fileLine = document.querySelector('#file-line');
+ const fileLabel = document.querySelector('#file-label');
+@@ -38,6 +45,7 @@ let retryFiles = [];
+ const newView = () => ({ orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 });
+ let view = newView();
+ let result;
++let pasteText;
+ let sessionRules = {};
+ let worker;
+ let phase = 'empty';
+@@ -65,6 +73,8 @@ const handlers = {
+     if (isBusy()) return;
+     if (key == null) {
+       view.filters = {};
++      delete view.search;
++      searchForm.reset();
+     } else if (value == null) {
+       delete view.filters[key];
+     } else {
+@@ -111,7 +121,7 @@ function renderCurrent(scroll = false) {
+     send({ type: 'view', view: { ...view, filters: { ...view.filters } }, id,
+       ...(readyFiles.length > 1 ? { includeFileContext: true } : {}) });
+   } else {
+-    render(result, view, handlers);
++    render(result, view, handlers, pasteText);
+     if (scroll) scrollResults();
+   }
+ }
+@@ -120,14 +130,29 @@ function renderFirstPage() {
+   renderCurrent();
+ }
+ 
++searchForm.addEventListener('submit', event => {
++  event.preventDefault();
++  if (searchBox.disabled) return;
++  const query = searchBox.value.trim();
++  if (query) view.search = query;
++  else delete view.search;
++  view.orderPage = 1;
++  renderFirstPage();
++});
++
+ decodeButton.addEventListener('click', () => {
+   if (!retryButton.hidden) {
+     clearRetry();
+     clearNote();
+   }
+   sessionRules = {};
+-  result = analyse(input.value);
++  const text = input.value;
++  result = analyse(text);
++  const searchable = result.ok && result.reader.id === 'fix' && (result.messages.length + result.errors.length > 0);
++  pasteText = searchable ? text : undefined;
+   view = newView();
++  searchForm.reset();
++  enableSearch(searchable);
+   renderCurrent();
+ });
+ 
+@@ -162,6 +187,9 @@ function resetView() {
+   generation++;
+   latest = undefined;
+   result = undefined;
++  pasteText = undefined;
++  searchForm.reset();
++  enableSearch(false);
+   sessionRules = {};
+   view = newView();
+   clearNote();
+diff --git a/src/present.js b/src/present.js
+index 1096fc5..248d2d7 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -1,7 +1,7 @@
+ import { findOrder, orderGroups } from './orders.js';
+ import { tradeSummary, leftOutFills } from './summary.js';
+ import { ZERO, compare, parse, quotient, shown, subtract } from './decimal.js';
+-import { filterOptions, applyFilters, hasFindings } from './filters.js';
++import { filterOptions, applyFilters, hasFindings, parseQuery, matches } from './filters.js';
+ import { pageOf, pageLabel } from './paging.js';
+ 
+ const direction = (sender, target) => `${sender ?? ''} → ${target ?? ''}`;
+@@ -306,7 +306,7 @@ function sharedData(result) {
+ }
+ 
+ /** Select a view before reading any details for its visible cards. */
+-export function prepareView(result, view, fileContext) {
++export function prepareView(result, view, fileContext, pasteText) {
+   if (!result.ok) return { records: [], present: () => ({ refused: true, warning: result.limit.warning }) };
+   const shared = sharedData(result);
+   const { groups, byNumber } = shared;
+@@ -319,11 +319,20 @@ export function prepareView(result, view, fileContext) {
+   const fileIndex = fileNames?.indexOf(view?.filters?.file) ?? -1;
+   const inFile = ({ number }) => fileContext.locations.get(number).owner === fileIndex;
+   const hasOtherFilters = Object.keys(chosen).length > 0;
+-  const isFiltered = hasOtherFilters || fileIndex !== -1;
++  const query = typeof pasteText === 'string' && reader.id === 'fix' && view?.search != null
++    ? parseQuery(view.search) : null;
++  const isFiltered = hasOtherFilters || fileIndex !== -1 || query !== null;
+   const total = result.decoded.length + result.errors.length;
+   const narrowed = Boolean(group) || isFiltered;
+   let passing = hasOtherFilters ? applyFilters(result.decoded, chosen) : result.decoded;
+   if (fileIndex !== -1) passing = passing.filter(inFile);
++  if (query !== null) {
++    const candidates = new Map(result.messages.map(candidate => [candidate.number, candidate]));
++    passing = passing.filter(({ number }) => {
++      const { start, end } = candidates.get(number);
++      return matches(query, pasteText.slice(start, end), number);
++    });
++  }
+   let decoded = passing;
+   let errors = result.errors;
+   let events = result.timeline;
+@@ -386,6 +395,6 @@ export function prepareView(result, view, fileContext) {
+ }
+ 
+ /** Project a pasted view into detached display data. */
+-export function present(result, view) {
+-  return prepareView(result, view).present();
++export function present(result, view, pasteText) {
++  return prepareView(result, view, undefined, pasteText).present();
+ }
+diff --git a/src/render.js b/src/render.js
+index 98144a7..e50e03b 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -241,6 +241,6 @@ export function draw(presented, handlers) {
+   if (sessions) drawSessions(summary, sessions, handlers);
+ }
+ 
+-export function render(result, view, handlers) {
+-  return draw(present(result, view), handlers);
++export function render(result, view, handlers, pasteText) {
++  return draw(present(result, view, pasteText), handlers);
+ }
+diff --git a/test/filters.test.js b/test/filters.test.js
+index f4fb075..30a0799 100644
+--- a/test/filters.test.js
++++ b/test/filters.test.js
+@@ -307,3 +307,52 @@ test('test_filters_fix_records_without_fields_keep_options_and_selections', () =
+     }
+   }
+ });
++
++async function searchFunctions() {
++  const api = await import('../src/filters.js');
++  expect(typeof api.parseQuery).toBe('function');
++  expect(typeof api.matches).toBe('function');
++  return api;
++}
++
++test('test_parse_query_trimmed_input_selects_expected_kind', async () => {
++  const { parseQuery } = await searchFunctions();
++  expect(parseQuery('')).toBeNull();
++  expect(parseQuery(' \t ')).toBeNull();
++  expect(parseQuery(' #12 ')).toEqual({ kind: 'number', number: 12 });
++  expect(parseQuery(' 55=VOD.L ')).toEqual({ kind: 'field', tag: 55, value: 'VOD.L' });
++  for (const text of ['#12a', '=5', '55=', '12']) {
++    expect(parseQuery(` ${text} `)).toEqual({ kind: 'text', text });
++  }
++});
++
++test('test_matches_text_query_folds_only_ascii_case', async () => {
++  const { parseQuery, matches } = await searchFunctions();
++  expect(matches(parseQuery('vod.l'), '55=VOD.L|', 1)).toBe(true);
++  expect(matches(parseQuery('Évod.l'), '55=ÉVOD.L|', 1)).toBe(true);
++  expect(matches(parseQuery('évod.l'), '55=ÉVOD.L|', 1)).toBe(false);
++});
++
++test('test_matches_adjacent_fields_accepts_all_fix_delimiters', async () => {
++  const { parseQuery, matches } = await searchFunctions();
++  const sequence = parseQuery('|35=d|55=vod.l|');
++  const field = parseQuery('35=D|55=VOD.L');
++  for (const delim of ['\x01', '|', '^A', '<SOH>']) {
++    const adjacent = ['8=FIX.4.4', '35=D', '55=VOD.L', ''].join(delim);
++    const separated = ['8=FIX.4.4', '35=D', '11=ID', '55=VOD.L', ''].join(delim);
++    expect(matches(sequence, adjacent, 1)).toBe(true);
++    expect(matches(field, adjacent, 1)).toBe(true);
++    expect(matches(sequence, separated, 1)).toBe(false);
++    expect(matches(field, separated, 1)).toBe(false);
++    expect(matches(parseQuery('35=D|55=vod.l'), adjacent, 1)).toBe(false);
++  }
++});
++
++test('test_matches_field_query_requires_exact_tag_value_boundaries', async () => {
++  const { parseQuery, matches } = await searchFunctions();
++  const field = parseQuery('55=VOD');
++  expect(matches(field, '35=D|55=VOD|10=000|', 1)).toBe(true);
++  for (const text of ['55=VOD.L|', '155=VOD|', '55=vod|', '58=extra 55=VOD|']) {
++    expect(matches(field, text, 1), text).toBe(false);
++  }
++});
+diff --git a/test/page.test.js b/test/page.test.js
+index a6dffb1..dfbe86f 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -568,3 +568,151 @@ test('test_page_filter_and_decode_reset_order_page_to_first', async () => {
+   press('#decode-button');
+   expect(orderPageInfo()).toBe('Orders 1 to 200 of 401');
+ });
++
++function submitSearch(query) {
++  const box = get('#search');
++  expect(box).not.toBeNull();
++  box.value = query;
++  const submission = new Event('submit', { bubbles: true, cancelable: true });
++  expect(box.form.dispatchEvent(submission)).toBe(false);
++}
++
++const badSearchFrame = '8=FIX.4.4|9=X|35=0|58=needle|10=000|';
++const searchFrame = (text, sequence = 101, sender = 'A') =>
++  scopedFrame('0', sender, 'T', [34, sequence], [58, text]);
++
++test('test_page_paste_search_uses_only_each_candidate_span', async () => {
++  await start();
++  for (const delim of ['\x01', '|', '^A', '<SOH>']) {
++    const frame = symbol => buildMessage([[8, 'FIX.4.4'], [35, 'D'], [55, symbol]], { delim });
++    const first = frame('VOD.L');
++    decodeFrames([`🗒 prefix-only ${first}${frame('OTHER')}`]);
++    expect(pageCards()).toEqual(['#1', '#2']);
++    submitSearch('prefix-only');
++    expect(pageCards()).toEqual([]);
++    submitSearch('|35=d|55=vod.l|');
++    expect(pageCards()).toEqual(['#1']);
++    submitSearch(`|${first.split(delim).at(-2)}|8=FIX.4.4|`);
++    expect(pageCards()).toEqual([]);
++  }
++});
++
++test('test_page_field_search_finds_symbol_inside_repeating_group', async () => {
++  await start();
++  decodeFrames([
++    scopedFrame('x', 'A', 'T', [320, 'REQ1'], [559, '0'], [146, '1'], [55, 'VOD.L']),
++    scopedFrame('x', 'A', 'T', [320, 'REQ2'], [559, '0'], [146, '1'], [55, 'VOD.LONG']),
++  ]);
++  expect(pageCards()).toEqual(['#1', '#2']);
++  submitSearch('55=VOD.L');
++  expect(pageCards()).toEqual(['#1']);
++});
++
++test('test_page_number_search_uses_original_message_number', async () => {
++  await start();
++  decodeFrames([badSearchFrame, ...Array.from({ length: 7 }, (_, i) => searchFrame('valid', i + 101))]);
++  expect(pageCards()).toHaveLength(8);
++  submitSearch('#7');
++  expect(pageCards()).toEqual(['#7']);
++  expect(get('#decode .card-head .seq').textContent).toBe('seq 106');
++  submitSearch('#20');
++  expect(pageCards()).toEqual([]);
++  expect(get('#decode .empty').textContent).toBe('No messages match the current filters.');
++});
++
++test('test_page_search_pages_count_only_matching_valid_messages', async () => {
++  await start();
++  const frames = Array.from({ length: 402 }, (_, i) => searchFrame(i % 2 ? 'other' : 'needle', i + 1));
++  decodeFrames([badSearchFrame, ...frames]);
++  submitSearch('needle');
++  expect(pageTexts('#summary .stat')).toContain('201 of 403 messages');
++  expectVisiblePage('1 to 200 of 201 shown', '#2');
++  expect(pageCards()).toEqual(Array.from({ length: 200 }, (_, i) => `#${2 * i + 2}`));
++  expect(pageTexts('#timeline .event .num')).toEqual(pageCards());
++  press('#decode .page-next');
++  expectVisiblePage('201 to 201 of 201 shown', '#402');
++  expect(pageCards()).toEqual(['#402']);
++  expect(pageTexts('#timeline .event .num')).toEqual(['#402']);
++});
++
++test('test_page_search_summaries_exclude_nonmatching_orders_and_fills', async () => {
++  await start();
++  const order = (id, marker) => scopedFrame('D', 'A', 'BRK', [11, id], [55, 'AAA'], [54, '1'], [58, marker]);
++  const fill = (id, exec, qty, price, marker) => scopedFrame('8', 'BRK', 'A', [11, id], [17, exec],
++    [150, 'F'], [55, 'AAA'], [54, '1'], [32, qty], [31, price], [58, marker]);
++  decodeFrames([
++    order('KEEP', 'needle'), order('SKIP', 'other'),
++    fill('KEEP', 'E1', '2', '10', 'needle'), fill('SKIP', 'E2', '3', '20', 'other'),
++    fill('KEEP', 'E3', '7', '30', 'other'),
++  ]);
++  submitSearch('needle');
++  expect(pageCards()).toEqual(['#1', '#3']);
++  expect(pageTexts('.order-table .order-pick')).toEqual(['KEEP']);
++  expect(pageTexts('.trade-table tbody td')).toEqual(['AAA', '1', '2', '10', '0', '0', '–', '+2']);
++});
++
++test('test_page_search_with_sender_filter_returns_intersection', async () => {
++  await start();
++  decodeFrames([searchFrame('needle', 1, 'A'), searchFrame('other', 2, 'A'),
++    searchFrame('needle', 1, 'B'), searchFrame('other', 2, 'B')]);
++  submitSearch('needle');
++  expect(pageCards()).toEqual(['#1', '#3']);
++  const sender = [...document.querySelectorAll('.filter')]
++    .find(label => label.firstElementChild.textContent === 'SenderCompID').querySelector('select');
++  sender.value = 'A';
++  sender.dispatchEvent(new Event('change'));
++  expect(pageCards()).toEqual(['#1']);
++  expect(pageTexts('#summary .stat')).toContain('1 of 4 messages');
++});
++
++test('test_page_clear_filters_restores_original_message_order', async () => {
++  await start();
++  decodeFrames([searchFrame('needle'), badSearchFrame, searchFrame('other', 102)]);
++  submitSearch('needle');
++  expect(pageCards()).toEqual(['#1']);
++  press('.clear-filters');
++  expect(get('#search').value).toBe('');
++  expect(pageCards()).toEqual(['#1', '#2', '#3']);
++  expect(get('#decode .card:nth-of-type(2) h3').textContent).toBe('Malformed message');
++  expect(pageTexts('#summary .stat')).toEqual(expect.arrayContaining(['3 messages', '2 valid', '1 malformed']));
++});
++
++test('test_page_search_submit_resets_pagination', async () => {
++  await start();
++  decodeFrames(makeFrames(i => [[35, '0'], [34, i + 1], [58, i % 2 ? 'other' : 'needle']]));
++  press('#summary .page-next');
++  expectVisiblePage('201 to 400 of 450', '#201');
++  submitSearch('needle');
++  expectVisiblePage('1 to 200 of 225 shown', '#1');
++  press('#summary .page-next');
++  expectVisiblePage('201 to 225 of 225 shown', '#401');
++  submitSearch('   ');
++  expectVisiblePage('1 to 200 of 450', '#1');
++});
++
++test('test_page_search_form_follows_paste_lifecycle', async () => {
++  const doc = new JSDOM(html).window.document;
++  const form = doc.querySelector('form#search-form');
++  expect(form).not.toBeNull();
++  expect(form.nextElementSibling.id).toBe('summary');
++  expect(form.querySelector('label[for="search"]').textContent).toBe('Search');
++  const box = form.querySelector('input#search');
++  expect(box.type).toBe('search');
++  expect(box.maxLength).toBe(200);
++  expect(box.placeholder).toBe('text, tag=value or #number');
++  expect(form.querySelector('button#find').textContent).toBe('Find');
++  await start();
++  const liveBox = get('#search');
++  expect(liveBox.disabled).toBe(true);
++  decodeFrames([searchFrame('needle'), searchFrame('other', 102)]);
++  expect(liveBox.disabled).toBe(false);
++  liveBox.value = 'needle';
++  expect(pageCards()).toEqual(['#1', '#2']);
++  press('#find');
++  expect(pageCards()).toEqual(['#1']);
++  decodeFrames([searchFrame('replacement')]);
++  expect(liveBox.value).toBe('');
++  expect(pageCards()).toEqual(['#1']);
++  expect(get('#decode .card').textContent).toContain('replacement');
++  expect(pageTexts('#summary .stat')).toContain('1 message');
++});
+-- 
+2.43.0
+

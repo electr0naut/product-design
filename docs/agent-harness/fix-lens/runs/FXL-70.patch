@@ -1,0 +1,128 @@
+From 5be8388649c71fd6b81ee92dd797ff392abaa9cd Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Fri, 4 Dec 2026 22:35:24 +0100
+Subject: [PATCH] FXL-70: Hide malformed cards when filtering by file
+
+---
+ src/present.js        |  2 +-
+ test/filepage.test.js | 87 ++++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 87 insertions(+), 2 deletions(-)
+
+diff --git a/src/present.js b/src/present.js
+index 798d2b8..1096fc5 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -341,7 +341,7 @@ export function prepareView(result, view, fileContext) {
+     story = orderStoryOf(group, wholeOrder, entry);
+   }
+   if (narrowed) {
+-    errors = fileIndex !== -1 && !group && !hasOtherFilters ? errors.filter(inFile) : [];
++    errors = [];
+     events = result.timeline.filter(event => shown.has(event.number));
+   }
+ 
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index 9fe39b4..2563c1e 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -759,7 +759,7 @@ test('test_filepage_multi_cards_show_first_byte_file_and_local_line', async () =
+   select.selectedIndex = 2;
+   select.dispatchEvent(new Event('change', { bubbles: true }));
+   await worker.flush();
+-  expect(places()).toEqual(['z<mark>.log, line 1,501']);
++  expect(places()).toEqual([]);
+ });
+ 
+ test('test_filepage_duplicate_file_filter_intersects_sender_filter', async () => {
+@@ -814,3 +814,88 @@ test('test_filepage_single_file_after_multi_hides_multi_controls', async () => {
+   expect(get('#decode .card').textContent).toContain('PASTED');
+   noMulti();
+ });
++
++
++async function changeFile(worker, value) {
++  const select = fileSelect();
++  select.value = value;
++  select.dispatchEvent(new Event('change', { bubbles: true }));
++  await worker.flush();
++}
++
++test('test_filepage_file_filter_pages_only_matching_valid_cards', async () => {
++  await start(true);
++  const msg = (sender, seq) => frame('0', [[49, sender], [56, 'T'], [34, seq]]);
++  const valid = Array.from({ length: 201 }, (_, i) => msg(i < 200 ? 'A' : 'B', i + 1));
++  const bad = heartbeat('BAD').replace('58=BAD', '58=BAD!');
++  const worker = choose(
++    file('a.log', [valid[0], bad, ...valid.slice(1), ''].join('\n')),
++    file('b.log', [msg('A', 201), bad].join('\n')),
++  );
++  await worker.flush();
++
++  const numbers = () => all('#decode .card-head .num').map(node => node.textContent);
++  const firstPage = ['#1', ...Array.from({ length: 199 }, (_, i) => `#${i + 3}`)];
++  const pageInfo = () => get('#summary > .pager .page-info')?.textContent;
++  const shown = () => get('#summary .stat').textContent;
++  await changeFile(worker, 'a.log');
++  expect(get('#decode .card.malformed')).toBeNull();
++  expect(numbers()).toEqual(firstPage);
++  expect(shown()).toBe('201 of 204 messages');
++  expect(pageInfo()).toBe('Messages 1 to 200 of 201 shown');
++
++  press('#decode .page-next');
++  await worker.flush();
++  expect(get('#decode .card.malformed')).toBeNull();
++  expect(numbers()).toEqual(['#202']);
++  expect(pageInfo()).toBe('Messages 201 to 201 of 201 shown');
++  expect(get('#decode .page-next').disabled).toBe(true);
++  expect(get('#decode .page-last').disabled).toBe(true);
++
++  changeSender('A');
++  await worker.flush();
++  expect(get('#decode .card.malformed')).toBeNull();
++  expect(numbers()).toEqual(firstPage);
++  expect(shown()).toBe('200 of 204 messages');
++  expect(all('#summary > .pager, #decode .pager')).toHaveLength(0);
++});
++
++test('test_filepage_file_filter_all_restores_malformed_card_positions', async () => {
++  await start(true);
++  const bad = heartbeat('BAD').replace('58=BAD', '58=BAD!');
++  const log = [heartbeat('FIRST'), bad, heartbeat('LAST')].join('\n');
++  const worker = choose(file('a.log', log + '\n'), file('b.log', [bad, heartbeat('OTHER')].join('\n')));
++  await worker.flush();
++
++  const cards = () => all('#decode .card').map(card => [
++    card.querySelector('.num').textContent,
++    card.classList.contains('malformed'),
++    card.querySelector('.card-place')?.textContent,
++  ]);
++  const original = cards();
++  expect(original).toEqual([
++    ['#1', false, 'a.log, line 1'],
++    ['#2', true, 'a.log, line 2'],
++    ['#3', false, 'a.log, line 3'],
++    ['#4', true, 'b.log, line 1'],
++    ['#5', false, 'b.log, line 2'],
++  ]);
++
++  await changeFile(worker, 'a.log');
++  const narrowed = cards();
++  await changeFile(worker, 'All');
++  expect(cards()).toEqual(original);
++
++  // The same first file, opened alone or pasted, still shows its malformed card.
++  const withoutPlaces = original.slice(0, 3).map(([number, malformed]) => [number, malformed, undefined]);
++  expect(choose(file('a.log', log))).toBe(worker);
++  await worker.flush();
++  expect(fileSelect()).toBeUndefined();
++  expect(cards()).toEqual(withoutPlaces);
++  press('#close-button');
++  paste(log);
++  expect(fileSelect()).toBeUndefined();
++  expect(cards()).toEqual(withoutPlaces);
++
++  expect(narrowed).toEqual([original[0], original[2]]);
++});
+-- 
+2.43.0
+

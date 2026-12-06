@@ -1,0 +1,7 @@
+{
+  "id": "D-20261204-3",
+  "action": "refresh_copies",
+  "key": "FXL-67",
+  "commit": "2bbe8be53bc287bd7a70e49912899238e07a4c12",
+  "reason": "The runner's hidden run after FXL-67 failed acc-pager 'main.js: picking an order, returning to all messages and decoding again each go back to page 1'. Checked in a throwaway container on the landed code (FXL-66 tree plus runs/FXL-67.patch): it passes alone (24 of 24), and the full hidden run gives 922 of 942, the 20 failures all in acc-gzip and acc-filespage (FXL-68 and FXL-69, not built yet). The test draws 450 messages several times and ran past the default five seconds under load. It and the next test, which also draws 450 messages, now have 60 seconds. No rule is changed. The queue holds and no card reads the copies."
+}

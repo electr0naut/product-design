@@ -1,0 +1,531 @@
+From 004c0e6482498381bd100c8791119b2714c10c33 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 03:28:03 +0100
+Subject: [PATCH] FXL-32 Show and filter FIX validation findings
+
+---
+ src/filters.js             |   8 +-
+ src/render.js              |  64 ++++++++----
+ styles.css                 |  29 +++++-
+ test/filters.test.js       |  18 ++++
+ test/page.test.js          |  37 +++++++
+ test/render.test.js        | 198 ++++++++++++++++++++++++++++++++++++-
+ test/static-checks.test.js |   2 +-
+ 7 files changed, 327 insertions(+), 29 deletions(-)
+
+diff --git a/src/filters.js b/src/filters.js
+index 012804e..6ea4083 100644
+--- a/src/filters.js
++++ b/src/filters.js
+@@ -40,17 +40,21 @@ function accountMatches(decoded, account) {
+   return matchingNumbers;
+ }
+ 
++export const hasFindings = message => (message.findings?.length ?? 0) > 0;
++
+ /** Return the original messages that pass all active filters, in log order. */
+ export function applyFilters(decoded, chosen) {
+   const account = chosen.account;
+   const activeParties = partyFilters.filter(({ key }) => chosen[key] != null);
+-  if (account == null && activeParties.length === 0) return decoded;
++  const findingsOnly = chosen.findings === true;
++  if (account == null && activeParties.length === 0 && !findingsOnly) return decoded;
+ 
+   const accountNumbers = account == null ? null : accountMatches(decoded, account);
+   return decoded.filter(message => {
+     if (accountNumbers !== null && !accountNumbers.has(message.number)) {
+       return false;
+     }
+-    return activeParties.every(({ key, tag }) => firstValue(message, tag) === chosen[key]);
++    return activeParties.every(({ key, tag }) => firstValue(message, tag) === chosen[key])
++      && (!findingsOnly || hasFindings(message));
+   });
+ }
+diff --git a/src/render.js b/src/render.js
+index 38610c5..c6ae1ff 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -1,6 +1,6 @@
+ import { findOrder, orderGroups } from './orders.js';
+-import { tradeSummary } from './summary.js';
+-import { FILTERS, filterOptions, applyFilters } from './filters.js';
++import { tradeSummary, leftOutFills } from './summary.js';
++import { FILTERS, filterOptions, applyFilters, hasFindings } from './filters.js';
+ import { pageOf, pageLabel } from './paging.js';
+ 
+ // Text and classes travel separately: call sites supply only fixed class names.
+@@ -61,27 +61,34 @@ function renderStats(section, { decoded, errors, events, groups, shown, total, n
+   }
+   add(strip, 'span', 'stat', count(gaps, 'sequence gap'));
+   add(strip, 'span', 'stat', count(orders, 'order'));
++  add(strip, 'span', 'findings-stat', `${decoded.filter(hasFindings).length} with findings`);
+ }
+ 
+-function renderTrades(section, summary) {
++function renderTrades(section, summary, leftOut) {
+   const trades = add(section, 'div', 'trades');
+   if (summary.rows.length === 0) {
+     add(trades, 'p', 'empty', NO_TRADES);
+-    return;
++  } else {
++    const table = add(trades, 'table', 'trade-table');
++    const head = add(table, 'thead');
++    const columns = add(head, 'tr');
++    for (const label of TRADE_COLUMNS) add(columns, 'th', null, label);
++    const body = add(table, 'tbody');
++    for (const { symbol, buy, sell } of summary.rows) {
++      const row = add(body, 'tr');
++      const values = [symbol, buy.orders, format(buy.filledQty), average(buy),
++        sell.orders, format(sell.filledQty), average(sell), netText(buy.filledQty - sell.filledQty)];
++      for (const value of values) add(row, 'td', null, value);
++    }
++    add(trades, 'p', 'note', TRADE_NOTE);
++    if (summary.unmatched > 0) add(trades, 'p', 'note unmatched', unmatchedText(summary.unmatched));
+   }
+-  const table = add(trades, 'table', 'trade-table');
+-  const head = add(table, 'thead');
+-  const columns = add(head, 'tr');
+-  for (const label of TRADE_COLUMNS) add(columns, 'th', null, label);
+-  const body = add(table, 'tbody');
+-  for (const { symbol, buy, sell } of summary.rows) {
+-    const row = add(body, 'tr');
+-    const values = [symbol, buy.orders, format(buy.filledQty), average(buy),
+-      sell.orders, format(sell.filledQty), average(sell), netText(buy.filledQty - sell.filledQty)];
+-    for (const value of values) add(row, 'td', null, value);
++  if (leftOut > 0) {
++    const text = leftOut === 1
++      ? '1 fill was left out because its quantity or price is not a number.'
++      : `${leftOut} fills were left out because their quantity or price is not a number.`;
++    add(trades, 'p', 'note left-out', text);
+   }
+-  add(trades, 'p', 'note', TRADE_NOTE);
+-  if (summary.unmatched > 0) add(trades, 'p', 'note unmatched', unmatchedText(summary.unmatched));
+ }
+ 
+ function renderFilters(section, decoded, view, handlers) {
+@@ -99,7 +106,13 @@ function renderFilters(section, decoded, view, handlers) {
+     select.disabled = values.length === 0;
+     select.addEventListener('change', () => handlers?.setFilter?.(key, values[select.selectedIndex - 1] ?? null));
+   }
+-  if (FILTERS.some(({ key }) => chosen[key] != null)) {
++  const label = add(panel, 'label', 'findings-filter');
++  const checkbox = add(label, 'input');
++  checkbox.type = 'checkbox';
++  checkbox.checked = chosen.findings === true;
++  add(label, 'span', null, 'Only messages with findings');
++  checkbox.addEventListener('change', () => handlers?.setFilter?.('findings', checkbox.checked ? true : null));
++  if (checkbox.checked || FILTERS.some(({ key }) => chosen[key] != null)) {
+     const button = add(panel, 'button', 'clear-filters', 'Clear filters');
+     button.type = 'button';
+     button.addEventListener('click', () => handlers?.setFilter?.(null, null));
+@@ -216,13 +229,21 @@ function renderCard(section, message, handlers) {
+   add(head, 'span', 'seq', sequence(value(34)));
+   add(head, 'span', 'time', time(value(52)));
+ 
++  const flagged = new Set(message.findings?.map(finding => finding.index));
++  if (hasFindings(message)) {
++    const list = add(card, 'ul', 'findings');
++    for (const finding of message.findings) {
++      add(list, 'li', 'finding', finding.text);
++    }
++  }
++
+   const fields = add(card, 'table', 'fields');
+   const tableHead = add(fields, 'thead');
+   const columns = add(tableHead, 'tr');
+   for (const label of ['Tag', 'Field', 'Value', 'Meaning']) add(columns, 'th', null, label);
+   const body = add(fields, 'tbody');
+-  for (const field of message.fields) {
+-    const row = add(body, 'tr');
++  for (const [index, field] of message.fields.entries()) {
++    const row = flagged.has(index) ? add(body, 'tr', 'flagged') : add(body, 'tr');
+     add(row, 'td', null, field.tag);
+     add(row, 'td', null, message.supported === false ? '' : field.name);
+     if ([11, 37, 41].includes(field.tag) && canPickOrder(field.tag, field.value)) {
+@@ -274,7 +295,7 @@ export function render(result, view, handlers) {
+   const group = view?.orderId == null ? null : findOrder(groups, view.orderId, view.orderMessage);
+   const chosen = view?.filters ?? {};
+   const total = result.decoded.length + result.errors.length;
+-  const narrowed = Boolean(group) || FILTERS.some(({ key }) => chosen[key] != null);
++  const narrowed = Boolean(group) || chosen.findings === true || FILTERS.some(({ key }) => chosen[key] != null);
+   const passing = narrowed ? applyFilters(result.decoded, chosen) : result.decoded;
+   let decoded = passing;
+   let errors = result.errors;
+@@ -292,7 +313,8 @@ export function render(result, view, handlers) {
+     events = result.timeline.filter(event => shown.has(event.number));
+   }
+   renderStats(summary, { decoded, errors, events, groups, shown, total, narrowed });
+-  renderTrades(summary, tradeSummary(result.decoded, narrowed ? shown : undefined));
++  const tradeScope = narrowed ? shown : undefined;
++  renderTrades(summary, tradeSummary(result.decoded, tradeScope), leftOutFills(result.decoded, tradeScope));
+   renderFilters(summary, result.decoded, view, handlers);
+ 
+   const info = pageOf(messageEntries(decoded, errors), view?.page);
+diff --git a/styles.css b/styles.css
+index 0f7aab9..52b6618 100644
+--- a/styles.css
++++ b/styles.css
+@@ -124,8 +124,10 @@ button {
+   font-size: .9rem;
+   font-variant-numeric: tabular-nums;
+ }
+-.stat { font-weight: 600; }
+-.stat:nth-child(2):nth-last-child(4) { color: var(--ok); }
++.stat, .findings-stat { font-weight: 600; }
++/* Keep the valid count green with or without the appended findings count. */
++.stat:nth-child(2):nth-last-child(4),
++.stat:nth-child(2):nth-last-child(5) { color: var(--ok); }
+ 
+ .results {
+   display: grid;
+@@ -159,6 +161,16 @@ button {
+ .detail { font-weight: 600; }
+ 
+ .card { padding: .85rem; margin-bottom: .75rem; }
++.findings {
++  margin: .65rem 0 0;
++  padding: .4rem .65rem .4rem 1.75rem;
++  border-radius: .35rem;
++  background: var(--warn-bg);
++  color: var(--warn);
++  font-size: .875rem;
++}
++.finding + .finding { margin-top: .2rem; }
++.fields tr.flagged { background: var(--warn-bg); color: var(--warn); }
+ .fields { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: .7rem; font-size: .875rem; }
+ .fields th, .fields td { padding: .4rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+ .fields th { background: var(--soft); }
+@@ -213,7 +225,7 @@ button {
+ .trade-table th:first-child, .trade-table td:first-child { min-width: 8rem; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+ .trade-table td:first-child, .trade-table td:last-child { font-weight: 650; }
+ .note { margin-top: .5rem; color: var(--muted); font-size: .8rem; }
+-.note.unmatched { color: var(--warn); background: var(--warn-bg); padding: .3rem .6rem; border-radius: .35rem; font-weight: 600; }
++.note.unmatched, .note.left-out { color: var(--warn); background: var(--warn-bg); padding: .3rem .6rem; border-radius: .35rem; font-weight: 600; }
+ .trades .empty { padding: 0; border: 0; }
+ 
+ .filters { align-items: end; }
+@@ -229,6 +241,17 @@ button {
+   font-size: .85rem;
+ }
+ .filter select:disabled { border-style: dashed; color: var(--muted); }
++.findings-filter {
++  display: flex;
++  align-items: center;
++  gap: .4rem;
++  min-width: 0;
++  padding: .3rem 0;
++  color: var(--ink);
++  cursor: pointer;
++  font-size: .85rem;
++}
++.findings-filter input { margin: 0; accent-color: var(--accent); }
+ 
+ 
+ .pager {
+diff --git a/test/filters.test.js b/test/filters.test.js
+index 3903e8a..8907578 100644
+--- a/test/filters.test.js
++++ b/test/filters.test.js
+@@ -227,3 +227,21 @@ test('test_apply_filters_account_with_shared_clordid_keeps_only_matching_client_
+   expectSelection(applyFilters(decoded, { account: 'A1' }), decoded, 0, 2, 4, 5);
+   expectSelection(applyFilters(decoded, { account: 'B1' }), decoded, 1, 3);
+ });
++
++test('test_apply_filters_findings_choice_keeps_only_flagged_messages', () => {
++  const decoded = decodeLog(['0', [49, 'A']], ['0', [49, 'B']], ['0', [49, 'B']], ['0', [49, 'A']]);
++  delete decoded[0].findings;
++  decoded[2].findings = [];
++  expect(FILTERS).toEqual(definitions);
++  expectSelection(applyFilters(decoded, { findings: true }), decoded, 1, 3);
++  expectSelection(applyFilters(decoded, { findings: true, senderCompId: 'A' }), decoded, 3);
++  expectSelection(applyFilters(decoded, { findings: null }), decoded, 0, 1, 2, 3);
++});
++
++test('test_apply_filters_account_and_findings_keep_flagged_order_members_only', () => {
++  const decoded = decodeLog(
++    ['D', [11, 'C1'], [1, 'ACC1']], ['8', [11, 'C1'], [37, 'O1']], ['8', [11, 'C2'], [37, 'O2']],
++  );
++  decoded[0].findings = [];
++  expectSelection(applyFilters(decoded, { account: 'ACC1', findings: true }), decoded, 1);
++});
+diff --git a/test/page.test.js b/test/page.test.js
+index 3bbeef9..b3cbf07 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -305,3 +305,40 @@ test('test_page_shared_clordid_clicks_scope_both_summaries', async () => {
+   expect(stats()).toEqual(['4 of 6 messages', '0 sequence gaps', '1 order']);
+   expect(tradeCells()).toEqual(['AAA', '1', '2', '10', '0', '0', '–', '+2']);
+ });
++
++const completeHeartbeatFields = i => [[35, '0'], [34, i + 1], [49, 'A'], [56, 'B'], [52, '20261126-10:00:01.000'],
++  ...(i % 2 ? [[112, '']] : [])];
++const findingsControl = '.findings-filter input';
++
++test('test_page_findings_checkbox_toggle_and_resets_restore_log', async () => {
++  await start();
++  decodeFrames(makeFrames(completeHeartbeatFields).slice(0, 2));
++  const check = active => {
++    expect(get(findingsControl)?.checked).toBe(active);
++    expect([...document.querySelectorAll('#decode .card-head .num')].map(node => node.textContent))
++      .toEqual(active ? ['#2'] : ['#1', '#2']);
++  };
++  check(false);
++  press(findingsControl);
++  check(true);
++  press(findingsControl);
++  check(false);
++  press(findingsControl);
++  press('.clear-filters');
++  check(false);
++  press(findingsControl);
++  press('#decode-button');
++  check(false);
++});
++
++test('test_page_findings_filter_from_second_page_resets_to_first', async () => {
++  await start();
++  decodeFrames(makeFrames(completeHeartbeatFields));
++  press('#summary .page-next');
++  expectVisiblePage('201 to 400 of 450', '#201');
++  press(findingsControl);
++  expectVisiblePage('1 to 200 of 225 shown', '#2');
++  expect(get(findingsControl).checked).toBe(true);
++  expect([...document.querySelectorAll('.pager .page-prev')].map(node => node.disabled)).toEqual([true, true]);
++  expect(get('.findings-stat').textContent).toBe('225 with findings');
++});
+diff --git a/test/render.test.js b/test/render.test.js
+index 1508759..2e2b755 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -101,7 +101,7 @@ test('test_render_valid_result_shows_cards_fields_errors_and_timeline', () => {
+   expect(error.querySelector('p.error-text').textContent).toBe(result.errors[0].text);
+   expect(error.querySelector('table')).toBeNull();
+   expect(first.firstElementChild.matches('header.card-head')).toBe(true);
+-  expect(first.firstElementChild.nextElementSibling.matches('table.fields')).toBe(true);
++  expect(first.querySelector(':scope > header.card-head + ul.findings + table.fields')).not.toBeNull();
+   expect(Array.from(first.firstElementChild.children, node => node.tagName === 'H3' ? 'h3' : `${node.localName}.${node.className}`))
+     .toEqual(['span.num', 'h3', 'span.dir', 'span.seq', 'span.time']);
+   expect(texts(first.firstElementChild.children)).toEqual(['#1', 'Logon', 'A → B', 'seq 1', '10:00:01.000']);
+@@ -132,7 +132,8 @@ test('test_render_sending_time_shows_suffix_in_headers_and_rows', () => {
+     const card = cards()[0];
+     const header = card.querySelector('header.card-head');
+     expect(texts(header.children)).toEqual(['#1', 'Heartbeat', 'A → B', 'seq 7', visible]);
+-    expect(header.nextElementSibling.matches('table.fields')).toBe(true);
++    const tableAfter = value === stamp ? 'header.card-head' : 'header.card-head + ul.findings';
++    expect(card.querySelector(`:scope > ${tableAfter} + table.fields`)).not.toBeNull();
+     expectRow(rows()[0], ['#1', visible, 'Heartbeat', 'A → B', 'seq 7', '']);
+     expect(fieldRow(52).cells[2].textContent).toBe(value);
+   }
+@@ -1044,3 +1045,196 @@ test('test_render_selected_order_summary_and_story_stay_constant_across_pages',
+   expect(summaryPanels()).toEqual(first);
+   expect(select('div.order-story').textContent).toBe(story);
+ });
++
++const heartbeatWithFields = (seq, ...fields) => fix('0', [34, seq], [52, stamp], ...fields);
++const flaggedHeartbeat = seq => heartbeatWithFields(seq, [112, '']);
++const selection = { filters: { findings: true } };
++const findingsBox = () => select('.findings-filter input');
++const childrenOf = node => Array.from(node.children, child => `${child.localName}.${child.className}`);
++const findingsStat = () => select('.stats > .findings-stat')?.textContent;
++const fixtureFinding = { rule: 'test', tag: 35, index: 2, text: 'Supplied finding' };
++
++test('test_render_supplied_findings_drive_cards_and_checkbox', () => {
++  const result = analyse([heartbeatWithFields(1), heartbeatWithFields(2)].join('\n'));
++  const [first, second] = result.decoded;
++  first.findings = [fixtureFinding];
++  render(result, selection);
++  expect(findingsBox()?.checked).toBe(true);
++  expect(cardNumbers()).toEqual(['#1']);
++  expect(texts(all('.finding'))).toEqual(['Supplied finding']);
++  first.findings = [];
++  second.findings = [fixtureFinding];
++  render(result, selection);
++  expect(cardNumbers()).toEqual(['#2']);
++  expect(texts(all('.finding'))).toEqual(['Supplied finding']);
++  render(result, { filters: { findings: null } });
++  expect(findingsBox()?.checked).toBe(false);
++  expect(cardNumbers()).toEqual(['#1', '#2']);
++});
++
++test('test_render_multiple_findings_shows_ordered_literal_list_items', () => {
++  const result = analyse(heartbeatWithFields(1));
++  const labels = ['<b>literal text</b>', 'Second finding'];
++  result.decoded[0].findings = labels.map(text => ({ ...fixtureFinding, text }));
++  render(result);
++  expect(childrenOf(cards()[0])).toEqual(['header.card-head', 'ul.findings', 'table.fields']);
++  const list = select('.card > .findings');
++  expect(childrenOf(list)).toEqual(['li.finding', 'li.finding']);
++  expect(texts(list.children)).toEqual(labels);
++  expect([...list.children].map(item => item.childElementCount)).toEqual([0, 0]);
++});
++
++test('test_render_indexed_finding_flags_only_eighth_field_row', () => {
++  show(flaggedHeartbeat(1));
++  const fieldRows = all('.fields tbody tr');
++  expect(cells(fieldRows[7])[0]).toBe('112');
++  expect(all('.fields tbody tr.flagged')).toEqual([fieldRows[7]]);
++});
++
++test('test_render_missing_required_field_flags_no_row', () => {
++  const result = analyse(fix('0', [34, 1]));
++  expect(result.decoded[0].findings).toEqual([{
++    rule: 'required_missing', tag: 52, index: null, text: 'SendingTime (52) is required in Heartbeat and is missing',
++  }]);
++  render(result);
++  expect(texts(all('.findings > .finding'))).toEqual(['SendingTime (52) is required in Heartbeat and is missing']);
++  expect(all('.flagged')).toEqual([]);
++});
++
++test('test_render_without_findings_omits_list_and_row_flags', () => {
++  const result = analyse([heartbeatWithFields(1), heartbeatWithFields(2), flaggedHeartbeat(3)].join('\n'));
++  result.decoded[0].findings = [];
++  delete result.decoded[1].findings;
++  render(result);
++  expect(cards()).toHaveLength(3);
++  for (const card of cards().slice(0, 2)) {
++    expect(childrenOf(card)).toEqual(['header.card-head', 'table.fields']);
++    expect(card.querySelector('.findings, .finding, .flagged')).toBeNull();
++  }
++  // Positive control: the clean cards omit findings even when their neighbour has them.
++  expect(cards()[2].querySelectorAll('ul.findings > li.finding')).toHaveLength(1);
++});
++
++test('test_render_findings_stat_counts_messages_not_findings', () => {
++  const check = (messages, affected) => {
++    const strip = select('.stats');
++    expect(strip.lastElementChild.matches('span.findings-stat')).toBe(true);
++    expect(findingsStat()).toBe(`${affected} with findings`);
++    expect([...strip.children].slice(0, -1).every(node => node.matches('span.stat'))).toBe(true);
++    expect(stats()).toEqual([messages === 1 ? '1 message' : `${messages} messages`, `${messages} valid`, '0 malformed', '0 sequence gaps', '0 orders']);
++  };
++  show('');
++  check(0, 0);
++  show(heartbeatWithFields(1));
++  check(1, 0);
++  show(fix('0'), flaggedHeartbeat(1));
++  check(2, 2);
++  show(fix('0'));
++  expect(all('.finding')).toHaveLength(2);
++  check(1, 1);
++});
++
++test('test_render_findings_stat_follows_filter_and_order_intersection', () => {
++  const result = analyse([order('D', 'PICK'), report('PICK'), order('D', 'OTHER'), heartbeatWithFields(1)].join('\n'));
++  for (const [view, numbers, count] of [
++    [undefined, ['#1', '#2', '#3', '#4'], 3],
++    [{ filters: { senderCompId: 'B' } }, ['#2'], 1],
++    [{ orderId: 'PICK' }, ['#1', '#2'], 2],
++    [{ orderId: 'PICK', filters: { senderCompId: 'B' } }, ['#2'], 1],
++    [{ orderId: 'PICK', filters: { targetCompId: 'T' } }, [], 0],
++  ]) {
++    render(result, view);
++    expect(cardNumbers()).toEqual(numbers);
++    expect(findingsStat()).toBe(`${count} with findings`);
++  }
++});
++
++test('test_render_findings_filter_follows_five_selects_before_clear', () => {
++  const result = analyse(flaggedHeartbeat(1));
++  for (const [view, active] of [[undefined, false], [selection, true], [{ filters: { senderCompId: 'A' } }, true]]) {
++    render(result, view);
++    expect(childrenOf(select('.filters'))).toEqual([
++      ...Array(5).fill('label.filter'), 'label.findings-filter', ...(active ? ['button.clear-filters'] : []),
++    ]);
++    const label = select('label.findings-filter');
++    expect([...label.children].map(node => node.localName)).toEqual(['input', 'span']);
++    expect(label.firstElementChild.type).toBe('checkbox');
++    expect(label.lastElementChild.textContent).toBe('Only messages with findings');
++    expect(select('.clear-filters')?.textContent ?? null).toBe(active ? 'Clear filters' : null);
++  }
++});
++
++test('test_render_findings_filter_narrows_cards_timeline_and_trades', () => {
++  const result = analyse([fillMessage('KEEP', '1', 'E1', 3, 2), fillMessage('DROP', '1', 'E2', 4, 5), malformed].join('\n'));
++  result.decoded[1].findings = [];
++  render(result, selection);
++  expect(findingsBox()?.checked).toBe(true);
++  expect(cardNumbers()).toEqual(['#1']);
++  expect(select('.card.malformed')).toBeNull();
++  expect(stats()[0]).toBe('1 of 3 messages');
++  expect(rows().map(row => row.querySelector('.num').textContent)).toEqual(['#1']);
++  expect(all('.trade-table tbody tr').map(cells)).toEqual([['KEEP', '0', '3', '2', '0', '0', '–', '+3']]);
++});
++
++test('test_render_findings_checkbox_change_emits_true_or_null', () => {
++  const result = analyse(flaggedHeartbeat(1));
++  const setFilter = vi.fn();
++  render(result, undefined, { setFilter });
++  const toggle = checked => {
++    const input = findingsBox();
++    input.checked = checked;
++    input.dispatchEvent(new Event('change', { bubbles: true }));
++  };
++  toggle(true);
++  toggle(false);
++  expect(setFilter.mock.calls).toEqual([['findings', true], ['findings', null]]);
++  const onError = vi.fn();
++  window.addEventListener('error', onError);
++  try {
++    render(result);
++    expect(() => toggle(true)).not.toThrow();
++    expect(onError).not.toHaveBeenCalled();
++  } finally {
++    window.removeEventListener('error', onError);
++  }
++});
++
++const leftOutOne = '1 fill was left out because its quantity or price is not a number.';
++
++test('test_render_left_out_note_follows_trade_notes_and_visible_fills', () => {
++  const result = analyse([
++    fillMessage('GOOD', '1', 'E1', 3, 2),
++    fix('8', [150, 'H'], [37, 'O-GOOD'], [17, 'CANCEL'], [19, 'ABSENT']),
++    fillMessage('BAD', '1', 'E2', '1e2', 5),
++    report('OTHER', [150, 'F'], [37, 'O-OTHER'], [17, 'E3'], [55, 'OTHER'], [54, '1'], [32, 4], [31, '1e2']),
++  ].join('\n'));
++  const unmatched = '1 trade cancel or correction refers to an execution that is not in this log.';
++  const checkNotes = text => {
++    const trade = select('.trades');
++    expect(childrenOf(trade)).toEqual(['table.trade-table', 'p.note', 'p.note unmatched', 'p.note left-out']);
++    expect(texts(trade.querySelectorAll('p'))).toEqual([NOTE, unmatched, text]);
++  };
++  render(result);
++  checkNotes('2 fills were left out because their quantity or price is not a number.');
++  render(result, { filters: { senderCompId: 'A' } });
++  checkNotes(leftOutOne);
++  render(result, { orderId: 'C-GOOD' });
++  expect(select('.trades .left-out')).toBeNull();
++});
++
++test('test_render_left_out_fill_without_trade_rows_shows_note_after_empty', () => {
++  show(fillMessage('BAD', '1', 'E1', '1e2', 5));
++  const trade = select('.trades');
++  expect(childrenOf(trade)).toEqual(['p.empty', 'p.note left-out']);
++  expect(texts(trade.children)).toEqual(['No orders or fills in the messages shown.', leftOutOne]);
++});
++
++test('test_render_findings_filter_with_clean_log_shows_no_matches', () => {
++  const result = analyse(heartbeatWithFields(1));
++  expect(result.decoded[0].findings).toEqual([]);
++  render(result, selection);
++  expect(select('#decode > p.empty')?.textContent).toBe('No messages match the current filters.');
++  expect(cards()).toEqual([]);
++  expect(all('#decode .warning, #decode .error-text')).toEqual([]);
++  expect(findingsStat()).toBe('0 with findings');
++});
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 0152c61..9530ca4 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -90,7 +90,7 @@ test('test_static_checks_render_uses_only_safe_element_writes', () => {
+   const writes = [...source.matchAll(/\.\s*(\w+)\s*=(?!=|>)/g)].map(match => match[1]);
+   expect(writes).toContain('textContent');
+   expect(writes).toContain('className');
+-  expect(writes.filter(prop => !['textContent', 'className', 'type', 'disabled', 'selectedIndex'].includes(prop))).toEqual([]);
++  expect(writes.filter(prop => !['textContent', 'className', 'type', 'disabled', 'selectedIndex', 'checked'].includes(prop))).toEqual([]);
+   const classWrites = [...source.matchAll(/\.className\s*=\s*([^;]+);/g)].map(match => match[1]);
+   expect(classWrites).toEqual(['className', 'eventClass(event)']);
+   // Each add call either omits the class or supplies null or a literal after its tag.
+-- 
+2.43.0
+

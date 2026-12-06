@@ -1,0 +1,6 @@
+{
+  "id": "D-20261202-8",
+  "action": "refresh_cards",
+  "key": "FXL-62",
+  "reason": "FXL-62-block-t_29abec70-1: the ticket's AC5 forbade any change to an existing test, while the product's import check in test/static-checks.test.js rejects the new present.js. The ticket was amended at e6111d5 (AC5 now allows that check to change only as far as needed to name present.js) and Ubay recorded the amended text on the host by hand (Ubay: 'done', 2026-12-02). This puts that text in ticket.md and on the open cards. Nothing is unblocked by this decision."
+}

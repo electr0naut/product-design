@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-12",
+  "action": "unblock_once",
+  "key": "FXL-64",
+  "card": "t_98c567f4",
+  "reason": "FXL-64-block-t_98c567f4-1: the runner marks the block transient; the reviewer profile's finder command failed as a subprocess (the same form as FXL-61-block-t_5ad2eaf4-1, which passed on its rerun). The gates passed at head 1f47c5816180de17585727e4b85e46b1f08c3973 and nothing was reviewed. Let the reviewer card run once more. If it blocks again, report and stop."
+}

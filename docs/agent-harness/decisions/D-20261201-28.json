@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-28",
+  "action": "hold",
+  "repo": "recon-desk",
+  "key": "RCD-6",
+  "reason": "A stop between tickets so that Ubay Gonzalez can sign the planner and implementer profiles in to Codex again while no card uses them (RULES.md: a live profile is never changed while a card that uses it is running). The profiles' logs he pasted on 2026-12-01 show every Codex call failing with 'Codex refresh token was already consumed by another client', so both stages have run on fallbacks for all of Recon Desk. RCD-5 is running and finishes first. The hold is released once he has signed in and a check shows a call answering on gpt-6.2-sol."
+}

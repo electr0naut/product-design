@@ -1,0 +1,8 @@
+{
+  "id": "D-20261130-12",
+  "action": "load_tickets",
+  "key": "FXL-49",
+  "tickets": ["FXL-49", "FXL-50", "FXL-51"],
+  "commit": "e2ea69fd6007acece4263d49eb2dccfc226eed3f",
+  "reason": "v2.0 step 4, the rest: Logouts, restarts and a restart without a Logout (FXL-49), rejects (FXL-50) and their page (FXL-51); PRD AC-085 to AC-087, design sections 29 and 30. The reading FXL-49 rests on, a Logon marked 43=Y is not 'numbers back to 1', was approved by Ubay Gonzalez on 2026-11-30 ('approved on all suggestions') and is in section 29 at this commit. FXL-48 is finished (acc-heartbeats.test.js 39 of 39) and its hold is released by D-20261130-10. The copies are refreshed from this commit by D-20261130-11. The expected hidden files of the three tickets are in the kit's table (ffcaa1f)."
+}

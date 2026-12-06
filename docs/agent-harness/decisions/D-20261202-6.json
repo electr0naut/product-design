@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-6",
+  "action": "refresh_copies",
+  "key": "FXL-62",
+  "commit": "70592b922d1d533a29ca111baf3a4a080a6c32c0",
+  "reason": "Hidden tests for FXL-62 (PRD v3.0 and technical design sections 52 to 61, both approved by Ubay Gonzalez on 2026-12-02, 'approved'): acc-present.test.js and acc-present-data.test.js are new; acc-reader-page.test.js allows ./present.js. Checked in a throwaway container: on the reference build of FXL-61 and FXL-62 these pass with all earlier files (838 tests in 60 files). The copies also carry the files of FXL-63 to FXL-65 (acc-core, acc-filework, acc-worker, acc-filepage), which cannot load until those tickets land and are not regressions. FXL-61 has finished and the queue is empty, so no card reads the copies while they change."
+}

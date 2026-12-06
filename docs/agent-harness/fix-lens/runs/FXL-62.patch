@@ -1,0 +1,1379 @@
+From df077ec31aeb16a880f5987a72a4ecd965546956 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 2 Dec 2026 17:18:34 +0100
+Subject: [PATCH 1/2] FXL-62 Split presentation from DOM rendering
+
+---
+ src/present.js       | 345 ++++++++++++++++++++++++++
+ src/render.js        | 559 +++++++++++--------------------------------
+ test/present.test.js |  87 +++++++
+ test/render.test.js  | 206 ++++++++++++++++
+ 4 files changed, 782 insertions(+), 415 deletions(-)
+ create mode 100644 src/present.js
+ create mode 100644 test/present.test.js
+
+diff --git a/src/present.js b/src/present.js
+new file mode 100644
+index 0000000..3200aaf
+--- /dev/null
++++ b/src/present.js
+@@ -0,0 +1,345 @@
++import { findOrder, orderGroups } from './orders.js';
++import { tradeSummary, leftOutFills } from './summary.js';
++import { ZERO, compare, parse, quotient, shown, subtract } from './decimal.js';
++import { filterOptions, applyFilters, hasFindings } from './filters.js';
++import { pageOf, pageLabel } from './paging.js';
++
++const direction = (sender, target) => `${sender ?? ''} → ${target ?? ''}`;
++const sequence = seqNum => seqNum == null ? '' : `seq ${seqNum}`;
++const time = sendingTime => sendingTime?.slice(sendingTime.indexOf('-') + 1) ?? '';
++const count = (n, singular) => `${n} ${singular}${n === 1 ? '' : 's'}`;
++
++const TRADE_NOTE = 'Bought and sold are filled quantities from execution reports in this log, counted once per ExecID, after trade cancels and corrections.';
++const NO_TRADES = 'No orders or fills in the messages shown.';
++const NO_EVENTS = 'No timeline events found.';
++const NOT_AVAILABLE = '–';
++
++// Sums arrive from the summary as exact decimal text; the display scale lives in decimal.js.
++const figure = ({ text, rounded }) => rounded ? `≈${text}` : text;
++const sideQuantity = side => figure(shown(parse(side.filledQty)));
++const sideAverage = side => {
++  const average = quotient(parse(side.notional), parse(side.pricedQty));
++  return average === null ? NOT_AVAILABLE : figure(average);
++};
++const netText = (buy, sell) => {
++  const net = subtract(parse(buy.filledQty), parse(sell.filledQty));
++  const netShown = shown(net);
++  const signed = compare(net, ZERO) > 0 && netShown.text !== '0' ? `+${netShown.text}` : netShown.text;
++  return figure({ text: signed, rounded: netShown.rounded });
++};
++const unmatchedText = n => n === 1
++  ? '1 trade cancel or correction refers to an execution that is not in this log.'
++  : `${n} trade cancels or corrections refer to an execution that is not in this log.`;
++
++function statsOf({ reader, has, decoded, errors, events, groups, shown, total, narrowed }) {
++  const orders = narrowed
++    ? groups.filter(group => group.numbers.some(number => shown.has(number))).length
++    : groups.length;
++  const stats = [{ style: 'reader', text: reader.name }];
++  const stat = (text, style = 'stat') => stats.push({ style, text });
++  if (narrowed) {
++    stat(`${shown.size} of ${total} ${reader.noun[1]}`);
++  } else {
++    stat(`${total} ${reader.noun[total === 1 ? 0 : 1]}`);
++    stat(`${decoded.length} valid`, 'stat valid-stat');
++    stat(`${errors.length} malformed`);
++  }
++  if (has.sequence) stat(count(events.filter(event => event.name === 'SequenceGap').length, 'sequence gap'));
++  stat(count(orders, 'order'));
++  if (has.findings) stat(`${decoded.filter(hasFindings).length} with findings`, 'findings-stat');
++  return stats;
++}
++
++function tradesOf(summary, leftOut) {
++  const rows = summary.rows.map(({ symbol, buy, sell }) => [symbol, buy.orders, sideQuantity(buy), sideAverage(buy),
++    sell.orders, sideQuantity(sell), sideAverage(sell), netText(buy, sell)]);
++  return {
++    rows,
++    empty: rows.length ? null : NO_TRADES,
++    note: rows.length ? TRADE_NOTE : null,
++    unmatched: rows.length && summary.unmatched > 0 ? unmatchedText(summary.unmatched) : null,
++    leftOut: leftOut === 0 ? null : leftOut === 1
++      ? '1 fill was left out because its quantity or price is not a number.'
++      : `${leftOut} fills were left out because their quantity or price is not a number.`,
++  };
++}
++
++function selectedFilters(filters, has, chosen) {
++  const entries = filters
++    .filter(({ key }) => key !== 'session' && key !== 'findings' && chosen[key] != null)
++    .map(({ key }) => [key, chosen[key]]);
++  if (has.sessions && chosen.session != null) entries.push(['session', chosen.session]);
++  if (has.findings && chosen.findings === true) entries.push(['findings', true]);
++  return Object.fromEntries(entries);
++}
++
++function filtersOf({ decoded, filters, has }, chosen, isFiltered) {
++  const options = filterOptions(decoded);
++  return {
++    selects: filters.map(({ key, label }) => {
++      const values = Object.hasOwn(options, key) ? options[key] : [];
++      return { key, label, values, selectedIndex: values.indexOf(chosen[key]) + 1, disabled: values.length === 0 };
++    }),
++    findings: has.findings ? { checked: chosen.findings === true } : null,
++    clear: isFiltered,
++  };
++}
++
++function endpoint({ compId, subId, locationId }) {
++  return compId + (subId ? `/${subId}` : '') + (locationId ? `@${locationId}` : '');
++}
++
++const sessionTime = sendingTime => sendingTime == null ? NOT_AVAILABLE : time(sendingTime);
++
++
++function sessionsOf(sessions, pairs, chosenId) {
++  const notes = [];
++  const rows = sessions.map(session => {
++    const { id, a, b, beginString, count, first, last, gaps, tooLow, resends, rejects, restarts, late } = session;
++    const selected = id === chosenId;
++    const caption = `${endpoint(a)} ↔ ${endpoint(b)}`;
++    const note = session.heartbeat?.note;
++    if (note != null) notes.push(`${caption}: ${note}`);
++    return {
++      selected, caption, beginString, clean: session.cleanEnd === true, filter: selected ? null : id,
++      cells: [`${count.ab} → · ${count.ba} ←`, sessionTime(first), sessionTime(last),
++        gaps, tooLow, resends, rejects, restarts, late],
++    };
++  });
++  const rules = pairs.filter(({ basis }) => basis !== 'single').map(({ key, rule, compIds, text }) => {
++    const next = rule === 'comp' ? 'sub' : 'comp';
++    return {
++      text: `${compIds.join(' ↔ ')}: ${text}`, key, next,
++      label: next === 'sub' ? 'Separate by SubID and LocationID' : 'Read as one session',
++    };
++  });
++  return { rows, notes, rules };
++}
++
++function pagerOf(info, narrowed, nouns) {
++  const { page, pages } = info;
++  if (pages <= 1) return null;
++  return {
++    label: pageLabel(info, narrowed, nouns),
++    destinations: [1, page - 1, page + 1, pages],
++    disabled: [page === 1, page === 1, page === pages, page === pages],
++  };
++}
++
++const hasText = value => value != null && value !== '';
++
++function orderTerms(orders) {
++  const terms = orders.find(order => order.kind === 'new') ?? orders[0];
++  if (!terms) return '';
++  const { shown, orderQty, symbol, price } = terms;
++  return [shown.side, orderQty, symbol, hasText(price) ? `@ ${price}` : '', shown.type].filter(hasText).join(' ');
++}
++
++// The banner reads the order book's entry for the picked order, not the last report.
++function orderStateText(entry) {
++  const { state, filled, avgPx, ended } = entry;
++  const asOf = state.asOf;
++  const parts = [];
++  if (hasText(state.shown)) parts.push(state.shown);
++  if (hasText(state.rejReason)) parts.push(`reason: ${state.rejReason}`);
++  if (hasText(state.text)) parts.push(`"${state.text}"`);
++  const quantity = filled == null ? null : parse(filled);
++  if (quantity !== null && compare(quantity, ZERO) > 0) {
++    const text = figure(shown(quantity));
++    parts.push(avgPx ? `${text} filled @ ${figure(avgPx)}` : `${text} filled`);
++  }
++  if (hasText(ended)) parts.push(ended);
++  parts.push(`as of message ${asOf}`);
++  return parts.join(' · ');
++}
++
++function orderStoryOf(group, orders, entry) {
++  return {
++    ids: [...group.clOrdIds, ...group.orderIds].join(' · '),
++    terms: orderTerms(orders) || null,
++    state: entry?.state ? orderStateText(entry) : null,
++    base: entry?.base != null ? `fills counted from message ${entry.base}` : null,
++  };
++}
++
++const orderFilledText = filled => {
++  const quantity = filled == null ? null : parse(filled);
++  return quantity === null ? NOT_AVAILABLE : figure(shown(quantity));
++};
++const orderAverageText = average => average == null ? NOT_AVAILABLE : figure(average);
++const orderCellState = entry => {
++  const parts = [];
++  if (entry.state && hasText(entry.state.shown)) parts.push(entry.state.shown);
++  if (hasText(entry.ended)) parts.push(entry.ended);
++  return parts.join(' · ');
++};
++
++function orderTermsOf(entry, byNumber) {
++  const record = byNumber.get(entry.terms);
++  return record?.order ? orderTerms([record.order]) : '';
++}
++
++function orderListOf(orders, byNumber, passing, orderPage, picked, isFiltered) {
++  const listed = orders.filter(entry => entry.numbers.some(number => passing.has(number)));
++  const info = pageOf(listed, orderPage);
++  return {
++    rows: info.items.map(entry => ({
++      selected: entry.numbers[0] === picked,
++      caption: entry.ids.join(' · '),
++      pick: [entry.ids[0], entry.numbers[0]],
++      cells: [entry.sessions.join(', '), orderTermsOf(entry, byNumber), orderCellState(entry),
++        orderFilledText(entry.filled), orderAverageText(entry.avgPx)],
++      findings: entry.findings,
++      flagged: entry.findings > 0,
++    })),
++    pager: pagerOf(info, isFiltered, 'orders'),
++  };
++}
++
++function timelineId(label, id, orderId, number) {
++  if (id == null) return null;
++  return { text: `${label} ${id}`, pick: hasText(id) && id === orderId ? [id, number] : null };
++}
++
++// A message's own event is the last one emitted for its number: the timeline appends
++// diagnostics for the same frame (a gap, a late heartbeat, a restart) before it.
++function ownEvents(events) {
++  const last = new Map();
++  for (const event of events) last.set(event.number, event);
++  return new Set(last.values());
++}
++
++
++function timelineOf(events, ordersByNumber, byNumber) {
++  if (!events.length) return { empty: NO_EVENTS, rows: [] };
++  const own = ownEvents(events);
++  const rows = events.map(event => {
++    const { name, number } = event;
++    const order = ordersByNumber.get(number);
++    const answer = own.has(event) ? answerText(byNumber.get(number)) : null;
++    return {
++      // Resolve semantic highlighting here; the drawer maps these styles to CSS.
++      gap: name === 'SequenceGap' || name === 'SequenceTooLow',
++      reject: ['SessionReject', 'BusinessReject', 'CancelReject'].includes(name),
++      warn: name === 'HeartbeatLate' || name === 'RestartWithoutLogout'
++        || (name === 'TestRequest' && event.detail === 'not answered in this log'),
++      kind: event.kind === 'order' ? 'order' : 'session',
++      unanswered: answer === 'not answered',
++      number: `#${number}`, time: time(event.sendingTime), badge: name,
++      direction: direction(event.sender, event.target), seq: sequence(event.seqNum),
++      repeat: typeof event.repeats === 'number' ? `repeats #${event.repeats}` : null,
++      detail: event.detail,
++      ids: [timelineId('ClOrdID', event.clOrdId, order?.clOrdId, number),
++        timelineId('OrderID', event.orderId, order?.orderId, number),
++        timelineId('OrigClOrdID', event.origClOrdId, order?.origClOrdId, number)].filter(Boolean),
++      ref: event.execRefId != null ? `ExecRefID ${event.execRefId}` : null,
++      answer,
++    };
++  });
++  return { empty: null, rows };
++}
++
++const GROUP_DEPTH_CLASSES = ['depth-1', 'depth-2', 'depth-3', 'depth-4'];
++
++function alsoName(number, byNumber) {
++  const to = byNumber.get(number)?.head?.to;
++  return hasText(to) ? `#${number} (to ${to})` : `#${number}`;
++}
++
++function alsoSentence(numbers, byNumber) {
++  const items = numbers.map(number => alsoName(number, byNumber));
++  const last = items[items.length - 1];
++  const joined = items.length === 1 ? last : `${items.slice(0, -1).join(', ')} and ${last}`;
++  return `The same execution is in ${items.length === 1 ? 'message' : 'messages'} ${joined}.`;
++}
++
++function answerText(record) {
++  if (!record) return null;
++  if (Object.hasOwn(record, 'answers')) return `answers #${record.answers}`;
++  if (!Object.hasOwn(record, 'answer')) return null;
++  return record.answer == null ? 'not answered' : `answered by #${record.answer}`;
++}
++
++function cardOf({ message, error, number }, hasGroups, byNumber) {
++  if (!message) return { number: `#${number}`, title: 'Malformed message', malformed: true, error: error.text };
++  const { from, to, seq, time } = message.head;
++  const flagged = new Set(message.findings?.map(finding => finding.index));
++  const fields = message.fields.map((field, index) => {
++    const group = hasGroups ? message.groups?.[index] : undefined;
++    const depth = group?.depth > 0 ? GROUP_DEPTH_CLASSES[Math.min(group.depth, GROUP_DEPTH_CLASSES.length) - 1] : null;
++    const starts = group?.depth > 0 && group.starts === true;
++    return {
++      tag: field.tag, name: message.supported === false ? '' : field.name,
++      value: field.value, meaning: message.supported === false ? '' : field.enumName,
++      flagged: flagged.has(index), depth, starts, entry: starts ? group.entry : null,
++      link: field.link === true,
++    };
++  });
++  return {
++    number: `#${number}`, title: message.label.replace(/^Message \d+: /, ''),
++    direction: direction(from, to), seq: sequence(seq), time,
++    repeat: typeof message.repeats === 'number' ? `Repeats message #${message.repeats}.` : null,
++    findings: hasFindings(message) ? message.findings.map(finding => finding.text) : [],
++    notes: [...(message.notes ?? [])],
++    also: message.also?.length ? alsoSentence(message.also, byNumber) : null,
++    fields, pickNumber: number,
++  };
++}
++
++function messageEntries(decoded, errors) {
++  return [...decoded.map(message => ({ number: message.number, message })),
++    ...errors.map(error => ({ number: error.number, error }))].sort((a, b) => a.number - b.number);
++}
++
++/** Project one view into detached display data. Only the visible cards and orders cross the boundary. */
++export function present(result, view) {
++  if (!result.ok) return { refused: true, warning: result.limit.warning };
++  const groups = orderGroups(result.decoded);
++  const group = view?.orderId == null ? null : findOrder(groups, view.orderId, view.orderMessage);
++  const orders = result.orders ?? [];
++  const entry = group ? orders.find(order => order.numbers[0] === group.numbers[0]) ?? null : null;
++  const byNumber = new Map(result.decoded.map(record => [record.number, record]));
++  const { reader, has, filters } = result;
++  const chosen = selectedFilters(filters, has, view?.filters ?? {});
++  const isFiltered = Object.keys(chosen).length > 0;
++  const total = result.decoded.length + result.errors.length;
++  const narrowed = Boolean(group) || isFiltered;
++  const passing = isFiltered ? applyFilters(result.decoded, chosen) : result.decoded;
++  let decoded = passing;
++  let errors = result.errors;
++  let events = result.timeline;
++  let shown = new Set(passing.map(message => message.number));
++  let story = null;
++  if (group) {
++    const numbers = new Set(group.numbers);
++    decoded = passing.filter(message => numbers.has(message.number));
++    shown = new Set(decoded.map(message => message.number));
++    const wholeOrder = result.decoded
++      .filter(({ number, repeats }) => numbers.has(number) && typeof repeats !== 'number')
++      .map(({ order }) => order);
++    story = orderStoryOf(group, wholeOrder, entry);
++  }
++  if (narrowed) {
++    errors = [];
++    events = result.timeline.filter(event => shown.has(event.number));
++  }
++
++  const tradeScope = narrowed ? shown : undefined;
++  const info = pageOf(messageEntries(decoded, errors), view?.page);
++  const ordersByNumber = new Map(info.items.filter(entry => entry.message)
++    .map(({ number, message }) => [number, message.order]));
++  const nouns = reader.noun[1];
++  return {
++    story,
++    stats: statsOf({ reader, has, decoded, errors, events, groups, shown, total, narrowed }),
++    trades: tradesOf(tradeSummary(result.decoded, tradeScope), leftOutFills(result.decoded, tradeScope)),
++    orderList: orders.length ? orderListOf(orders, byNumber, new Set(passing.map(message => message.number)),
++      view?.orderPage, group?.numbers[0], isFiltered) : null,
++    filters: filtersOf(result, chosen, isFiltered),
++    pager: pagerOf(info, narrowed, nouns),
++    timeline: timelineOf(events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, byNumber),
++    cards: info.items.map(item => cardOf(item, has.groups, byNumber)),
++    empty: info.items.length ? null : total === 0 ? reader.empty : `No ${nouns} match the current filters.`,
++    sessions: has.sessions && result.sessions?.length ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session) : null,
++  };
++}
+diff --git a/src/render.js b/src/render.js
+index 5adc15d..2a83c38 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -1,8 +1,4 @@
+-import { findOrder, orderGroups } from './orders.js';
+-import { tradeSummary, leftOutFills } from './summary.js';
+-import { ZERO, compare, parse, quotient, shown, subtract } from './decimal.js';
+-import { filterOptions, applyFilters, hasFindings } from './filters.js';
+-import { pageOf, pageLabel } from './paging.js';
++import { present } from './present.js';
+ 
+ // Text and classes travel separately: call sites supply only fixed class names.
+ function add(parent, tag, className, text) {
+@@ -13,502 +9,235 @@ function add(parent, tag, className, text) {
+   return node;
+ }
+ 
+-const direction = (sender, target) => `${sender ?? ''} → ${target ?? ''}`;
+-const sequence = seqNum => seqNum == null ? '' : `seq ${seqNum}`;
+-const time = sendingTime => sendingTime?.slice(sendingTime.indexOf('-') + 1) ?? '';
+-const count = (n, singular) => `${n} ${singular}${n === 1 ? '' : 's'}`;
+-
+-const TRADE_COLUMNS = ['Symbol', 'Buy orders', 'Bought', 'Avg buy', 'Sell orders', 'Sold', 'Avg sell', 'Net'];
+-const TRADE_NOTE = 'Bought and sold are filled quantities from execution reports in this log, counted once per ExecID, after trade cancels and corrections.';
+-const NO_TRADES = 'No orders or fills in the messages shown.';
+-const NO_EVENTS = 'No timeline events found.';
+-const NOT_AVAILABLE = '–';
++function button(parent, className, text, click, disabled = false) {
++  const node = add(parent, 'button', null, text);
++  node.classList.toggle(className, true);
++  node.type = 'button';
++  node.disabled = disabled;
++  node.addEventListener('click', click);
++  return node;
++}
+ 
+-// Sums arrive from the summary as exact decimal text; the display scale lives in decimal.js.
+-const figure = ({ text, rounded }) => rounded ? `≈${text}` : text;
+-const sideQuantity = side => figure(shown(parse(side.filledQty)));
+-const sideAverage = side => {
+-  const average = quotient(parse(side.notional), parse(side.pricedQty));
+-  return average === null ? NOT_AVAILABLE : figure(average);
+-};
+-const netText = (buy, sell) => {
+-  const net = subtract(parse(buy.filledQty), parse(sell.filledQty));
+-  const netShown = shown(net);
+-  const signed = compare(net, ZERO) > 0 && netShown.text !== '0' ? `+${netShown.text}` : netShown.text;
+-  return figure({ text: signed, rounded: netShown.rounded });
+-};
+-const unmatchedText = n => n === 1
+-  ? '1 trade cancel or correction refers to an execution that is not in this log.'
+-  : `${n} trade cancels or corrections refer to an execution that is not in this log.`;
++function tableBody(panel, className, labels) {
++  const table = add(panel, 'table');
++  table.classList.toggle(className, true);
++  const head = add(table, 'thead');
++  const columns = add(head, 'tr');
++  for (const label of labels) add(columns, 'th', null, label);
++  return add(table, 'tbody');
++}
+ 
+-function renderStats(section, { reader, has, decoded, errors, events, groups, shown, total, narrowed }) {
++function drawStats(section, stats) {
+   const strip = add(section, 'div', 'stats');
+-  add(strip, 'span', 'reader', reader.name);
+-  const orders = narrowed
+-    ? groups.filter(group => group.numbers.some(number => shown.has(number))).length
+-    : groups.length;
+-  if (narrowed) {
+-    add(strip, 'span', 'stat', `${shown.size} of ${total} ${reader.noun[1]}`);
+-  } else {
+-    add(strip, 'span', 'stat', `${total} ${reader.noun[total === 1 ? 0 : 1]}`);
+-    add(strip, 'span', 'stat valid-stat', `${decoded.length} valid`);
+-    add(strip, 'span', 'stat', `${errors.length} malformed`);
++  for (const { style, text } of stats) {
++    if (style === 'reader') add(strip, 'span', 'reader', text);
++    else if (style === 'stat valid-stat') add(strip, 'span', 'stat valid-stat', text);
++    else if (style === 'findings-stat') add(strip, 'span', 'findings-stat', text);
++    else add(strip, 'span', 'stat', text);
+   }
+-  if (has.sequence) {
+-    const gaps = events.filter(event => event.name === 'SequenceGap').length;
+-    add(strip, 'span', 'stat', count(gaps, 'sequence gap'));
+-  }
+-  add(strip, 'span', 'stat', count(orders, 'order'));
+-  if (has.findings) add(strip, 'span', 'findings-stat', `${decoded.filter(hasFindings).length} with findings`);
+ }
+ 
+-function renderTrades(section, summary, leftOut) {
++const TRADE_COLUMNS = ['Symbol', 'Buy orders', 'Bought', 'Avg buy', 'Sell orders', 'Sold', 'Avg sell', 'Net'];
++
++function drawTrades(section, { rows, empty, note, unmatched, leftOut }) {
+   const trades = add(section, 'div', 'trades');
+-  if (summary.rows.length === 0) {
+-    add(trades, 'p', 'empty', NO_TRADES);
+-  } else {
+-    const table = add(trades, 'table', 'trade-table');
+-    const head = add(table, 'thead');
+-    const columns = add(head, 'tr');
+-    for (const label of TRADE_COLUMNS) add(columns, 'th', null, label);
+-    const body = add(table, 'tbody');
+-    for (const { symbol, buy, sell } of summary.rows) {
++  if (empty != null) add(trades, 'p', 'empty', empty);
++  else {
++    const body = tableBody(trades, 'trade-table', TRADE_COLUMNS);
++    for (const values of rows) {
+       const row = add(body, 'tr');
+-      const values = [symbol, buy.orders, sideQuantity(buy), sideAverage(buy),
+-        sell.orders, sideQuantity(sell), sideAverage(sell), netText(buy, sell)];
+       for (const value of values) add(row, 'td', null, value);
+     }
+-    add(trades, 'p', 'note', TRADE_NOTE);
+-    if (summary.unmatched > 0) add(trades, 'p', 'note unmatched', unmatchedText(summary.unmatched));
+-  }
+-  if (leftOut > 0) {
+-    const text = leftOut === 1
+-      ? '1 fill was left out because its quantity or price is not a number.'
+-      : `${leftOut} fills were left out because their quantity or price is not a number.`;
+-    add(trades, 'p', 'note left-out', text);
+   }
++  if (note != null) add(trades, 'p', 'note', note);
++  if (unmatched != null) add(trades, 'p', 'note unmatched', unmatched);
++  if (leftOut != null) add(trades, 'p', 'note left-out', leftOut);
+ }
+ 
+-function selectedFilters(filters, has, chosen) {
+-  const entries = filters
+-    .filter(({ key }) => key !== 'session' && key !== 'findings' && chosen[key] != null)
+-    .map(({ key }) => [key, chosen[key]]);
+-  if (has.sessions && chosen.session != null) entries.push(['session', chosen.session]);
+-  if (has.findings && chosen.findings === true) entries.push(['findings', true]);
+-  return Object.fromEntries(entries);
+-}
+-
+-function renderFilters(section, { decoded, filters, has }, chosen, isFiltered, handlers) {
++function drawFilters(section, { selects, findings, clear }, handlers) {
+   const panel = add(section, 'div', 'filters');
+-  const options = filterOptions(decoded);
+-  for (const { key, label } of filters) {
++  for (const { key, label, values, selectedIndex, disabled } of selects) {
+     const wrapper = add(panel, 'label', 'filter');
+     add(wrapper, 'span', null, label);
+     const select = add(wrapper, 'select');
+     add(select, 'option', null, 'All');
+-    const values = Object.hasOwn(options, key) ? options[key] : [];
+     for (const value of values) add(select, 'option', null, value);
+-    if (chosen[key] != null && values.includes(chosen[key])) select.selectedIndex = values.indexOf(chosen[key]) + 1;
+-    select.disabled = values.length === 0;
++    select.selectedIndex = selectedIndex;
++    select.disabled = disabled;
+     select.addEventListener('change', () => handlers?.setFilter?.(key, values[select.selectedIndex - 1] ?? null));
+   }
+-  if (has.findings) {
++  if (findings) {
+     const label = add(panel, 'label', 'findings-filter');
+     const checkbox = add(label, 'input');
+     checkbox.type = 'checkbox';
+-    checkbox.checked = chosen.findings === true;
++    checkbox.checked = findings.checked;
+     add(label, 'span', null, 'Only messages with findings');
+     checkbox.addEventListener('change', () => handlers?.setFilter?.('findings', checkbox.checked ? true : null));
+   }
+-  if (isFiltered) {
+-    const button = add(panel, 'button', 'clear-filters', 'Clear filters');
+-    button.type = 'button';
+-    button.addEventListener('click', () => handlers?.setFilter?.(null, null));
+-  }
++  if (clear) button(panel, 'clear-filters', 'Clear filters', () => handlers?.setFilter?.(null, null));
+ }
+ 
+ const SESSION_COLUMNS = ['Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low',
+   'Resends', 'Rejects', 'Restarts', 'Late'];
+ 
+-function endpoint({ compId, subId, locationId }) {
+-  return compId + (subId ? `/${subId}` : '') + (locationId ? `@${locationId}` : '');
+-}
+-
+-const sessionTime = sendingTime => sendingTime == null ? NOT_AVAILABLE : time(sendingTime);
+-
+-function renderSessions(section, sessions, pairs, chosenId, handlers) {
++function drawSessions(section, { rows, notes, rules }, handlers) {
+   const panel = add(section, 'div', 'sessions');
+-  const table = add(panel, 'table', 'session-table');
+-  const head = add(table, 'thead');
+-  const columns = add(head, 'tr');
+-  for (const label of SESSION_COLUMNS) add(columns, 'th', null, label);
+-  const body = add(table, 'tbody');
+-  for (const session of sessions) {
+-    const { id, a, b, beginString, count, first, last, gaps, tooLow, resends, rejects, restarts, late } = session;
+-    const selected = id === chosenId;
++  const body = tableBody(panel, 'session-table', SESSION_COLUMNS);
++  for (const { selected, caption, beginString, clean, filter, cells } of rows) {
+     const row = add(body, 'tr');
+     row.classList.toggle('selected', selected);
+     const cell = add(row, 'td');
+-    const caption = `${endpoint(a)} ↔ ${endpoint(b)}`;
+-    const pick = add(cell, 'button', 'session-pick', caption);
+-    pick.type = 'button';
+-    pick.addEventListener('click', () => handlers?.setFilter?.('session', selected ? null : id));
++    button(cell, 'session-pick', caption, () => handlers?.setFilter?.('session', filter));
+     add(cell, 'span', 'session-version', beginString);
+-    if (session.cleanEnd === true) add(cell, 'span', 'session-end', 'clean');
+-    const values = [`${count.ab} → · ${count.ba} ←`, sessionTime(first), sessionTime(last),
+-      gaps, tooLow, resends, rejects, restarts, late];
+-    for (const value of values) add(row, 'td', null, value);
+-    const note = session.heartbeat?.note;
+-    if (note != null) add(panel, 'p', 'note session-note', `${caption}: ${note}`);
++    if (clean) add(cell, 'span', 'session-end', 'clean');
++    for (const value of cells) add(row, 'td', null, value);
+   }
+-  for (const { key, basis, rule, compIds, text } of pairs) {
+-    if (basis === 'single') continue;
++  for (const note of notes) add(panel, 'p', 'note session-note', note);
++  for (const { text, label, key, next } of rules) {
+     const paragraph = add(panel, 'p', 'pair-rule');
+-    add(paragraph, 'span', 'pair-text', `${compIds.join(' ↔ ')}: ${text}`);
+-    const next = rule === 'comp' ? 'sub' : 'comp';
+-    const label = next === 'sub' ? 'Separate by SubID and LocationID' : 'Read as one session';
+-    const button = add(paragraph, 'button', 'pair-switch', label);
+-    button.type = 'button';
+-    button.addEventListener('click', () => handlers?.setSessionRule?.(key, next));
++    add(paragraph, 'span', 'pair-text', text);
++    button(paragraph, 'pair-switch', label, () => handlers?.setSessionRule?.(key, next));
+   }
+ }
+ 
+-function renderPager(section, info, narrowed, nouns, handlers) {
+-  const pager = add(section, 'nav', 'pager');
+-  add(pager, 'span', 'page-info', pageLabel(info, narrowed, nouns));
+-  const { page, pages } = info;
+-  const controls = [
+-    [add(pager, 'button', 'page-first', 'First'), 1, page === 1],
+-    [add(pager, 'button', 'page-prev', 'Previous'), page - 1, page === 1],
+-    [add(pager, 'button', 'page-next', 'Next'), page + 1, page === pages],
+-    [add(pager, 'button', 'page-last', 'Last'), pages, page === pages],
+-  ];
+-  for (const [button, destination, disabled] of controls) {
+-    button.type = 'button';
+-    button.disabled = disabled;
+-    button.addEventListener('click', () => handlers?.setPage?.(destination));
++const PAGER_CONTROLS = [['page-first', 'First'], ['page-prev', 'Previous'], ['page-next', 'Next'], ['page-last', 'Last']];
++function drawPager(section, { label, destinations, disabled }, goTo, isOrderPager = false) {
++  const pager = isOrderPager ? add(section, 'nav', 'pager order-pager') : add(section, 'nav', 'pager');
++  add(pager, 'span', 'page-info', label);
++  for (const [i, [className, text]] of PAGER_CONTROLS.entries()) {
++    button(pager, className, text, () => goTo(destinations[i]), disabled[i]);
+   }
+ }
+ 
+-const present = value => value != null && value !== '';
+-
+-function orderTerms(orders) {
+-  const terms = orders.find(order => order.kind === 'new') ?? orders[0];
+-  if (!terms) return '';
+-  const { shown, orderQty, symbol, price } = terms;
+-  return [shown.side, orderQty, symbol, present(price) ? `@ ${price}` : '', shown.type].filter(present).join(' ');
+-}
+-
+-// The banner reads the order book's entry for the picked order, not the last report.
+-function orderStateText(entry) {
+-  const { state, filled, avgPx, ended } = entry;
+-  const asOf = state.asOf;
+-  const parts = [];
+-  if (present(state.shown)) parts.push(state.shown);
+-  if (present(state.rejReason)) parts.push(`reason: ${state.rejReason}`);
+-  if (present(state.text)) parts.push(`"${state.text}"`);
+-  const quantity = filled == null ? null : parse(filled);
+-  if (quantity !== null && compare(quantity, ZERO) > 0) {
+-    const text = figure(shown(quantity));
+-    parts.push(avgPx ? `${text} filled @ ${figure(avgPx)}` : `${text} filled`);
+-  }
+-  if (present(ended)) parts.push(ended);
+-  parts.push(`as of message ${asOf}`);
+-  return parts.join(' · ');
+-}
+-
+-function renderOrderStory(section, group, orders, entry, handlers) {
++function drawOrderStory(section, { ids, terms, state, base }, handlers) {
+   const story = add(section, 'div', 'order-story');
+-  add(story, 'strong', null, [...group.clOrdIds, ...group.orderIds].join(' · '));
+-  const terms = orderTerms(orders);
+-  if (terms) add(story, 'span', 'order-terms', terms);
+-  if (entry?.state) add(story, 'span', 'order-state', orderStateText(entry));
+-  if (entry && entry.base != null) add(story, 'span', 'order-base', `fills counted from message ${entry.base}`);
+-  const button = add(story, 'button', 'show-all', 'Show all messages');
+-  button.type = 'button';
+-  button.addEventListener('click', () => handlers?.clear?.());
++  add(story, 'strong', null, ids);
++  if (terms != null) add(story, 'span', 'order-terms', terms);
++  if (state != null) add(story, 'span', 'order-state', state);
++  if (base != null) add(story, 'span', 'order-base', base);
++  button(story, 'show-all', 'Show all messages', () => handlers?.clear?.());
+ }
+ 
+ const ORDER_COLUMNS = ['Order', 'Session', 'Terms', 'State', 'Filled', 'Avg px', 'Findings'];
+ 
+-const orderFilledText = filled => {
+-  const quantity = filled == null ? null : parse(filled);
+-  return quantity === null ? NOT_AVAILABLE : figure(shown(quantity));
+-};
+-const orderAverageText = average => average == null ? NOT_AVAILABLE : figure(average);
+-const orderCellState = entry => {
+-  const parts = [];
+-  if (entry.state && present(entry.state.shown)) parts.push(entry.state.shown);
+-  if (present(entry.ended)) parts.push(entry.ended);
+-  return parts.join(' · ');
+-};
+-
+-function orderTermsOf(entry, byNumber) {
+-  const record = byNumber.get(entry.terms);
+-  return record?.order ? orderTerms([record.order]) : '';
+-}
+-
+-function renderOrderPager(panel, info, isFiltered, handlers) {
+-  const pager = add(panel, 'nav', 'pager order-pager');
+-  add(pager, 'span', 'page-info', pageLabel(info, isFiltered, 'orders'));
+-  const { page, pages } = info;
+-  const controls = [
+-    [add(pager, 'button', 'page-first', 'First'), 1, page === 1],
+-    [add(pager, 'button', 'page-prev', 'Previous'), page - 1, page === 1],
+-    [add(pager, 'button', 'page-next', 'Next'), page + 1, page === pages],
+-    [add(pager, 'button', 'page-last', 'Last'), pages, page === pages],
+-  ];
+-  for (const [button, destination, disabled] of controls) {
+-    button.type = 'button';
+-    button.disabled = disabled;
+-    button.addEventListener('click', () => handlers?.setOrderPage?.(destination));
+-  }
+-}
+-
+-function renderOrderList(section, { orders, byNumber, passing, view, picked, isFiltered, handlers }) {
++function drawOrderList(section, { rows, pager }, handlers) {
+   const panel = add(section, 'div', 'order-list');
+-  const table = add(panel, 'table', 'order-table');
+-  const head = add(table, 'thead');
+-  const columns = add(head, 'tr');
+-  for (const label of ORDER_COLUMNS) add(columns, 'th', null, label);
+-  const body = add(table, 'tbody');
+-  const listed = orders.filter(entry => entry.numbers.some(number => passing.has(number)));
+-  const info = pageOf(listed, view?.orderPage);
+-  for (const entry of info.items) {
++  const body = tableBody(panel, 'order-table', ORDER_COLUMNS);
++  for (const { selected, pick, caption, cells, findings, flagged } of rows) {
+     const row = add(body, 'tr');
+-    row.classList.toggle('selected', entry.numbers[0] === picked);
+-    const pickCell = add(row, 'td');
+-    const button = add(pickCell, 'button', 'order-pick', entry.ids.join(' · '));
+-    button.type = 'button';
+-    button.addEventListener('click', () => handlers?.pick?.(entry.ids[0], entry.numbers[0]));
+-    add(row, 'td', null, entry.sessions.join(', '));
+-    add(row, 'td', null, orderTermsOf(entry, byNumber));
+-    add(row, 'td', null, orderCellState(entry));
+-    add(row, 'td', null, orderFilledText(entry.filled));
+-    add(row, 'td', null, orderAverageText(entry.avgPx));
+-    const findingsCell = add(row, 'td', null, entry.findings);
+-    if (entry.findings > 0) findingsCell.classList.toggle('flagged', true);
++    row.classList.toggle('selected', selected);
++    const cell = add(row, 'td');
++    button(cell, 'order-pick', caption, () => handlers?.pick?.(...pick));
++    for (const value of cells) add(row, 'td', null, value);
++    if (flagged) add(row, 'td', 'flagged', findings);
++    else add(row, 'td', null, findings);
+   }
+-  if (info.pages > 1) renderOrderPager(panel, info, isFiltered, handlers);
+-}
+-
+-function addOrderButton(parent, id, number, text, handlers) {
+-  const button = add(parent, 'button', 'order-link', text);
+-  button.type = 'button';
+-  button.addEventListener('click', () => handlers?.pick?.(id, number));
+-}
+-
+-function addTimelineId(row, label, id, orderId, number, handlers) {
+-  if (id == null) return;
+-  const text = `${label} ${id}`;
+-  if (present(id) && id === orderId) addOrderButton(row, id, number, text, handlers);
+-  else add(row, 'span', 'id', text);
++  if (pager) drawPager(panel, pager, destination => handlers?.setOrderPage?.(destination), true);
+ }
+ 
++// Translate the presentation's highlights to the fixed CSS classes used by the page.
+ function eventClass(event) {
+-  if (event.name === 'SequenceGap' || event.name === 'SequenceTooLow') return 'event gap';
+-  if (['SessionReject', 'BusinessReject', 'CancelReject'].includes(event.name)) return 'event reject';
+-  if (event.name === 'HeartbeatLate' || event.name === 'RestartWithoutLogout'
+-      || (event.name === 'TestRequest' && event.detail === 'not answered in this log')) return 'event warn';
++  if (event.gap) return 'event gap';
++  if (event.reject) return 'event reject';
++  if (event.warn) return 'event warn';
+   return event.kind === 'order' ? 'event order' : 'event session';
+ }
+ 
+-// A message's own event is the last one emitted for its number: the timeline appends
+-// diagnostics for the same frame (a gap, a late heartbeat, a restart) before it.
+-function ownEvents(events) {
+-  const last = new Map();
+-  for (const event of events) last.set(event.number, event);
+-  return new Set(last.values());
+-}
+-
+-function renderTimeline(section, events, ordersByNumber, handlers, byNumber) {
+-  if (!events.length) {
+-    add(section, 'p', 'empty', NO_EVENTS);
++function drawTimeline(section, { rows, empty }, handlers) {
++  if (empty != null) {
++    add(section, 'p', 'empty', empty);
+     return;
+   }
+-  const own = ownEvents(events);
+   const list = add(section, 'ol', 'events');
+-  for (const event of events) {
++  for (const event of rows) {
+     const row = add(list, 'li');
+     row.className = eventClass(event);
+-    add(row, 'span', 'num', `#${event.number}`);
+-    add(row, 'span', 'time', time(event.sendingTime));
+-    add(row, 'span', 'badge', event.name);
+-    add(row, 'span', 'dir', direction(event.sender, event.target));
+-    add(row, 'span', 'seq', sequence(event.seqNum));
+-    if (typeof event.repeats === 'number') add(row, 'span', 'repeat', `repeats #${event.repeats}`);
++    add(row, 'span', 'num', event.number);
++    add(row, 'span', 'time', event.time);
++    add(row, 'span', 'badge', event.badge);
++    add(row, 'span', 'dir', event.direction);
++    add(row, 'span', 'seq', event.seq);
++    if (event.repeat != null) add(row, 'span', 'repeat', event.repeat);
+     add(row, 'span', 'detail', event.detail);
+-    const order = ordersByNumber.get(event.number);
+-    addTimelineId(row, 'ClOrdID', event.clOrdId, order?.clOrdId, event.number, handlers);
+-    addTimelineId(row, 'OrderID', event.orderId, order?.orderId, event.number, handlers);
+-    addTimelineId(row, 'OrigClOrdID', event.origClOrdId, order?.origClOrdId, event.number, handlers);
+-    if (event.execRefId != null) add(row, 'span', 'ref', `ExecRefID ${event.execRefId}`);
+-    if (own.has(event)) {
+-      const answer = answerText(byNumber.get(event.number));
+-      if (answer !== null) {
+-        add(row, 'span', 'answer', answer);
+-        row.classList.toggle('warn', answer === 'not answered');
+-      }
++    for (const { text, pick } of event.ids) {
++      if (pick) button(row, 'order-link', text, () => handlers?.pick?.(...pick));
++      else add(row, 'span', 'id', text);
++    }
++    if (event.ref != null) add(row, 'span', 'ref', event.ref);
++    if (event.answer != null) {
++      add(row, 'span', 'answer', event.answer);
++      row.classList.toggle('warn', event.unanswered);
+     }
+   }
+ }
+ 
+-const GROUP_DEPTH_CLASSES = ['depth-1', 'depth-2', 'depth-3', 'depth-4'];
+-
+-function alsoName(number, byNumber) {
+-  const to = byNumber.get(number)?.head?.to;
+-  return present(to) ? `#${number} (to ${to})` : `#${number}`;
+-}
+-
+-function alsoSentence(numbers, byNumber) {
+-  const items = numbers.map(number => alsoName(number, byNumber));
+-  const last = items[items.length - 1];
+-  const joined = items.length === 1 ? last : `${items.slice(0, -1).join(', ')} and ${last}`;
+-  return `The same execution is in ${items.length === 1 ? 'message' : 'messages'} ${joined}.`;
+-}
+-
+-function answerText(record) {
+-  if (!record) return null;
+-  if (Object.hasOwn(record, 'answers')) return `answers #${record.answers}`;
+-  if (!Object.hasOwn(record, 'answer')) return null;
+-  return record.answer == null ? 'not answered' : `answered by #${record.answer}`;
+-}
+-
+-function renderCard(section, message, hasGroups, handlers, byNumber) {
+-  const card = add(section, 'article', 'card');
++const FIELD_COLUMNS = ['Tag', 'Field', 'Value', 'Meaning'];
++function drawCard(section, message, handlers) {
++  const card = message.malformed ? add(section, 'article', 'card malformed') : add(section, 'article', 'card');
+   const head = add(card, 'header', 'card-head');
+-  const { from, to, seq, time } = message.head;
+-  add(head, 'span', 'num', `#${message.number}`);
+-  add(head, 'h3', null, message.label.replace(/^Message \d+: /, ''));
+-  add(head, 'span', 'dir', direction(from, to));
+-  add(head, 'span', 'seq', sequence(seq));
+-  add(head, 'span', 'time', time);
+-  if (typeof message.repeats === 'number') add(card, 'p', 'repeats', `Repeats message #${message.repeats}.`);
+-
+-  const flagged = new Set(message.findings?.map(finding => finding.index));
+-  if (hasFindings(message)) {
++  add(head, 'span', 'num', message.number);
++  add(head, 'h3', null, message.title);
++  if (message.malformed) {
++    add(card, 'p', 'error-text', message.error);
++    return;
++  }
++  add(head, 'span', 'dir', message.direction);
++  add(head, 'span', 'seq', message.seq);
++  add(head, 'span', 'time', message.time);
++  if (message.repeat != null) add(card, 'p', 'repeats', message.repeat);
++  if (message.findings.length) {
+     const list = add(card, 'ul', 'findings');
+-    for (const finding of message.findings) {
+-      add(list, 'li', 'finding', finding.text);
+-    }
++    for (const text of message.findings) add(list, 'li', 'finding', text);
+   }
+-  for (const note of message.notes ?? []) add(card, 'p', 'check-note', note);
+-  if (message.also?.length) add(card, 'p', 'also', alsoSentence(message.also, byNumber));
+-
+-  const fields = add(card, 'table', 'fields');
+-  const tableHead = add(fields, 'thead');
+-  const columns = add(tableHead, 'tr');
+-  for (const label of ['Tag', 'Field', 'Value', 'Meaning']) add(columns, 'th', null, label);
+-  const body = add(fields, 'tbody');
+-  for (const [index, field] of message.fields.entries()) {
+-    const row = flagged.has(index) ? add(body, 'tr', 'flagged') : add(body, 'tr');
+-    const group = hasGroups ? message.groups?.[index] : undefined;
++  for (const note of message.notes) add(card, 'p', 'check-note', note);
++  if (message.also != null) add(card, 'p', 'also', message.also);
++  const body = tableBody(card, 'fields', FIELD_COLUMNS);
++  for (const field of message.fields) {
++    const row = field.flagged ? add(body, 'tr', 'flagged') : add(body, 'tr');
+     const tagCell = add(row, 'td');
+-    if (group?.depth > 0) {
+-      const depthIndex = Math.min(group.depth, GROUP_DEPTH_CLASSES.length) - 1;
+-      const starts = group.starts === true;
+-      row.classList.toggle(GROUP_DEPTH_CLASSES[depthIndex], true);
+-      row.classList.toggle('entry-start', starts);
+-      if (starts) add(tagCell, 'span', 'entry-num', group.entry);
++    if (field.depth) {
++      row.classList.toggle(field.depth, true);
++      row.classList.toggle('entry-start', field.starts);
++      if (field.starts) add(tagCell, 'span', 'entry-num', field.entry);
+     }
+     if (field.tag != null) tagCell.append(document.createTextNode(field.tag));
+-    add(row, 'td', null, message.supported === false ? '' : field.name);
+-    if (field.link === true) {
++    add(row, 'td', null, field.name);
++    if (field.link) {
+       const cell = add(row, 'td');
+-      addOrderButton(cell, field.value, message.number, field.value, handlers);
+-    } else {
+-      add(row, 'td', null, field.value);
+-    }
+-    add(row, 'td', null, message.supported === false ? '' : field.enumName);
+-  }
+-}
+-
+-function messageEntries(decoded, errors) {
+-  return [...decoded.map(message => ({ number: message.number, message })),
+-    ...errors.map(error => ({ number: error.number, error }))].sort((a, b) => a.number - b.number);
+-}
+-
+-function renderMessages(section, entries, empty, hasGroups, handlers, byNumber) {
+-  if (!entries.length) add(section, 'p', 'empty', empty);
+-  for (const { message, error, number } of entries) {
+-    if (message) {
+-      renderCard(section, message, hasGroups, handlers, byNumber);
+-    } else {
+-      const card = add(section, 'article', 'card malformed');
+-      const head = add(card, 'header', 'card-head');
+-      add(head, 'span', 'num', `#${number}`);
+-      add(head, 'h3', null, 'Malformed message');
+-      add(card, 'p', 'error-text', error.text);
+-    }
++      button(cell, 'order-link', field.value, () => handlers?.pick?.(field.value, message.pickNumber));
++    } else add(row, 'td', null, field.value);
++    add(row, 'td', null, field.meaning);
+   }
+ }
+ 
+-/** Replace generated output without replacing the page's headings.
+- * Optional view: { orderId, orderMessage, filters, page, orderPage }.
+- * Optional handlers: { pick, clear, setFilter, setPage, setSessionRule, setOrderPage }.
+- */
+-export function render(result, view, handlers) {
++/** Replace generated output without replacing the page's headings. */
++export function draw(presented, handlers) {
+   const summary = document.querySelector('#summary');
+   const timeline = document.querySelector('#timeline');
+   const decode = document.querySelector('#decode');
+   summary.replaceChildren();
+   for (const section of [timeline, decode]) section.replaceChildren(section.firstElementChild);
+-
+-  if (!result.ok) {
+-    add(decode, 'p', 'warning', result.limit.warning);
++  if (presented.refused) {
++    add(decode, 'p', 'warning', presented.warning);
+     return;
+   }
+-  const groups = orderGroups(result.decoded);
+-  const group = view?.orderId == null ? null : findOrder(groups, view.orderId, view.orderMessage);
+-  const orders = result.orders ?? [];
+-  const entry = group ? orders.find(order => order.numbers[0] === group.numbers[0]) ?? null : null;
+-  const byNumber = new Map(result.decoded.map(record => [record.number, record]));
+-  const { reader, has, filters } = result;
+-  const chosen = selectedFilters(filters, has, view?.filters ?? {});
+-  const isFiltered = Object.keys(chosen).length > 0;
+-  const total = result.decoded.length + result.errors.length;
+-  const narrowed = Boolean(group) || isFiltered;
+-  const passing = isFiltered ? applyFilters(result.decoded, chosen) : result.decoded;
+-  let decoded = passing;
+-  let errors = result.errors;
+-  let events = result.timeline;
+-  let shown = new Set(passing.map(message => message.number));
+-  if (group) {
+-    const numbers = new Set(group.numbers);
+-    decoded = passing.filter(message => numbers.has(message.number));
+-    shown = new Set(decoded.map(message => message.number));
+-    const wholeOrder = result.decoded
+-      .filter(({ number, repeats }) => numbers.has(number) && typeof repeats !== 'number')
+-      .map(({ order }) => order);
+-    renderOrderStory(summary, group, wholeOrder, entry, handlers);
+-  }
+-  if (narrowed) {
+-    errors = [];
+-    events = result.timeline.filter(event => shown.has(event.number));
+-  }
+-  renderStats(summary, { reader, has, decoded, errors, events, groups, shown, total, narrowed });
+-  const tradeScope = narrowed ? shown : undefined;
+-  renderTrades(summary, tradeSummary(result.decoded, tradeScope), leftOutFills(result.decoded, tradeScope));
+-  if (orders.length) {
+-    renderOrderList(summary, {
+-      orders, byNumber, passing: new Set(passing.map(message => message.number)),
+-      view, picked: group?.numbers[0], isFiltered, handlers,
+-    });
++  const { story, stats, trades, orderList, filters, pager, sessions, cards, empty } = presented;
++  if (story) drawOrderStory(summary, story, handlers);
++  drawStats(summary, stats);
++  drawTrades(summary, trades);
++  if (orderList) drawOrderList(summary, orderList, handlers);
++  drawFilters(summary, filters, handlers);
++  drawTimeline(timeline, presented.timeline, handlers);
++  if (empty != null) add(decode, 'p', 'empty', empty);
++  for (const message of cards) drawCard(decode, message, handlers);
++  if (pager) {
++    const goTo = destination => handlers?.setPage?.(destination);
++    drawPager(summary, pager, goTo);
++    drawPager(decode, pager, goTo);
+   }
+-  renderFilters(summary, result, chosen, isFiltered, handlers);
++  if (sessions) drawSessions(summary, sessions, handlers);
++}
+ 
+-  const info = pageOf(messageEntries(decoded, errors), view?.page);
+-  const ordersByNumber = new Map(info.items.filter(entry => entry.message)
+-    .map(({ number, message }) => [number, message.order]));
+-  renderTimeline(timeline, events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, handlers, byNumber);
+-  const nouns = reader.noun[1];
+-  const empty = total === 0 ? reader.empty : `No ${nouns} match the current filters.`;
+-  renderMessages(decode, info.items, empty, has.groups, handlers, byNumber);
+-  if (info.pages > 1) {
+-    renderPager(summary, info, narrowed, nouns, handlers);
+-    renderPager(decode, info, narrowed, nouns, handlers);
+-  }
+-  if (has.sessions && result.sessions?.length) {
+-    renderSessions(summary, result.sessions, result.pairs ?? [], chosen.session, handlers);
+-  }
++export function render(result, view, handlers) {
++  return draw(present(result, view), handlers);
+ }
+diff --git a/test/present.test.js b/test/present.test.js
+new file mode 100644
+index 0000000..6d0b7f8
+--- /dev/null
++++ b/test/present.test.js
+@@ -0,0 +1,87 @@
++// @vitest-environment node
++import { beforeEach, expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { buildMessage } from './helpers/fix.js';
++
++const loaders = import.meta.glob('../src/present.js');
++let present;
++beforeEach(async () => {
++  expect(typeof document).toBe('undefined');
++  const load = loaders['../src/present.js'];
++  expect(load).toBeTypeOf('function');
++  ({ present } = await load());
++});
++
++const fix = (type, from, to, ...fields) => buildMessage([[8, 'FIX.4.4'], [35, type], [49, from], [56, to], ...fields]);
++function ordersAndFills(size) {
++  const stamp = '20261126-10:00:01.000';
++  return analyse(Array.from({ length: size / 2 }, (_, i) => {
++    const seq = i + 1;
++    const id = `Client-${seq}`;
++    return [fix('D', 'A', 'B', [34, seq], [52, stamp], [11, id], [1, 'Desk'], [55, 'ACME'], [54, 1], [38, 5]),
++      fix('8', 'B', 'A', [34, seq], [52, stamp], [11, id], [37, `Order-${seq}`], [17, `Exec-${seq}`],
++        [150, 'F'], [55, 'ACME'], [54, 1], [32, 5], [31, 10])];
++  }).flat().join('\n'));
++}
++
++function collectObjects(value, seen = new Set()) {
++  if (value !== null && typeof value === 'object' && !seen.has(value)) {
++    seen.add(value);
++    for (const child of Object.values(value)) collectObjects(child, seen);
++  }
++  return seen;
++}
++
++function expectPlain(value, forbidden, seen = new Set()) {
++  if (value === null || typeof value !== 'object') {
++    expect(['string', 'number', 'boolean', 'undefined', 'object']).toContain(typeof value);
++    return;
++  }
++  expect(forbidden.has(value)).toBe(false);
++  if (seen.has(value)) return;
++  seen.add(value);
++  expect(Object.getPrototypeOf(value)).toBe(Array.isArray(value) ? Array.prototype : Object.prototype);
++  for (const key of Reflect.ownKeys(value)) {
++    expect(typeof key).toBe('string');
++    const descriptor = Object.getOwnPropertyDescriptor(value, key);
++    expect(Object.hasOwn(descriptor, 'value')).toBe(true);
++    expectPlain(descriptor.value, forbidden, seen);
++  }
++}
++
++test('test_present_without_document_returns_detached_plain_data', () => {
++  const result = ordersAndFills(4);
++  const view = { orderId: 'Order-2', orderMessage: 4, filters: { account: 'Desk', session: 1 } };
++  const exported = analyse('Symbol,Side,Event,ClOrdId,OrderID,LastQty,LastPx\nACME,buy,Fill,C1,O1,5,10');
++  expect(exported.reader.id).toBe('delimited');
++  const refused = analyse(fix('0', 'A', 'B').repeat(10_001));
++  expect(refused.ok).toBe(false);
++  for (const [input, choices] of [[result, view], [exported], [refused], [analyse('')]]) {
++    const before = structuredClone([input, choices]);
++    const presented = present(input, choices);
++    expect(presented).toBeTypeOf('object');
++    expectPlain(presented, collectObjects([input, choices]));
++    expect(structuredClone(presented)).toStrictEqual(presented);
++    expect(present(input, choices)).toStrictEqual(presented);
++    expect([input, choices]).toStrictEqual(before);
++  }
++});
++
++test('test_present_large_first_page_stays_within_json_budget', () => {
++  const lengths = [500, 9_000].map(size => {
++    const result = ordersAndFills(size);
++    expect(result.errors).toEqual([]);
++    expect(result.decoded).toHaveLength(size);
++    expect(result.orders).toHaveLength(size / 2);
++    expect(result.sessions).toHaveLength(1);
++    const page = present(result, { page: 1, orderPage: 1 });
++    const json = JSON.stringify(page);
++    expect(json).toContain('Messages 1 to 200 of');
++    expect(json).toContain('Orders 1 to 200 of');
++    expect(json).toContain('Client-200');
++    expect(json).not.toContain('Client-201');
++    expect(json).not.toContain('Exec-101');
++    return json.length;
++  });
++  expect(lengths[1]).toBeLessThanOrEqual(lengths[0] * 1.10);
++});
+diff --git a/test/render.test.js b/test/render.test.js
+index c9b2af1..ddce613 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -2276,3 +2276,209 @@ test('test_render_order_list_draws_markup_as_text_with_no_log_classes', () => {
+     for (const name of node.classList) expect(allowed, name).toContain(name);
+   }
+ });
++
++
++// FXL-62: exercise both paths on the same fixtures, without handler-driven rerenders.
++import * as rendering from '../src/render.js';
++
++const presentationLoaders = import.meta.glob('../src/present.js');
++async function presentationApi() {
++  expect(rendering.draw).toBeTypeOf('function');
++  const load = presentationLoaders['../src/present.js'];
++  expect(load).toBeTypeOf('function');
++  return load();
++}
++
++function splitFixture() {
++  const frame = (type, desk, seq, ...fields) => partyFrame(type, 'CLI', 'BRK',
++    [50, desk], [57, 'VENUE'], [34, seq], [52, stamp], ...fields);
++  return analyseLog(
++    frame('A', 'D1', 1), frame('A', 'D2', 1),
++    frame('D', 'D1', 2, [11, 'C1'], [1, 'North'], [55, 'ACME'], [54, 1], [38, 10], ...partyFields),
++    frame('D', 'D2', 2, [11, 'C2'], [1, 'South'], [55, 'ACME'], [54, 2], [38, 10]),
++    partyFrame('8', 'BRK', 'CLI', [50, 'VENUE'], [57, 'D1'], [34, 1], [52, stamp],
++      [11, 'C1'], [37, 'O1'], [17, 'E1'], [150, 'F'], [55, 'ACME'], [54, 1], [32, 10], [31, 5]),
++    frame('3', 'D1', 4, [45, 1]), malformed,
++  );
++}
++
++const pageControls = () => all('#summary select, #summary input, #summary button, #timeline button, #decode button');
++const pageSnapshot = () => ({ markup: output(), controls: pageControls().map(node =>
++  [node.selectedIndex, node.checked, node.disabled]) });
++
++function capturePage(showPage, warmup) {
++  document.body.replaceChildren(...new DOMParser().parseFromString(html, 'text/html').body.children);
++  warmup?.();
++  const headings = all('#timeline > h2, #decode > h2');
++  const stale = warmup ? all('#summary > *, #timeline > ol, #decode > article') : [];
++  const calls = [];
++  const handlers = Object.fromEntries(['pick', 'clear', 'setFilter', 'setPage', 'setOrderPage', 'setSessionRule']
++    .map(name => [name, (...args) => calls.push([name, ...args])]));
++  showPage(handlers);
++  expect(all('#timeline > h2, #decode > h2')).toEqual(headings);
++  expect(headings.every(node => node.isConnected)).toBe(true);
++  expect(stale.every(node => !node.isConnected)).toBe(true);
++  const snapshot = pageSnapshot();
++  const actions = pageControls().map(node => {
++    calls.length = 0;
++    if (node.localName === 'select') {
++      const initial = node.selectedIndex;
++      for (let i = 0; i < node.options.length; i++) setSelect(node, i);
++      node.selectedIndex = initial;
++    } else if (node.type === 'checkbox') {
++      const initial = node.checked;
++      node.click();
++      node.click();
++      expect(node.checked).toBe(initial);
++    } else {
++      node.click();
++      if (node.disabled) expect(calls).toEqual([]);
++    }
++    return [...calls];
++  });
++  return { ...snapshot, actions };
++}
++
++function expectSplitPage(present, result, view, warmup) {
++  const original = capturePage(handlers => render(result, view, handlers), warmup);
++  const cloned = structuredClone(present(result, view));
++  const separated = capturePage(handlers => rendering.draw(cloned, handlers), warmup);
++  expect(separated).toEqual(original);
++  return separated.actions.flat();
++}
++
++test('test_draw_mixed_fix_order_views_match_render', async () => {
++  const { present } = await presentationApi();
++  const result = splitFixture();
++  expect(result.errors).toHaveLength(1);
++  expect(result.sessions).toHaveLength(2);
++  expect(result.timeline.map(event => event.name)).toEqual(expect.arrayContaining(['Fill', 'SessionReject', 'SequenceGap']));
++  expect(result.decoded.some(message => message.findings.length > 0)).toBe(true);
++  for (const [view, numbers] of [[undefined, messageNumbers(1, 7)],
++    [{ orderId: 'C1' }, ['#3', '#5']], [{ orderId: 'C1', orderMessage: 5 }, ['#3', '#5']],
++    [{ orderId: 'missing' }, messageNumbers(1, 7)]]) {
++    const actions = expectSplitPage(present, result, view);
++    expect(cardNumbers()).toEqual(numbers);
++    expect(actions).toContainEqual(['pick', 'C1', 3]);
++    if (view?.orderId === 'C1') expect(actions).toContainEqual(['clear']);
++    else expect(all('.entry-start')).toHaveLength(2);
++  }
++});
++
++test('test_draw_mixed_fix_filter_views_match_render', async () => {
++  const { present } = await presentationApi();
++  const result = splitFixture();
++  const defaultActions = expectSplitPage(present, result);
++  expect(defaultActions).toContainEqual(['setSessionRule', result.pairs[0].key, 'comp']);
++  const choices = result.filters.flatMap(({ key }, i) => optionLists()[i].slice(1)
++    .map((value, j) => ({ key, value, i, index: j + 1 })));
++  expect(new Set(choices.map(choice => choice.key)).size).toBe(result.filters.length);
++  for (const { key, value, i, index } of choices) {
++    const actions = expectSplitPage(present, result, { filters: { [key]: value } });
++    expect(filterSelects()[i].selectedIndex).toBe(index);
++    expect(actions).toContainEqual(['setFilter', key, null]);
++    expect(actions).toContainEqual(['setFilter', key, value]);
++    expect(actions).toContainEqual(['setFilter', null, null]);
++    expectSplitPage(present, result, { filters: { [key]: null } });
++    expect(filterSelects()[i].selectedIndex).toBe(0);
++  }
++  const findings = expectSplitPage(present, result, { filters: { findings: true } });
++  expect(findingsBox().checked).toBe(true);
++  expect(findings).toEqual(expect.arrayContaining([['setFilter', 'findings', null], ['setFilter', 'findings', true]]));
++  const id = result.sessions[0].id;
++  const session = expectSplitPage(present, result, { filters: { session: id } });
++  expect(sessionRows()[0].className).toBe('selected');
++  expect(session).toContainEqual(['setFilter', 'session', null]);
++  expectSplitPage(present, result, { filters: { account: 'North', senderSubId: 'D1' } });
++  expect(cardNumbers()).toEqual(['#3']);
++  expectSplitPage(present, result, { filters: { account: 'Missing' } });
++  expect(select('#decode > .empty').textContent).toBe('No messages match the current filters.');
++});
++
++test('test_draw_large_fix_pages_match_render', async () => {
++  const { present } = await presentationApi();
++  const result = analyseLog(...Array.from({ length: 450 }, (_, i) => [
++    order('D', `C${i + 1}`, [34, i + 1], [52, stamp], [55, 'ACME']),
++    report(`C${i + 1}`, [34, i + 1], [52, stamp], [150, 'F'], [17, `E${i + 1}`],
++      [55, 'ACME'], [54, 1], [32, 1], [31, 5]),
++  ]).flat());
++  expect(result.errors).toEqual([]);
++  expect(result.decoded).toHaveLength(900);
++  expect(result.orders).toHaveLength(450);
++  const destinations = (page, last) => [...(page === 1 ? [] : [1, page - 1]), ...(page === last ? [] : [page + 1, last])];
++  for (const page of [1, 3, 5, 99]) {
++    for (const orderPage of [1, 2, 3, 99]) {
++      const actions = expectSplitPage(present, result, { page, orderPage });
++      const m = Math.min(page, 5), o = Math.min(orderPage, 3);
++      const numbers = messageNumbers((m - 1) * 200 + 1, Math.min(m * 200, 900));
++      expect(cardNumbers()).toEqual(numbers);
++      expect(timelineNumbers()).toEqual(numbers);
++      expect(texts(all('.order-pick'))).toEqual(Array.from({ length: o === 3 ? 50 : 200 }, (_, i) => `C${(o - 1) * 200 + i + 1}`));
++      expect(pagers()).toHaveLength(3);
++      const destinationsFor = name => actions.filter(call => call[0] === name).map(([, value]) => value);
++      expect(destinationsFor('setPage')).toEqual([...destinations(m, 5), ...destinations(m, 5)]);
++      expect(destinationsFor('setOrderPage')).toEqual(destinations(o, 3));
++    }
++  }
++}, 90_000);
++
++test('test_draw_order_export_views_match_render', async () => {
++  const { present } = await presentationApi();
++  const result = analyse('Symbol,Side,Event,ClOrdId,OrderID,ExecID,LastQty,LastPx,Account,Client,Executor\n'
++    + 'ACME,buy,Fill,C1,O1,E1,10,5,North,Desk,Venue\nACME,sell,Fill,C2,O2,E2,5,6,South,Desk,Venue');
++  expect(result.reader.id).toBe('delimited');
++  for (const [view, count] of [[undefined, '2 rows'],
++    [{ filters: { account: 'North' } }, '1 of 2 rows'],
++    [{ orderId: 'O2', orderMessage: 2, filters: { account: 'South' } }, '1 of 2 rows']]) {
++    expectSplitPage(present, result, view);
++    expect(stats()[0]).toBe(count);
++    expect(texts(filterLabels().map(label => label.firstElementChild))).toEqual(['Account', 'Client', 'Executor']);
++    expect(select('.sessions, .entry-num')).toBeNull();
++    expect(findingsBox().checked).toBe(false);
++    expect(stats().join(' ')).not.toContain('sequence gap');
++  }
++});
++
++test('test_draw_limit_and_empty_results_match_render', async () => {
++  const { present } = await presentationApi();
++  const refusal = analyseLog(...heartbeatFrames(10_001));
++  const populated = splitFixture();
++  expect(refusal.ok).toBe(false);
++  const warmup = () => render(populated);
++  expect(expectSplitPage(present, refusal, undefined, warmup)).toEqual([]);
++  expect(select('#summary').children).toHaveLength(0);
++  expect(select('#timeline').children).toHaveLength(1);
++  expect(select('#decode > .warning').textContent).toBe(refusal.limit.warning);
++  expect(select('#decode').children).toHaveLength(2);
++  expect(expectSplitPage(present, analyse(''), undefined, warmup)
++    .every(([name]) => name === 'setFilter')).toBe(true);
++  expect(select('#decode > .warning')).toBeNull();
++  expect(select('#decode > .empty').textContent).toBe('No FIX messages found in the pasted text.');
++  expect(select('#timeline > .empty').textContent).toBe('No timeline events found.');
++  expect(stats()[0]).toBe('0 messages');
++  expect(filterSelects().every(node => node.disabled)).toBe(true);
++});
++
++function eraseObjects(value, seen = new Set()) {
++  if (value == null || typeof value !== 'object' || seen.has(value)) return;
++  seen.add(value);
++  for (const key of Object.keys(value)) {
++    eraseObjects(value[key], seen);
++    delete value[key];
++  }
++  if (Array.isArray(value)) value.length = 0;
++}
++
++test('test_draw_after_emptying_result_preserves_presented_page', async () => {
++  const { present } = await presentationApi();
++  const result = splitFixture();
++  const view = { orderId: 'C1', orderMessage: 5, filters: { account: 'North', findings: true } };
++  const expected = capturePage(handlers => render(result, view, handlers));
++  expect(cards().length).toBeGreaterThan(0);
++  expect(storyText('strong')).toBe('C1 · O1');
++  const saved = present(result, view);
++  eraseObjects(result);
++  eraseObjects(view);
++  expect(result).toEqual({});
++  expect(capturePage(handlers => rendering.draw(structuredClone(saved), handlers))).toEqual(expected);
++});
+-- 
+2.43.0
+
+
+From ca7bd9947d7eee119e41b78dd2c3bc97b5382ff4 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 2 Dec 2026 17:46:14 +0100
+Subject: [PATCH 2/2] FXL-62 Audit the renderer and presenter import boundary
+
+---
+ test/static-checks.test.js | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 62bd511..95c9d5a 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -190,11 +190,11 @@ test('test_static_checks_reader_consumers_have_no_tag_lookup_or_outside_imports'
+     /\bfields\s*(?:\?\.)?\s*\[\s*tag\b/,
+     /\b(?:fieldOf|firstValue|valueOf|getField|fieldByTag|fieldsByTag|byTag)\s*\(/,
+   ];
+-  for (const name of consumers) {
++  for (const name of [...consumers, 'present']) {
+     const source = readFileSync(`src/${name}.js`, 'utf8');
+-    // ./decimal.js is the one arithmetic module every consumer may import.
+-    const allowed = specifiers(name === 'render' ? ['orders', 'summary', 'filters', 'paging', 'decimal']
+-      : [...consumers.filter(module => module !== name), 'limits', 'analyse', 'decimal']);
++    const allowed = specifiers(name === 'render' ? ['present']
++      : name === 'present' ? ['orders', 'summary', 'filters', 'paging', 'decimal']
++        : [...consumers.filter(module => module !== name), 'limits', 'analyse', 'decimal']);
+     expect(source, name).not.toMatch(/\bimport\s*(?:\/\*[^]*?\*\/\s*)?\(/);
+     for (const [, specifier] of source.matchAll(/^\s*(?:import\s*(?:[^;'"()]*?\bfrom\s*)?|export\s+[^;'"()]*?\bfrom\s*)['"]([^'"]+)['"]/gm)) {
+       expect(allowed, name).toContain(specifier);
+@@ -203,6 +203,10 @@ test('test_static_checks_reader_consumers_have_no_tag_lookup_or_outside_imports'
+   }
+ });
+ 
++test('test_static_checks_render_imports_only_present', () => {
++  expect(moduleSpecifiers('src/render.js')).toEqual(['./present.js']);
++});
++
+ test('test_static_checks_decimal_module_imports_nothing', () => {
+   expect(moduleSpecifiers('src/decimal.js')).toEqual([]);
+ });
+-- 
+2.43.0
+

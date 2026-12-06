@@ -1,0 +1,248 @@
+From a21a96ead0f17353974994320dcf36e808aecd01 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 1 Dec 2026 00:59:46 +0100
+Subject: [PATCH] FXL-56: Add order facts and status request events
+
+---
+ src/facts.js             | 16 +++++++--
+ src/readers/delimited.js |  3 +-
+ src/timeline.js          |  2 +-
+ test/delimited.test.js   | 21 ++++++++++-
+ test/facts.test.js       | 77 +++++++++++++++++++++++++++++++++++++---
+ test/timeline.test.js    | 11 ++++++
+ 6 files changed, 120 insertions(+), 10 deletions(-)
+
+diff --git a/src/facts.js b/src/facts.js
+index cbd72d8..a30f835 100644
+--- a/src/facts.js
++++ b/src/facts.js
+@@ -2,7 +2,7 @@ import { executionKind } from './execution.js';
+ 
+ const orderIdTags = [11, 37, 41];
+ const requestKinds = new Map([
+-  ['D', 'new'], ['F', 'cancelRequest'], ['G', 'replaceRequest'], ['9', 'cancelReject'],
++  ['D', 'new'], ['F', 'cancelRequest'], ['G', 'replaceRequest'], ['9', 'cancelReject'], ['H', 'statusRequest'],
+ ]);
+ const reportKinds = new Map([
+   ['Fill', 'fill'], ['TradeCancel', 'tradeCancel'], ['TradeCorrect', 'tradeCorrect'],
+@@ -13,6 +13,13 @@ const sides = new Map([
+   ['1', 'buy'], ['2', 'sell'], ['3', 'buy'], ['4', 'sell'], ['5', 'sell'], ['6', 'sell'],
+ ]);
+ 
++const orderStates = new Map([
++  ['0', 'new'], ['1', 'partiallyFilled'], ['2', 'filled'], ['3', 'doneForDay'], ['4', 'cancelled'],
++  ['5', 'replaced'], ['6', 'pendingCancel'], ['7', 'stopped'], ['8', 'rejected'], ['9', 'suspended'],
++  ['A', 'pendingNew'], ['B', 'calculated'], ['C', 'expired'], ['D', 'acceptedForBidding'], ['E', 'pendingReplace'],
++]);
++const timeInForce = new Map([['3', 'ioc'], ['4', 'fok']]);
++
+ /** Project the reader-neutral facts of a decoded FIX message without mutating it. */
+ export function facts(message) {
+   const first = new Map();
+@@ -42,7 +49,8 @@ export function facts(message) {
+   const report = type === '8';
+   // Logon, Heartbeat and Reject never describe an order, even if they carry identifiers.
+   const sessionOnly = type === 'A' || type === '0' || type === '3';
+-  if (sessionOnly || (type !== 'D' && !report && !orderIdTags.some(tag => first.has(tag)))) {
++  const orderWithoutIds = report || type === 'D' || type === 'H';
++  if (sessionOnly || (!orderWithoutIds && !orderIdTags.some(tag => first.has(tag)))) {
+     return { head, order: null, filterValues, fields };
+   }
+ 
+@@ -57,7 +65,9 @@ export function facts(message) {
+     execId: value(17), execRefId: value(19), symbol: value(55), side: sides.get(value(54)) ?? null,
+     orderQty: value(38), price: value(44), lastQty: value(32), lastPx: value(31),
+     cumQty: value(14), leavesQty: value(151), avgPx: value(6), account,
+-    shown: { side: shown(54), type: shown(40), status: shown(39) },
++    state: orderStates.get(value(39)) ?? null, tif: timeInForce.get(value(59)) ?? null,
++    statusReqId: value(790), text: value(58),
++    shown: { side: shown(54), type: shown(40), status: shown(39), rejReason: shown(103) },
+     counts: message.supported === true && (message.repeats === null || message.repeats === undefined),
+   };
+   return { head, order, filterValues, fields };
+diff --git a/src/readers/delimited.js b/src/readers/delimited.js
+index f747aff..a31192c 100644
+--- a/src/readers/delimited.js
++++ b/src/readers/delimited.js
+@@ -125,7 +125,8 @@ function record(number, values, { names, keys, columns }, filters) {
+   const order = event || orderIds.some(key => fact(key) !== null) ? {
+     ...Object.fromEntries(rawOrderFacts.map(key => [key, fact(key)])),
+     kind, report, counts: true, side: sides.get(word(rawSide)) ?? null,
+-    shown: { side: rawSide, type: null, status: report ? label : null },
++    state: null, tif: null, statusReqId: null, text: null,
++    shown: { side: rawSide, type: null, status: report ? label : null, rejReason: null },
+   } : null;
+   return {
+     number, label: label ?? 'Row',
+diff --git a/src/timeline.js b/src/timeline.js
+index f2d4de2..3655754 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -9,7 +9,7 @@ const SESSION_NAMES = {
+ };
+ 
+ const ORDER_NAMES = {
+-  D: 'NewOrder', F: 'CancelRequest', G: 'ReplaceRequest', 9: 'CancelReject',
++  D: 'NewOrder', F: 'CancelRequest', G: 'ReplaceRequest', 9: 'CancelReject', H: 'OrderStatusRequest',
+ };
+ 
+ function integer(value) {
+diff --git a/test/delimited.test.js b/test/delimited.test.js
+index 8cd914c..320f6a9 100644
+--- a/test/delimited.test.js
++++ b/test/delimited.test.js
+@@ -112,7 +112,8 @@ test('test_delimited_read_fact_columns_preserves_strings_and_nulls', () => {
+     kind: 'fill', report: true, counts: true, symbol: ' ABC ', side: 'buy', clOrdId: '0007', origClOrdId: null,
+     orderId: 'NONE', execId: '0002', execRefId: ' 0001 ', orderQty: '001.00', price: '03.500', lastQty: '2.0',
+     lastPx: '03.5', cumQty: '002', leavesQty: '0.0', avgPx: '3.500', account: ' A ', client: 'Desk', executor: 'V',
+-    shown: { side: 'b', type: null, status: 'fill' },
++    state: null, tif: null, statusReqId: null, text: null,
++    shown: { side: 'b', type: null, status: 'fill', rejReason: null },
+   });
+   expect(record.head.time).toBe('001');
+   expect(records(exportText)[0].order).toMatchObject({ orderId: null, execId: null, account: null, orderQty: null });
+@@ -343,3 +344,21 @@ test('test_delimited_page_malformed_row_renders_between_valid_cards', async () =
+   expect(cards[1].querySelector('.error-text').textContent).toBe('Row 2: 2 values where the header has 3');
+   expect(cards[2].querySelector('button.order-link')?.textContent).toBe('C2');
+ });
++
++test('test_delimited_read_order_rows_expose_null_fix_only_facts', () => {
++  const columns = 'Symbol,Side,Event,ClOrdId,OrderId,OrigClOrdId,OrdStatus,TimeInForce,OrdStatusReqID,Text,OrdRejReason';
++  const cases = [
++    ['new', '', '', '', 'new', false], ['cancel request', '', '', '', 'cancelRequest', false],
++    ['replace request', '', '', '', 'replaceRequest', false], ['fill', '', '', '', 'fill', true],
++    ['rejected', '', '', '', 'other', true], ['', 'C1', '', '', 'other', false],
++    ['', '', 'O1', '', 'other', false], ['', '', '', 'C0', 'other', false],
++    ['statusRequest', 'C1', '', '', 'other', false],
++  ];
++  const rows = cases.map(([label, client, order, original]) => `ABC,b,${label},${client},${order},${original},2,3,Q1,note,99`);
++  expect(records([columns, ...rows].join('\n')).map(({ order }) => order)).toEqual(cases.map(
++    ([, , , , kind, report]) => expect.objectContaining({
++      kind, report, state: null, tif: null, statusReqId: null, text: null,
++      shown: expect.objectContaining({ rejReason: null }),
++    }),
++  ));
++});
+diff --git a/test/facts.test.js b/test/facts.test.js
+index ec3ba4c..45a7794 100644
+--- a/test/facts.test.js
++++ b/test/facts.test.js
+@@ -35,7 +35,8 @@ test('test_facts_new_order_projects_full_order_shape', () => {
+     kind: 'new', report: false, client: 'CLI', executor: 'BRK', clOrdId: 'C1', origClOrdId: null,
+     orderId: null, execId: null, execRefId: null, symbol: 'VOD.L', side: 'buy', orderQty: '100',
+     price: '101.50', lastQty: null, lastPx: null, cumQty: null, leavesQty: null, avgPx: null,
+-    account: 'ACC1', shown: { side: 'Buy', type: null, status: null }, counts: true,
++    account: 'ACC1', state: null, tif: null, statusReqId: null, text: null,
++    shown: { side: 'Buy', type: null, status: null, rejReason: null }, counts: true,
+   });
+ });
+ 
+@@ -45,11 +46,11 @@ test('test_facts_order_side_and_banner_labels_use_decoded_values', () => {
+   }
+   expect(order([[35, 'D']])).toMatchObject({ side: null, shown: { side: null, type: null, status: null } });
+   expect(order([[35, 'D'], [54, '1'], [40, '2'], [39, '0'], [54, '2'], [40, '1'], [39, '2']]).shown)
+-    .toEqual({ side: 'Buy', type: 'Limit', status: 'New' });
++    .toEqual({ side: 'Buy', type: 'Limit', status: 'New', rejReason: null });
+   expect(order([[35, 'D'], [54, '?'], [40, '?'], [39, '?']]).shown)
+-    .toEqual({ side: '?', type: '?', status: '?' });
++    .toEqual({ side: '?', type: '?', status: '?', rejReason: null });
+   expect(order([[35, 'D'], [54, '1'], [40, '2'], [39, '0']], 'FIX.4.1').shown)
+-    .toEqual({ side: '1', type: '2', status: '0' });
++    .toEqual({ side: '1', type: '2', status: '0', rejReason: null });
+ });
+ 
+ test('test_facts_execution_report_reverses_parties_and_preserves_figures', () => {
+@@ -136,3 +137,71 @@ test('test_facts_fields_link_only_order_identifiers', () => {
+   expect(input).toEqual(snapshot);
+   expect(facts({ ...input, fields }).fields).toEqual(fields);
+ });
++
++test('test_facts_execution_report_ord_status_maps_exact_state_codes', () => {
++  const states = [
++    ['0', 'new'], ['1', 'partiallyFilled'], ['2', 'filled'], ['3', 'doneForDay'], ['4', 'cancelled'],
++    ['5', 'replaced'], ['6', 'pendingCancel'], ['7', 'stopped'], ['8', 'rejected'], ['9', 'suspended'],
++    ['A', 'pendingNew'], ['B', 'calculated'], ['C', 'expired'], ['D', 'acceptedForBidding'], ['E', 'pendingReplace'],
++    ['Z', null], ['10', null], ['a', null], ['', null],
++  ];
++  for (const version of ['FIX.4.4', 'FIX.4.2']) {
++    for (const [code, state] of states) {
++      expect(order([[35, '8'], [39, code]], version).state, `${version} 39=${code}`).toBe(state);
++    }
++    expect(order([[35, '8']], version).state).toBeNull();
++    expect(order([[35, '8'], [39, 'Z'], [39, '2']], version).state).toBeNull();
++  }
++});
++
++test('test_facts_new_orders_and_reports_time_in_force_maps_only_ioc_and_fok', () => {
++  for (const type of ['D', '8']) {
++    for (const [code, tif] of [['3', 'ioc'], ['4', 'fok'], ['0', null], ['1', null], ['6', null], ['34', null]]) {
++      expect(order([[35, type], [59, code]]).tif, `35=${type} 59=${code}`).toBe(tif);
++    }
++    expect(order([[35, type]]).tif).toBeNull();
++    expect(order([[35, type], [59, '3'], [59, '4']]).tif).toBe('ioc');
++  }
++});
++
++test('test_facts_status_request_id_and_text_preserve_first_raw_strings', () => {
++  expect(order([[35, '8'], [790, '  query  1 '], [58, ' note with spaces  '], [790, 'later'], [58, 'later']]))
++    .toMatchObject({ statusReqId: '  query  1 ', text: ' note with spaces  ' });
++  expect(order([[35, '8'], [790, ''], [58, ''], [790, 'later'], [58, 'later']]))
++    .toMatchObject({ statusReqId: '', text: '' });
++  expect(order([[35, '8'], [58, 'note']])).toMatchObject({ statusReqId: null, text: 'note' });
++  expect(order([[35, '8'], [790, 'query']])).toMatchObject({ statusReqId: 'query', text: null });
++});
++
++test('test_facts_order_reject_reason_uses_message_dictionary_or_raw_value', () => {
++  for (const [version, code, reason] of [
++    ['FIX.4.4', '1', 'UnknownSymbol'], ['FIX.4.4', '99', 'Other'], ['FIX.4.4', '77', '77'],
++    ['FIX.4.2', '99', '99'], ['FIX.4.2', '3', 'OrderExceedsLimit'],
++  ]) {
++    expect(order([[35, '8'], [103, code], [103, '0']], version).shown.rejReason, `${version} 103=${code}`).toBe(reason);
++  }
++  expect(order([[35, '8']]).shown.rejReason).toBeNull();
++});
++
++test('test_facts_order_status_request_is_client_order_without_order_ids', () => {
++  const head = [[35, 'H'], [49, 'CLI'], [56, 'BRK']];
++  const parties = { kind: 'statusRequest', report: false, client: 'CLI', executor: 'BRK' };
++  const noIds = { clOrdId: null, orderId: null, origClOrdId: null };
++  for (const version of ['FIX.4.4', 'FIX.4.2']) {
++    expect(order([...head, [11, 'C1'], [37, 'O1'], [41, 'C0']], version))
++      .toMatchObject({ ...parties, clOrdId: 'C1', orderId: 'O1', origClOrdId: 'C0' });
++    expect(order([...head, [790, 'Q1']], version)).toMatchObject({ ...parties, ...noIds, statusReqId: 'Q1' });
++    expect(order(head, version)).toMatchObject({ ...parties, ...noIds, statusReqId: null });
++  }
++  for (const type of ['A', '0', '3']) expect(order([[35, type], [790, 'Q1'], [11, 'C1']])).toBeNull();
++  expect(order([[35, 'B'], [790, 'Q1']])).toBeNull();
++});
++
++test('test_facts_order_status_reports_keep_status_kind_with_ord_status_state', () => {
++  for (const [version, exec, code, state] of [
++    ['FIX.4.4', [150, 'I'], '1', 'partiallyFilled'], ['FIX.4.2', [20, '3'], '4', 'cancelled'],
++  ]) {
++    expect(order([[35, '8'], [49, 'BRK'], [56, 'CLI'], exec, [39, code]], version))
++      .toMatchObject({ kind: 'status', report: true, client: 'CLI', executor: 'BRK', state });
++  }
++});
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index 9c80b74..0125a75 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -1182,3 +1182,14 @@ test("test_timeline_reject_refnumber_is_an_own_key_only_on_reject_events", () =>
+     [5, "SessionReject"], [6, "BusinessReject"]
+   ]);
+ });
++
++test("test_timeline_order_status_requests_emit_order_events_with_identifiers", () => {
++  const request = ["H", 1, [[11, "C1"], [37, "O1"], [41, "C0"], [11, "C2"], [37, "O2"], [41, "C3"]], "FIX.4.2"];
++  const events = timeline(messages([request, ["0", 2], ["H", 3, [[790, "Q1"]], "FIX.4.4"], request]));
++  expect(events.filter(e => [1, 3, 4].includes(e.number))
++    .map(e => [e.number, e.kind, e.name, e.clOrdId, e.orderId, e.origClOrdId, e.repeats])).toEqual([
++    [1, "order", "OrderStatusRequest", "C1", "O1", "C0", null],
++    [3, "order", "OrderStatusRequest", null, null, null, null],
++    [4, "order", "OrderStatusRequest", "C1", "O1", "C0", 1],
++  ]);
++});
+-- 
+2.43.0
+

@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-31",
+  "action": "release",
+  "repo": "recon-desk",
+  "key": "RCD-6",
+  "reason": "The hold of D-20261201-30 was a pause for the Codex sign-in. Ubay Gonzalez signed in once in the root Hermes profile on 2026-12-01 and the planner and implementer both read that sign-in (credential id 452d8b). A test call in each profile then showed the sign-in valid but the account's Codex usage limit spent: 'Codex provider quota exhausted (429); retry after 129904s. Credentials are still valid.', which is about 36 hours, to roughly 2026-12-03 09:00 +0100. Codex cannot serve a ticket before then whatever is configured. RCD-1 to RCD-5 passed their gates and reviews on the same fallbacks, so the queue goes on rather than standing idle for a day and a half; the profiles are unchanged and pick Codex up again by themselves when the limit resets."
+}

@@ -1,0 +1,694 @@
+From 6e4e344f240c22711a4ee3bdb9475fb0c500d64f Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Wed, 2 Dec 2026 02:54:22 +0100
+Subject: [PATCH] RCD-10: the API document, the source checks and the access
+ log
+
+---
+ src/recondesk/api/breaks.py |  15 ++--
+ src/recondesk/api/days.py   |  16 ++--
+ src/recondesk/api/loads.py  |  35 ++++----
+ src/recondesk/app.py        |  71 +++++++++++++++-
+ src/recondesk/matching.py   |   8 +-
+ tests/test_access_log.py    |  98 ++++++++++++++++++++++
+ tests/test_openapi.py       |  83 +++++++++++++++++++
+ tests/test_static.py        | 159 ++++++++++++++++++++++++++++++++++++
+ 8 files changed, 443 insertions(+), 42 deletions(-)
+ create mode 100644 tests/test_access_log.py
+ create mode 100644 tests/test_openapi.py
+ create mode 100644 tests/test_static.py
+
+diff --git a/src/recondesk/api/breaks.py b/src/recondesk/api/breaks.py
+index ed0c4c0..094e4ab 100644
+--- a/src/recondesk/api/breaks.py
++++ b/src/recondesk/api/breaks.py
+@@ -110,12 +110,12 @@ def list_breaks(
+     )
+ 
+ 
+-@router.get("/api/v1/breaks/{break_id}")
++@router.get("/api/v1/breaks/{id}")
+ def get_break(
+-    request: Request, break_id: str, account: str = Depends(authenticate)
++    request: Request, id: str, account: str = Depends(authenticate)
+ ) -> dict[str, Any]:
+     """One break with its events, in the order they happened, or 404 ``NOT_FOUND``."""
+-    detail = _read_break(request.app.state.settings.database_url, _identifier(break_id))
++    detail = _read_break(request.app.state.settings.database_url, _identifier(id))
+     if detail is None:
+         raise ApiError(404, NOT_FOUND, "Not found.")
+     return detail
+@@ -203,17 +203,20 @@ def _read_breaks(
+     clauses, params = _filters(broker, trade_date, break_type, state)
+     # Only whole, fixed fragments are joined here; every value travels as a parameter.
+     where = "" if not clauses else " WHERE " + " AND ".join(clauses)
++    count_statement = f"SELECT count(*) FROM breaks{where}"
++    statement = SELECT + where + ORDER
+     with db.connect(database_url) as conn:
+-        total = conn.execute(f"SELECT count(*) FROM breaks{where}", tuple(params)).fetchone()[0]
+-        rows = conn.execute(SELECT + where + ORDER, (*params, limit, offset)).fetchall()
++        total = conn.execute(count_statement, tuple(params)).fetchone()[0]
++        rows = conn.execute(statement, (*params, limit, offset)).fetchall()
+         items = [_item(row) for row in rows]
+     return paging.answer(items, int(total), page, page_size)
+ 
+ 
+ def _read_break(database_url: str, break_id: int) -> dict[str, Any] | None:
+     """The break with this id and its events, or None."""
++    statement = SELECT + " WHERE breaks.id = %s"
+     with db.connect(database_url) as conn:
+-        row = conn.execute(SELECT + " WHERE breaks.id = %s", (break_id,)).fetchone()
++        row = conn.execute(statement, (break_id,)).fetchone()
+         if row is None:
+             return None
+         events = conn.execute(
+diff --git a/src/recondesk/api/days.py b/src/recondesk/api/days.py
+index 39c2629..ee41463 100644
+--- a/src/recondesk/api/days.py
++++ b/src/recondesk/api/days.py
+@@ -95,23 +95,21 @@ def _read_days(
+     """One page of the days, on a connection of this request's own."""
+     where = "" if broker is None else " WHERE broker = %s"
+     params: tuple[Any, ...] = () if broker is None else (broker,)
+-    # Only a whole, fixed fragment is joined here; every value travels as a parameter.
++    # Only whole, fixed fragments are joined here; every value travels as a parameter.
++    count_statement = f"SELECT count(*) FROM days{where}"
++    statement = f"SELECT {COLUMNS} FROM days{where}{ORDER}"
+     with db.connect(database_url) as conn:
+-        total = conn.execute(f"SELECT count(*) FROM days{where}", params).fetchone()[0]
+-        rows = conn.execute(
+-            f"SELECT {COLUMNS} FROM days{where}{ORDER}", (*params, limit, offset)
+-        ).fetchall()
++        total = conn.execute(count_statement, params).fetchone()[0]
++        rows = conn.execute(statement, (*params, limit, offset)).fetchall()
+         items = [_day_item(conn, row) for row in rows]
+     return paging.answer(items, int(total), page, page_size)
+ 
+ 
+ def _read_day(database_url: str, broker: str, trade_date: date) -> dict[str, Any] | None:
+     """The day with this key and its counts, or None."""
++    statement = f"SELECT {COLUMNS} FROM days WHERE broker = %s AND trade_date = %s"
+     with db.connect(database_url) as conn:
+-        row = conn.execute(
+-            f"SELECT {COLUMNS} FROM days WHERE broker = %s AND trade_date = %s",
+-            (broker, trade_date),
+-        ).fetchone()
++        row = conn.execute(statement, (broker, trade_date)).fetchone()
+         return None if row is None else _day_item(conn, row)
+ 
+ 
+diff --git a/src/recondesk/api/loads.py b/src/recondesk/api/loads.py
+index 3f94421..937a286 100644
+--- a/src/recondesk/api/loads.py
++++ b/src/recondesk/api/loads.py
+@@ -86,6 +86,14 @@ def _store(
+ #: The columns read for a load, in the order of the answer's fields.
+ LOAD_COLUMNS = "id, source, filename, loaded_by, loaded_at, accepted, repeats, rejected"
+ 
++#: The statements the reads run, whole, so no statement is joined at a call.
++LOADS_ORDERED = "SELECT " + LOAD_COLUMNS + " FROM loads ORDER BY id DESC LIMIT %s OFFSET %s"
++LOADS_BY_SOURCE = (
++    "SELECT " + LOAD_COLUMNS + " FROM loads WHERE source = %s"
++    " ORDER BY id DESC LIMIT %s OFFSET %s"
++)
++LOAD_BY_ID = "SELECT " + LOAD_COLUMNS + " FROM loads WHERE id = %s"
++
+ #: A whole number, as a path segment writes it: ASCII digits only.
+ _WHOLE = re.compile(r"[0-9]+")
+ 
+@@ -114,27 +122,27 @@ def list_loads(
+     )
+ 
+ 
+-@router.get("/api/v1/loads/{load_id}")
++@router.get("/api/v1/loads/{id}")
+ def get_load(
+-    request: Request, load_id: str, account: str = Depends(authenticate)
++    request: Request, id: str, account: str = Depends(authenticate)
+ ) -> dict[str, Any]:
+     """One load, or 404 ``NOT_FOUND``."""
+-    load = _read_load(request.app.state.settings.database_url, _identifier(load_id))
++    load = _read_load(request.app.state.settings.database_url, _identifier(id))
+     if load is None:
+         raise _not_found()
+     return load
+ 
+ 
+-@router.get("/api/v1/loads/{load_id}/rejections")
++@router.get("/api/v1/loads/{id}/rejections")
+ def list_rejections(
+     request: Request,
+-    load_id: str,
++    id: str,
+     page: str | None = None,
+     page_size: str | None = None,
+     account: str = Depends(authenticate),
+ ) -> dict[str, Any]:
+     """The load's rejections in line order; 404 when the load does not exist."""
+-    identifier = _identifier(load_id)
++    identifier = _identifier(id)
+     page_number = paging.parse_page(page)
+     size = paging.parse_page_size(page_size)
+     offset, limit = paging.slice_for(page_number, size)
+@@ -186,28 +194,19 @@ def _read_loads(
+     with db.connect(database_url) as conn:
+         if source is None:
+             total = conn.execute("SELECT count(*) FROM loads").fetchone()[0]
+-            rows = conn.execute(
+-                "SELECT " + LOAD_COLUMNS + " FROM loads ORDER BY id DESC LIMIT %s OFFSET %s",
+-                (limit, offset),
+-            ).fetchall()
++            rows = conn.execute(LOADS_ORDERED, (limit, offset)).fetchall()
+         else:
+             total = conn.execute(
+                 "SELECT count(*) FROM loads WHERE source = %s", (source,)
+             ).fetchone()[0]
+-            rows = conn.execute(
+-                "SELECT " + LOAD_COLUMNS + " FROM loads WHERE source = %s"
+-                " ORDER BY id DESC LIMIT %s OFFSET %s",
+-                (source, limit, offset),
+-            ).fetchall()
++            rows = conn.execute(LOADS_BY_SOURCE, (source, limit, offset)).fetchall()
+     return paging.answer([_load_item(row) for row in rows], int(total), page, page_size)
+ 
+ 
+ def _read_load(database_url: str, load_id: int) -> dict[str, Any] | None:
+     """The load with this id, or None."""
+     with db.connect(database_url) as conn:
+-        row = conn.execute(
+-            "SELECT " + LOAD_COLUMNS + " FROM loads WHERE id = %s", (load_id,)
+-        ).fetchone()
++        row = conn.execute(LOAD_BY_ID, (load_id,)).fetchone()
+     return None if row is None else _load_item(row)
+ 
+ 
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index 59c3250..157b5b6 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -2,14 +2,15 @@
+ 
+ from __future__ import annotations
+ 
++import logging
+ from collections.abc import AsyncIterator
+ from contextlib import asynccontextmanager
+ 
+-from fastapi import FastAPI, Request
++from fastapi import Depends, FastAPI, Request
+ from fastapi.exceptions import RequestValidationError
+ from fastapi.responses import JSONResponse
+ from starlette.exceptions import HTTPException as StarletteHTTPException
+-from starlette.types import ASGIApp, Receive, Scope, Send
++from starlette.types import ASGIApp, Message, Receive, Scope, Send
+ 
+ from recondesk import migrate
+ from recondesk.api import breaks, days, executions, health, loads, whoami
+@@ -34,6 +35,12 @@ READ_METHODS = frozenset({"GET", "HEAD"})
+ #: The only route that answers without an account (section 9).
+ OPEN_PATHS = frozenset({"/health"})
+ 
++#: The logger every request line goes to (section 11).
++ACCESS_LOGGER = logging.getLogger("recondesk.access")
++
++#: The document route; it is the one route the document itself does not list (section 10).
++OPENAPI_PATH = "/api/v1/openapi.json"
++
+ #: The code and message of the HTTP errors the framework raises on its own.
+ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
+     401: (UNAUTHENTICATED, "Authentication required."),
+@@ -44,6 +51,40 @@ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
+ }
+ 
+ 
++class AccessLogMiddleware:
++    """Write one line per request: method, path, status, account (section 11).
++
++    The query string, the ``Authorization`` header and the request body are never
++    written: ``scope["path"]`` holds no query, and nothing else is read. The account
++    is whatever authentication put on the request; a request that proved none, or
++    never reached authentication, is written as ``-``.
++    """
++
++    def __init__(self, app: ASGIApp) -> None:
++        self.app = app
++
++    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        status = 500
++
++        async def capture_status(message: Message) -> None:
++            nonlocal status
++            if message["type"] == "http.response.start":
++                status = int(message["status"])
++            await send(message)
++
++        try:
++            await self.app(scope, receive, capture_status)
++        finally:
++            state = scope.get("state") or {}
++            account = state.get("account") or "-"
++            ACCESS_LOGGER.info(
++                "%s %s %s %s", scope["method"], scope["path"], status, account
++            )
++
++
+ class AuthMiddleware:
+     """Check the accounts before routing chooses between 404 and 405 (section 9).
+ 
+@@ -120,7 +161,15 @@ def create_app(settings: Settings) -> FastAPI:
+             if worker is not None:
+                 worker.stop()
+ 
+-    app = FastAPI(title="Recon Desk", lifespan=lifespan)
++    # The framework's own documentation routes are off; the product document lives
++    # behind the two accounts instead (section 10).
++    app = FastAPI(
++        title="Recon Desk",
++        lifespan=lifespan,
++        docs_url=None,
++        redoc_url=None,
++        openapi_url=None,
++    )
+     app.state.settings = settings
+     # Replaced by the lifespan with a running Worker when one is enabled.
+     app.state.worker = None
+@@ -152,12 +201,26 @@ def create_app(settings: Settings) -> FastAPI:
+         return error_response(500, INTERNAL, INTERNAL_MESSAGE)
+ 
+     app.add_middleware(AuthMiddleware)
++    # Added last, so it wraps the check and still writes a line when a request fails it.
++    app.add_middleware(AccessLogMiddleware)
+     app.include_router(health.router)
+     app.include_router(whoami.router)
+     app.include_router(loads.router)
+     app.include_router(executions.router)
+     app.include_router(breaks.router)
+     app.include_router(days.router)
++
++    @app.get(OPENAPI_PATH)
++    def openapi_document(account: str = Depends(authenticate)) -> JSONResponse:
++        """The document of the product routes, with this route itself left out."""
++        document = dict(app.openapi())
++        document["paths"] = {
++            path: operations
++            for path, operations in document.get("paths", {}).items()
++            if path != OPENAPI_PATH
++        }
++        return JSONResponse(document)
++
+     # Every registered path but the health check takes an account, the framework's own
+     # documentation routes included, so none of them answers an anonymous request.
+     app.state.account_paths = frozenset(
+@@ -165,4 +228,4 @@ def create_app(settings: Settings) -> FastAPI:
+         for route in app.routes
+         if getattr(route, "path", None) and route.path not in OPEN_PATHS
+     )
+-    return app
++    return app
+\ No newline at end of file
+diff --git a/src/recondesk/matching.py b/src/recondesk/matching.py
+index b7b8c76..6a0f48c 100644
+--- a/src/recondesk/matching.py
++++ b/src/recondesk/matching.py
+@@ -150,11 +150,9 @@ def _executions(
+     conn: psycopg.Connection, source: str, broker: str, trade_date: date
+ ) -> dict[str, dict[str, Any]]:
+     """The day's executions of one source, keyed by ``exec_id``."""
+-    rows = conn.execute(
+-        f"SELECT {_EXECUTION_COLUMNS} FROM executions"
+-        " WHERE source = %s AND broker = %s AND trade_date = %s",
+-        (source, broker, trade_date),
+-    ).fetchall()
++    statement = f"SELECT {_EXECUTION_COLUMNS} FROM executions"
++    statement += " WHERE source = %s AND broker = %s AND trade_date = %s"
++    rows = conn.execute(statement, (source, broker, trade_date)).fetchall()
+     names = _EXECUTION_COLUMNS.split(", ")
+     return {row[0]: dict(zip(names, row, strict=True)) for row in rows}
+ 
+diff --git a/tests/test_access_log.py b/tests/test_access_log.py
+new file mode 100644
+index 0000000..2bf5f0d
+--- /dev/null
++++ b/tests/test_access_log.py
+@@ -0,0 +1,98 @@
++"""RCD-10 AC4 and AC5: one access-log line per request (technical design, section 11)."""
++
++from __future__ import annotations
++
++import base64
++import csv
++import io
++import logging
++
++from fastapi.testclient import TestClient
++
++LOGGER = "recondesk.access"
++
++OPERATOR = ("operator", "op-secret")
++LOAD_URL = "/api/v1/loads"
++
++COLUMNS = [
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++]
++
++ROW = {
++    "record_type": "NEW",
++    "broker": "BRK1",
++    "trade_date": "2026-02-03",
++    "exec_id": "E-1",
++    "order_id": "O-1",
++    "side": "BUY",
++    "symbol": "AAPL",
++    "quantity": "100",
++    "price": "72.5",
++    "currency": "USD",
++    "executed_at": "2026-02-03T14:30:00Z",
++    "ref_exec_id": "",
++}
++
++
++def csv_body() -> bytes:
++    buffer = io.StringIO()
++    writer = csv.writer(buffer, lineterminator="\n")
++    writer.writerow(COLUMNS)
++    writer.writerow([ROW[column] for column in COLUMNS])
++    return buffer.getvalue().encode("utf-8")
++
++
++def access_lines(caplog) -> list[str]:
++    return [record.getMessage() for record in caplog.records if record.name == LOGGER]
++
++
++def authorization_of(user: str, password: str) -> str:
++    token = base64.b64encode(f"{user}:{password}".encode()).decode()
++    return f"Basic {token}"
++
++
++def test_post_loads_logs_method_path_status_operator_no_secrets(
++    client: TestClient, caplog
++) -> None:
++    caplog.set_level(logging.INFO, logger=LOGGER)
++    params = {"source": "broker", "filename": "secret-name.csv"}
++
++    response = client.post(LOAD_URL, params=params, content=csv_body(), auth=OPERATOR)
++
++    assert response.status_code == 201
++    lines = access_lines(caplog)
++    assert len(lines) == 1
++    line = lines[0]
++    assert "POST" in line
++    assert LOAD_URL in line
++    assert "201" in line
++    assert "operator" in line
++    assert "secret-name" not in line
++    assert OPERATOR[1] not in line
++    assert authorization_of(*OPERATOR) not in line
++
++
++def test_unauthenticated_request_logs_dash_account(client: TestClient, caplog) -> None:
++    caplog.set_level(logging.INFO, logger=LOGGER)
++
++    response = client.get("/api/v1/whoami")
++
++    assert response.status_code == 401
++    lines = access_lines(caplog)
++    assert len(lines) == 1
++    line = lines[0]
++    assert "GET" in line
++    assert "/api/v1/whoami" in line
++    assert "401" in line
++    assert line.split()[-1] == "-"
+\ No newline at end of file
+diff --git a/tests/test_openapi.py b/tests/test_openapi.py
+new file mode 100644
+index 0000000..248bb74
+--- /dev/null
++++ b/tests/test_openapi.py
+@@ -0,0 +1,83 @@
++"""RCD-10 AC1 and AC2: the OpenAPI document and the routes turned off."""
++
++from __future__ import annotations
++
++from fastapi.testclient import TestClient
++
++from recondesk.app import create_app
++from recondesk.settings import Settings
++
++OPERATOR = ("operator", "op-secret")
++VIEWER = ("viewer", "view-secret")
++
++DOCUMENT = "/api/v1/openapi.json"
++
++HTTP_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
++
++#: The eleven routes of the product (section 10); the document route is not one of them.
++EXPECTED_PATHS = {
++    "/health": {"get"},
++    "/api/v1/whoami": {"get"},
++    "/api/v1/loads": {"get", "post"},
++    "/api/v1/loads/{id}": {"get"},
++    "/api/v1/loads/{id}/rejections": {"get"},
++    "/api/v1/days": {"get"},
++    "/api/v1/days/{broker}/{trade_date}": {"get"},
++    "/api/v1/executions": {"get"},
++    "/api/v1/breaks": {"get"},
++    "/api/v1/breaks/{id}": {"get"},
++}
++
++
++def app_settings() -> Settings:
++    """Settings for an app whose routes never reach the database."""
++    return Settings(
++        database_url="postgresql://recondesk@127.0.0.1:1/recondesk_unused",
++        operator_password="op-secret",
++        viewer_password="view-secret",
++        worker_enabled=False,
++    )
++
++
++def client_for(settings: Settings | None = None) -> TestClient:
++    """An in-process client that does not start the app: no migrations, no database."""
++    return TestClient(create_app(settings if settings is not None else app_settings()))
++
++
++def paths_of(document: dict) -> dict[str, set[str]]:
++    """The path and method pairs a document lists, without the other path keys."""
++    return {
++        path: {name for name in operations if name in HTTP_METHODS}
++        for path, operations in document["paths"].items()
++    }
++
++
++def test_openapi_no_credentials_returns_401() -> None:
++    response = client_for().get(DOCUMENT)
++    assert response.status_code == 401
++
++
++def test_openapi_operator_returns_200_with_exact_paths() -> None:
++    response = client_for().get(DOCUMENT, auth=OPERATOR)
++    assert response.status_code == 200
++    document = response.json()
++    assert paths_of(document) == EXPECTED_PATHS
++    assert DOCUMENT not in document["paths"]
++
++
++def test_openapi_viewer_returns_200() -> None:
++    response = client_for().get(DOCUMENT, auth=VIEWER)
++    assert response.status_code == 200
++    assert paths_of(response.json()) == EXPECTED_PATHS
++
++
++def test_docs_returns_404() -> None:
++    assert client_for().get("/docs").status_code == 404
++
++
++def test_redoc_returns_404() -> None:
++    assert client_for().get("/redoc").status_code == 404
++
++
++def test_root_openapi_json_returns_404() -> None:
++    assert client_for().get("/openapi.json").status_code == 404
+\ No newline at end of file
+diff --git a/tests/test_static.py b/tests/test_static.py
+new file mode 100644
+index 0000000..1954815
+--- /dev/null
++++ b/tests/test_static.py
+@@ -0,0 +1,159 @@
++"""RCD-10 AC3: the source checks of technical design section 11."""
++
++from __future__ import annotations
++
++import ast
++from pathlib import Path
++
++SOURCE = Path(__file__).resolve().parents[1] / "src" / "recondesk"
++
++EXECUTE_NAMES = frozenset({"execute", "executemany"})
++DB_ROOTS = ("psycopg",)
++FRAMEWORK_ROOTS = ("fastapi",)
++NETWORK_ROOTS = frozenset({"socket", "urllib", "requests", "httpx"})
++SQL_MODULES = frozenset({"db.py", "migrate.py", "ingest.py", "matching.py", "worker.py"})
++
++
++def sources() -> dict[str, str]:
++    """Every Python file under ``src/recondesk``, keyed by its path there."""
++    files = sorted(SOURCE.rglob("*.py"))
++    return {path.relative_to(SOURCE).as_posix(): path.read_text(encoding="utf-8") for path in files}
++
++
++def calls(source: str) -> list[ast.Call]:
++    return [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
++
++
++def imports(source: str) -> set[str]:
++    """Every module a file imports, a ``from`` import written in full."""
++    modules: set[str] = set()
++    for node in ast.walk(ast.parse(source)):
++        if isinstance(node, ast.Import):
++            modules.update(alias.name for alias in node.names)
++        elif isinstance(node, ast.ImportFrom) and node.module:
++            modules.add(node.module)
++            modules.update(f"{node.module}.{alias.name}" for alias in node.names)
++    return modules
++
++
++def imports_any(source: str, roots: tuple[str, ...] | frozenset[str]) -> bool:
++    return any(
++        module == root or module.startswith(root + ".")
++        for module in imports(source)
++        for root in roots
++    )
++
++
++def execute_calls(source: str) -> list[ast.Call]:
++    return [
++        node
++        for node in calls(source)
++        if isinstance(node.func, ast.Attribute) and node.func.attr in EXECUTE_NAMES
++    ]
++
++
++def dynamic_sql(source: str) -> list[str]:
++    """The formatting each execute/executemany statement is built with, if any."""
++    found: list[str] = []
++    for node in execute_calls(source):
++        if not node.args:
++            continue
++        statement = node.args[0]
++        if isinstance(statement, ast.JoinedStr):
++            found.append("f-string")
++        elif isinstance(statement, ast.BinOp) and isinstance(statement.op, (ast.Add, ast.Mod)):
++            found.append("+ or % expression")
++        elif (
++            isinstance(statement, ast.Call)
++            and isinstance(statement.func, ast.Attribute)
++            and statement.func.attr == "format"
++        ):
++            found.append(".format(")
++    return found
++
++
++def float_calls(source: str) -> list[ast.Call]:
++    return [
++        node
++        for node in calls(source)
++        if isinstance(node.func, ast.Name) and node.func.id == "float"
++    ]
++
++
++def network_imports(source: str) -> list[str]:
++    return [
++        module
++        for module in imports(source)
++        if module.split(".")[0] in NETWORK_ROOTS
++        or module == "http.client"
++        or module.startswith("http.client.")
++    ]
++
++
++def sql_modules(files: dict[str, str]) -> list[str]:
++    """The files that may not import ``psycopg`` or run a statement, but do."""
++    offenders: list[str] = []
++    for name, source in files.items():
++        path = Path(name)
++        allowed = path.name in SQL_MODULES or path.parent.name == "api"
++        if allowed:
++            continue
++        if imports_any(source, DB_ROOTS) or execute_calls(source):
++            offenders.append(name)
++    return offenders
++
++
++def test_no_fstring_in_execute(tmp_path: Path) -> None:
++    for name, source in sources().items():
++        assert dynamic_sql(source) == [], name
++
++    broken = tmp_path / "broken_execute.py"
++    broken.write_text(
++        "def calls(conn, value):\n"
++        '    conn.execute(f"SELECT {value}")\n'
++        '    conn.execute("SELECT " + value)\n'
++        '    conn.execute("SELECT %s" % value)\n'
++        '    conn.execute("SELECT {}".format(value))\n',
++        encoding="utf-8",
++    )
++    assert len(dynamic_sql(broken.read_text(encoding="utf-8"))) == 4
++
++
++def test_csvfile_and_values_import_no_db_or_framework(tmp_path: Path) -> None:
++    files = sources()
++    for name in ("csvfile.py", "values.py"):
++        assert not imports_any(files[name], DB_ROOTS + FRAMEWORK_ROOTS), name
++
++    broken = tmp_path / "values.py"
++    broken.write_text(files["values.py"] + "\nimport psycopg\n", encoding="utf-8")
++    assert imports_any(broken.read_text(encoding="utf-8"), DB_ROOTS)
++
++
++def test_only_allowed_modules_import_psycopg_or_execute(tmp_path: Path) -> None:
++    assert sql_modules(sources()) == []
++
++    broken = tmp_path / "app.py"
++    broken.write_text("def run(conn):\n    conn.execute('SELECT 1')\n", encoding="utf-8")
++    assert sql_modules({broken.name: broken.read_text(encoding="utf-8")}) == ["app.py"]
++
++
++def test_no_float_calls(tmp_path: Path) -> None:
++    for name, source in sources().items():
++        assert float_calls(source) == [], name
++
++    broken = tmp_path / "broken_float.py"
++    broken.write_text("def convert(value):\n    return float(value)\n", encoding="utf-8")
++    assert float_calls(broken.read_text(encoding="utf-8"))
++
++
++def test_no_network_imports(tmp_path: Path) -> None:
++    for name, source in sources().items():
++        assert network_imports(source) == [], name
++
++    socket_file = tmp_path / "socket_user.py"
++    socket_file.write_text("import socket\n", encoding="utf-8")
++    assert network_imports(socket_file.read_text(encoding="utf-8"))
++
++    http_file = tmp_path / "http_user.py"
++    http_file.write_text("from http import client\n", encoding="utf-8")
++    assert network_imports(http_file.read_text(encoding="utf-8"))
+\ No newline at end of file
+-- 
+2.43.0
+

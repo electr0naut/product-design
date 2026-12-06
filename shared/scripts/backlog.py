@@ -29,6 +29,9 @@ STORY_MARKER_LIKE = re.compile(r"<!--\s*story\s*:", re.IGNORECASE)
 GIVEN_WHEN_THEN = re.compile(r"\bgiven\b.*\bwhen\b.*\bthen\b", re.IGNORECASE)
 
 PRIORITY_RANK = {"must": 0, "should": 1, "could": 2, "won't": 3, "wont": 3}
+MUST_SHARE_LIMIT_PERCENT = 60
+# Below this many stories a share says little, and a small first slice may be all Must.
+MUST_SHARE_MIN_STORIES = 10
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +350,19 @@ class Story:
         return story_refs(self.text("depends_on"))
 
     @property
+    def components(self) -> list[str]:
+        return self._names("components")
+
+    @property
+    def creates(self) -> list[str]:
+        return self._names("creates")
+
+    def _names(self, key: str) -> list[str]:
+        value = self.meta.get(key, [])
+        items = value if isinstance(value, list) else [value]
+        return _unique(str(item).strip() for item in items if str(item).strip())
+
+    @property
     def priority(self) -> str:
         return self.text("priority")
 
@@ -515,6 +531,11 @@ def check_backlog(
             check.warnings.append(f"{sid}: no Given/When/Then acceptance criteria.")
         if not story.has_tasks():
             check.warnings.append(f"{sid}: no tasks.")
+        if not story.components:
+            check.warnings.append(
+                f"{sid}: names no component of the technical design; if it is not software "
+                "work, take it out of the story map."
+            )
         if story.estimate in {"", "XL"}:
             reason = "is XL; split it in the PRD story map" if story.estimate else "has no estimate"
             check.warnings.append(f"{sid}: {reason}.")
@@ -525,6 +546,9 @@ def check_backlog(
                     f"{sid} ({story.priority or 'no priority'}) depends on {dep} "
                     f"({other.priority or 'no priority'}), which has a lower priority."
                 )
+
+    _check_creators(check)
+    _check_must_share(check)
 
     # PRD story map against story files.
     for sid in story_map.duplicates:
@@ -558,6 +582,54 @@ def check_backlog(
     if cycle:
         check.errors.append(f"Dependency cycle: {' -> '.join(cycle)}.")
     return check
+
+
+def _check_creators(check: Check) -> None:
+    """A story that uses what another story creates must be built after it."""
+    creators: dict[str, list[str]] = {}
+    for sid, story in check.stories.items():
+        for name in story.creates:
+            creators.setdefault(name.casefold(), []).append(sid)
+    for sid, story in check.stories.items():
+        for name in story.creates:
+            owners = creators[name.casefold()]
+            if len(owners) > 1 and owners[0] == sid:
+                check.errors.append(
+                    f"{name}: created by more than one story ({', '.join(owners)})."
+                )
+    for sid, story in check.stories.items():
+        before = _all_dependencies(check.stories, sid)
+        for name in story.components:
+            owners = creators.get(name.casefold(), [])
+            if owners and sid not in owners and not before.intersection(owners):
+                check.errors.append(
+                    f"{sid}: uses {name}, which {', '.join(owners)} creates, "
+                    "but does not depend on it."
+                )
+
+
+def _all_dependencies(stories: dict[str, Story], sid: str) -> set[str]:
+    """Every story reachable from `sid` through `depends_on`."""
+    found: set[str] = set()
+    pending = list(stories[sid].depends_on)
+    while pending:
+        dep = pending.pop()
+        if dep in found or dep not in stories:
+            continue
+        found.add(dep)
+        pending.extend(stories[dep].depends_on)
+    return found
+
+
+def _check_must_share(check: Check) -> None:
+    total = len(check.stories)
+    must = sum(1 for story in check.stories.values() if priority_rank(story.priority) == 0)
+    if total >= MUST_SHARE_MIN_STORIES and must * 100 > total * MUST_SHARE_LIMIT_PERCENT:
+        check.warnings.append(
+            f"{must} of {total} stories are Must ({round(must * 100 / total)}%); above "
+            f"{MUST_SHARE_LIMIT_PERCENT}% the priority no longer says what to cut. "
+            "Lower priorities in the PRD story map."
+        )
 
 
 def _build_order(stories: dict[str, Story]) -> tuple[list[Story], list[str]]:

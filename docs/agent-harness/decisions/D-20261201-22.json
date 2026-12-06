@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-22",
+  "action": "rerun_mutation",
+  "repo": "recon-desk",
+  "key": "RCD-1",
+  "reason": "RCD-1 landed with every gate green but no mutation result: mutmut stopped on a file it met twice (nested folders under src/). The kit with the fix (ccaf9fb9704c0c62f19ff35aa3eb2b076c97fd8c, branch j27-mutmut-nested, job J-20261201-5) is deployed: Ubay Gonzalez, 2026-12-01, 'deployed', in answer to the request to run harness-deploy on that commit. No card runs: RCD-3 has landed and RCD-4 is held by D-20261201-21. Report-only; it changes nothing on the trusted repository."
+}

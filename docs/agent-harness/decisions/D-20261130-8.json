@@ -1,0 +1,7 @@
+{
+  "id": "D-20261130-8",
+  "action": "refresh_copies",
+  "key": "FXL-48",
+  "commit": "1a1084a47d31a8b4942d2c0757d6cdb0872802ab",
+  "reason": "Step 4 of FIX Lens. Design section 29 is reworded in three places, approved by Ubay Gonzalez on 2026-11-30 ('approved', to the three readings put to him). Four hidden test files are new (acc-heartbeats, acc-session-end, acc-rejects, acc-sessions-step4-page) and two older tests are corrected for what FXL-49 and FXL-51 change (acc-sequence, acc-sessions-page); both files are in the expected table under those tickets (kit ffcaa1f, deployed by Ubay Gonzalez on 2026-11-30, 'deployed'). Checked in a throwaway container: a reference build passes 707 of 707, a second independent build 705, and 14 deliberate breaks are each caught."
+}

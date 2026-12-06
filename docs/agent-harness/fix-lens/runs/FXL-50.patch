@@ -1,0 +1,262 @@
+From ed0a2e6ea8c0a2f18e27b41b4bab666e532181ed Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 30 Nov 2026 19:33:56 +0100
+Subject: [PATCH] FXL-50 Describe FIX timeline rejects
+
+---
+ src/timeline.js       |  46 ++++++++++++-
+ test/timeline.test.js | 156 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 199 insertions(+), 3 deletions(-)
+
+diff --git a/src/timeline.js b/src/timeline.js
+index 5f4ca94..578f840 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -1,3 +1,4 @@
++import { enumName, lookup } from './dictionary.js';
+ import { executionKind } from './execution.js';
+ import { composeSessions, fieldIdentity } from './sessions.js';
+ 
+@@ -15,6 +16,39 @@ function integer(value) {
+   return !value || /\D/.test(value) ? null : BigInt(value);
+ }
+ 
++function describeReject(event, type, value, carried) {
++  const parts = [];
++  const refSeq = integer(value(45));
++  if (refSeq !== null) {
++    const reference = carried.get(refSeq);
++    if (reference) {
++      event.refNumber = reference.number;
++      parts.push(`rejects #${reference.number} (${reference.name})`);
++    } else {
++      parts.push(`rejects number ${refSeq}, which is not in this log`);
++    }
++  }
++
++  const version = value(8);
++  if (type === '3') {
++    const tag = value(371);
++    if (tag) {
++      const number = integer(tag);
++      const name = number === null ? null : lookup(version, number)?.name;
++      parts.push(name ? `tag ${tag} ${name}` : `tag ${tag}`);
++    }
++  } else {
++    const msgType = value(372);
++    if (msgType) parts.push(`message type ${msgType}`);
++  }
++  const reasonTag = type === '3' ? 373 : 380;
++  const reason = value(reasonTag);
++  if (reason) parts.push(`reason: ${enumName(version, reasonTag, reason) ?? reason}`);
++  const text = value(58);
++  if (text) parts.push(text);
++  event.detail = parts.length ? parts.join('; ') : null;
++}
++
+ // Work with inclusive runs, never with one entry per requested number.
+ function mergeRuns(runs) {
+   runs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+@@ -232,7 +266,6 @@ export function buildTimeline(messages, found) {
+           detail = `NewSeqNo ${next} is not above the expected ${expected}; the expected number does not move`;
+         }
+       }
+-      if (!carried.has(seq)) carried.set(seq, { type, number: message.number });
+     }
+ 
+     if (repeats !== null) {
+@@ -268,6 +301,10 @@ export function buildTimeline(messages, found) {
+     else if (type === '8') name = executionKind(message);
+     else if (isOrder) name = ORDER_NAMES[type];
+     else if (Object.hasOwn(SESSION_NAMES, type)) name = SESSION_NAMES[type];
++    // Store the first original carrier's own label, not a diagnostic emitted for its frame.
++    if (repeats === null && seq !== null && !stream.carried.has(seq)) {
++      stream.carried.set(seq, { type, number: message.number, name: name ?? type });
++    }
+     if (name !== null) {
+       const event = {
+         ...common, kind: isOrder ? 'order' : 'session', name,
+@@ -277,11 +314,14 @@ export function buildTimeline(messages, found) {
+         execRefId: name === 'TradeCancel' || name === 'TradeCorrect' ? value(19) : null,
+         detail, repeats,
+       };
++      const isReject = type === '3' || type === 'j';
++      if (isReject) event.refNumber = null;
+       if (repeats === null) {
+-        if (type === '2' || type === '1') {
++        if (isReject || type === '2' || type === '1') {
+           const opposite = streamFor(session, direction === 'ab' ? 'ba' : 'ab');
+           if (type === '2') queueRequest(event, integer(value(7)), integer(value(16)), value(8), opposite);
+-          else queueTestRequest(event, value(112), opposite.testRequests);
++          else if (type === '1') queueTestRequest(event, value(112), opposite.testRequests);
++          else describeReject(event, type, value, opposite.carried);
+         } else if (type === '0') {
+           answerTestRequests(event, value(112), stream.testRequests);
+         }
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index 6730bd4..0ad43c5 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -1003,3 +1003,159 @@ test("test_timeline_restart_in_new_direction_handles_unknown_expectation", () =>
+     expect(logonDetails(timeline(messages([["0", 3], reverseMessage("A", seq)])))).toEqual([expected]);
+   }
+ });
++
++
++// The BUY -> SELL stream is the first direction in these fixtures.
++const fix44 = "FIX.4.4";
++const incoming = (type, seq, fields, version = fix44) => [type, seq, fields, version, "SELL", "BUY"];
++const incomingReject = (type, fields, version = fix44) => incoming(type, 10, fields, version);
++const rejectEvents = events => events.filter(e => e.name === "SessionReject" || e.name === "BusinessReject");
++const orderAtFour = [["A", 1, [], fix44], incoming("A", 9, []), ["0", 2, [], fix44], ["D", 3, [], fix44]];
++
++function expectReject(specs, refNumber, detail) {
++  const rejects = rejectEvents(timeline(messages(specs)));
++  expect(rejects).toHaveLength(1);
++  expect(rejects[0]).toMatchObject({ refNumber, detail });
++}
++
++test("test_timeline_session_reject_fix44_names_order_tag_and_reason", () => {
++  expectReject([...orderAtFour, incomingReject("3", [[45, 3], [371, 38], [373, 5], [58, "bad qty"]])],
++    4, "rejects #4 (NewOrder); tag 38 OrderQty; reason: ValueIsIncorrect; bad qty");
++});
++
++test("test_timeline_business_reject_fix44_names_order_type_and_reason", () => {
++  expectReject([...orderAtFour, incomingReject("j", [[45, 3], [372, "D"], [380, 3], [58, "bad type"]])],
++    4, "rejects #4 (NewOrder); message type D; reason: UnsupportedMessageType; bad type");
++});
++
++test("test_timeline_reject_unseen_padded_refseq_reports_unpadded_number", () => {
++  expectReject([["D", 3, [], fix44], incomingReject("3", [[45, "009"], [58, "not here"]])],
++    null, "rejects number 9, which is not in this log; not here");
++});
++
++test("test_timeline_reject_same_direction_carrier_is_not_named", () => {
++  expectReject([["A", 1, [], fix44], incoming("D", 3, []), incomingReject("3", [[45, 3]])],
++    null, "rejects number 3, which is not in this log");
++});
++
++test("test_timeline_reject_other_session_carrier_is_not_named", () => {
++  expectReject([["A", 1, [], fix44], ["A", 1, [], fix44, "OTHER", "SELL"],
++    ["D", 3, [], fix44, "SELL", "OTHER"], incoming("0", 1, []), ["j", 2, [[45, 3]], fix44]],
++    null, "rejects number 3, which is not in this log");
++});
++
++test("test_timeline_reject_refseq_after_restart_names_first_current_carrier", () => {
++  expectReject([["D", 3, [], fix44], ["A", 1, [], fix44], ["F", 3, [], fix44],
++    ["G", 3, [], fix44], incomingReject("3", [[45, "003"]])], 3, "rejects #3 (CancelRequest)");
++});
++
++test("test_timeline_reject_refseq_only_carried_later_is_unresolved", () => {
++  expectReject([["A", 1, [], fix44], incomingReject("3", [[45, 7]]), ["D", 7, [], fix44]],
++    null, "rejects number 7, which is not in this log");
++});
++
++test("test_timeline_reject_post_restart_identical_carrier_copy_is_ignored", () => {
++  const order = ["D", 3, [], fix44];
++  const events = timeline(messages([order, ["A", 1, [], fix44], order, incomingReject("3", [[45, 3]])]));
++  expect(events.find(e => e.number === 3 && e.name === "NewOrder").repeats).toBe(1);
++  expect(rejectEvents(events)).toMatchObject([{ refNumber: null, detail: "rejects number 3, which is not in this log" }]);
++});
++
++test("test_timeline_reject_target_without_own_event_uses_msgtype", () => {
++  const events = timeline(messages([["A", 1, [], fix44], ["W", 3, [], fix44], incomingReject("3", [[45, 3]])]));
++  expect(names(events.filter(e => e.number === 2))).toEqual(["SequenceGap"]);
++  expect(rejectEvents(events)).toMatchObject([{ refNumber: 2, detail: "rejects #2 (W)" }]);
++});
++
++test("test_timeline_reject_target_execution_report_uses_execution_kind", () => {
++  const events = timeline(messages([["A", 1, [], fix44], ["8", 3, [[150, "F"]], fix44], incomingReject("j", [[45, 3]])]));
++  expect(names(events.filter(e => e.number === 2))).toEqual(["SequenceGap", "Fill"]);
++  expect(rejectEvents(events)).toMatchObject([{ refNumber: 2, detail: "rejects #2 (Fill)" }]);
++});
++
++const sessionRejectParts = [[45, 3, "rejects #4 (NewOrder)"], [371, 38, "tag 38 OrderQty"],
++  [373, 5, "reason: ValueIsIncorrect"], [58, "bad", "bad"]];
++const businessRejectParts = [[45, 3, "rejects #4 (NewOrder)"], [372, "D", "message type D"],
++  [380, 3, "reason: UnsupportedMessageType"], [58, "bad", "bad"]];
++const rejectParts = [["3", sessionRejectParts], ["j", businessRejectParts]];
++
++test("test_timeline_reject_missing_or_empty_tags_omit_only_their_parts", () => {
++  for (const [type, parts] of rejectParts) {
++    for (const [omit] of parts) {
++      const remaining = parts.filter(([tag]) => tag !== omit);
++      const detail = remaining.map(([, , text]) => text).join("; ");
++      const fields = remaining.map(([tag, value]) => [tag, value]);
++      for (const extra of [[], [[omit, ""]]]) {
++        expectReject([...orderAtFour, incomingReject(type, [...fields, ...extra])], omit === 45 ? null : 4, detail);
++      }
++    }
++  }
++});
++
++test("test_timeline_reject_all_applicable_tags_absent_or_empty_has_null_detail", () => {
++  for (const [type, parts] of rejectParts) {
++    for (const fields of [[], parts.map(([tag]) => [tag, ""])]) {
++      expectReject([...orderAtFour, incomingReject(type, fields)], null, null);
++    }
++  }
++});
++
++test("test_timeline_reject_nondigit_refseq_omits_reference_part", () => {
++  for (const type of ["3", "j"]) {
++    for (const seq of ["3x", "+3", " 3"]) {
++      expectReject([...orderAtFour, incomingReject(type, [[45, seq], [58, "bad ref"]])], null, "bad ref");
++    }
++  }
++});
++
++test("test_timeline_session_reject_unknown_tag_and_reason_preserve_values", () => {
++  for (const tag of ["9999", "38x"]) {
++    expectReject([incomingReject("3", [[371, tag], [373, 77]])], null, `tag ${tag}; reason: 77`);
++  }
++});
++
++test("test_timeline_session_reject_padded_reftag_looks_up_number_but_preserves_spelling", () => {
++  expectReject([incomingReject("3", [[371, "038"]])], null, "tag 038 OrderQty");
++});
++
++test("test_timeline_reject_unsupported_version_keeps_raw_dictionary_values", () => {
++  expectReject([incomingReject("3", [[371, 38], [373, 5]], "FIX.4.3")], null, "tag 38; reason: 5");
++  expectReject([incomingReject("j", [[380, 3]], "FIX.4.3")], null, "reason: 3");
++});
++
++test("test_timeline_session_reject_version_selects_its_tag_and_reason_dictionary", () => {
++  const fields = [[371, 22], [373, 13]];
++  expectReject([incomingReject("3", fields, "FIX.4.2")], null, "tag 22 IDSource; reason: 13");
++  expectReject([incomingReject("3", fields)], null, "tag 22 SecurityIDSource; reason: TagAppearsMoreThanOnce");
++});
++
++test("test_timeline_business_reject_version_selects_its_reason_dictionary", () => {
++  const fields = [[380, 6]];
++  expectReject([incomingReject("j", fields, "FIX.4.2")], null, "reason: 6");
++  expectReject([incomingReject("j", fields)], null, "reason: NotAuthorized");
++});
++
++test("test_timeline_reject_tags_for_the_other_kind_are_ignored", () => {
++  expectReject([incomingReject("3", [[372, "D"], [380, 3], [58, "session text"]])], null, "session text");
++  expectReject([incomingReject("j", [[371, 38], [373, 5], [58, "business text"]])], null, "business text");
++});
++
++test("test_timeline_reject_repeats_clear_reference_and_detail", () => {
++  for (const type of ["3", "j"]) {
++    const reject = incomingReject(type, [[45, 3], [58, "first"]]);
++    const resend = incomingReject(type, [[45, 3], [58, "second"], ...possDup]);
++    expect(rejectEvents(timeline(messages([...orderAtFour, reject, reject, resend])))).toMatchObject([
++      { number: 5, repeats: null, refNumber: 4, detail: "rejects #4 (NewOrder); first" },
++      { number: 6, repeats: 5, refNumber: null, detail: null },
++      { number: 7, repeats: 5, refNumber: null, detail: null }
++    ]);
++  }
++});
++
++test("test_timeline_reject_refnumber_is_an_own_key_only_on_reject_events", () => {
++  const events = timeline(messages([...orderAtFour, incoming("3", 11, [[45, 3]]), incoming("j", 12, [])]));
++  expect(names(events)).toEqual(["Logon", "Logon", "Heartbeat", "NewOrder", "SequenceGap", "SessionReject", "BusinessReject"]);
++  expect(events.filter(e => Object.hasOwn(e, "refNumber")).map(e => [e.number, e.name])).toEqual([
++    [5, "SessionReject"], [6, "BusinessReject"]
++  ]);
++});
+-- 
+2.43.0
+

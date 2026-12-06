@@ -1,0 +1,488 @@
+From a3fe98ac4c2cbe54b1b3f9f9260c9aa82c97b6ce Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 1 Dec 2026 00:27:30 +0100
+Subject: [PATCH 1/2] FXL-55 Scope client order identifiers by session
+
+---
+ src/orders.js          |  38 ++++++-----
+ test/analyse.test.js   |   4 +-
+ test/delimited.test.js |   2 +-
+ test/orders.test.js    | 142 +++++++++++++++++++++++++++++++----------
+ test/summary.test.js   |   2 +-
+ 5 files changed, 135 insertions(+), 53 deletions(-)
+
+diff --git a/src/orders.js b/src/orders.js
+index cf69f38..909f0ab 100644
+--- a/src/orders.js
++++ b/src/orders.js
+@@ -12,25 +12,30 @@ function union(left, right) {
+   a.size += b.size;
+ }
+ 
+-/** Group records by their connected, party-scoped order identifiers. */
++function mapFor(index, key) {
++  let map = index.get(key);
++  if (!map) {
++    map = new Map();
++    index.set(key, map);
++  }
++  return map;
++}
++
++/** Group by session/client-scoped ClOrdIDs and executor-scoped OrderIDs. */
+ export function orderGroups(decoded) {
+-  const clientNodes = new Map();
++  const clientNodesBySession = new Map();
+   const orderNodes = new Map();
+   const messages = [];
+ 
+-  for (const { number, order } of decoded) {
++  for (const { number, order, session: recordSession } of decoded) {
+     if (order == null) continue;
++    const session = recordSession ?? '';
+     const { clOrdId, origClOrdId, orderId, client, executor } = order;
+     const nodes = [];
+     for (const [value, isOrderId] of [[clOrdId, false], [origClOrdId, false], [orderId, true]]) {
+       if (value == null || value === '') continue;
+-      const namespace = isOrderId ? orderNodes : clientNodes;
+-      const party = (isOrderId ? executor : client) ?? '';
+-      let partyNodes = namespace.get(party);
+-      if (!partyNodes) {
+-        partyNodes = new Map();
+-        namespace.set(party, partyNodes);
+-      }
++      const partyNodes = isOrderId ? mapFor(orderNodes, executor ?? '')
++        : mapFor(mapFor(clientNodesBySession, session), client ?? '');
+       let node = partyNodes.get(value);
+       if (!node) {
+         node = { value, isOrderId, parent: null, size: 1 };
+@@ -39,26 +44,27 @@ export function orderGroups(decoded) {
+       if (nodes.length > 0) union(nodes[0], node);
+       nodes.push(node);
+     }
+-    if (nodes.length > 0) messages.push({ number, nodes });
++    if (nodes.length > 0) messages.push({ number, session, nodes });
+   }
+ 
+   // A late message can join earlier orders. Replay only after roots are final
+-  // so neither the groups nor their identifiers depend on union order.
++  // so group, identifier and session order follow the original messages.
+   const groups = new Map();
+-  for (const { number, nodes } of messages) {
++  for (const { number, session, nodes } of messages) {
+     const key = root(nodes[0]);
+     let group = groups.get(key);
+     if (!group) {
+-      group = { clOrdIds: new Set(), orderIds: new Set(), numbers: [] };
++      group = { clOrdIds: new Set(), orderIds: new Set(), sessions: new Set(), numbers: [] };
+       groups.set(key, group);
+     }
++    group.sessions.add(session);
+     group.numbers.push(number);
+     for (const { isOrderId, value } of nodes) {
+       (isOrderId ? group.orderIds : group.clOrdIds).add(value);
+     }
+   }
+-  return Array.from(groups.values(), ({ clOrdIds, orderIds, numbers }) => ({
+-    clOrdIds: [...clOrdIds], orderIds: [...orderIds], numbers,
++  return Array.from(groups.values(), ({ clOrdIds, orderIds, sessions, numbers }) => ({
++    clOrdIds: [...clOrdIds], orderIds: [...orderIds], sessions: [...sessions], numbers,
+   }));
+ }
+ 
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index 5959eda..c3f9c17 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -123,7 +123,7 @@ test('test_analyse_mixed_log_findings_do_not_change_other_results', () => {
+     { ...detail, number: 3, sendingTime: null, sender: 'B', target: 'A', seqNum: '1',
+       clOrdId: 'C1', orderId: 'O1', kind: 'order', name: 'Fill' },
+   ]);
+-  expect(orderGroups(result.decoded)).toEqual([{ clOrdIds: ['C1'], orderIds: ['O1'], numbers: [2, 3] }]);
++  expect(orderGroups(result.decoded)).toEqual([{ clOrdIds: ['C1'], orderIds: ['O1'], sessions: [1], numbers: [2, 3] }]);
+   expect(tradeSummary(result.decoded)).toEqual({
+     rows: [{
+       symbol: 'ACME', buy: { orders: 1, orderedQty: 2, fills: 1, filledQty: 2, notional: 20, pricedQty: 2 },
+@@ -399,7 +399,7 @@ test('test_analyse_order_groups_keep_repeat_in_group', () => {
+   const order = frame('D', 1, 'A', 'B', [[11, 'C1']]);
+   const result = analyse(order + order);
+   expect(repeatLinks(result)).toEqual([null, 1]);
+-  expect(orderGroups(result.decoded)).toEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [1, 2] }]);
++  expect(orderGroups(result.decoded)).toEqual([{ clOrdIds: ['C1'], orderIds: [], sessions: [1], numbers: [1, 2] }]);
+ });
+ 
+ 
+diff --git a/test/delimited.test.js b/test/delimited.test.js
+index b70d63f..8cd914c 100644
+--- a/test/delimited.test.js
++++ b/test/delimited.test.js
+@@ -293,7 +293,7 @@ const chain = [
+ const withChain = (...rows) => records([chainHeader, ...rows].join('\n'));
+ 
+ test('test_order_groups_delimited_replace_chain_forms_one_order', () => {
+-  expect(orderGroups(withChain(...chain))).toEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['V1'], numbers: [1, 2, 3, 4, 5] }]);
++  expect(orderGroups(withChain(...chain))).toEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['V1'], sessions: [''], numbers: [1, 2, 3, 4, 5] }]);
+ });
+ 
+ test('test_trade_summary_delimited_fills_and_bust_replays_net_fills', () => {
+diff --git a/test/orders.test.js b/test/orders.test.js
+index 96af9a6..ee669c2 100644
+--- a/test/orders.test.js
++++ b/test/orders.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/analyse.js';
+ import { findOrder, orderGroups } from '../src/orders.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+@@ -16,27 +16,27 @@ function groupsFor(...messages) {
+ test('test_order_groups_decoded_log_returns_exact_keys', () => {
+   const text = log(['D', [11, 'A']], ['D', [11, 'B']]);
+   expect(orderGroups(analyse(text).decoded)).toStrictEqual([
+-    { clOrdIds: ['A'], orderIds: [], numbers: [1] },
+-    { clOrdIds: ['B'], orderIds: [], numbers: [2] },
++    { clOrdIds: ['A'], orderIds: [], sessions: [1], numbers: [1] },
++    { clOrdIds: ['B'], orderIds: [], sessions: [1], numbers: [2] },
+   ]);
+ });
+ 
+ test('test_order_groups_shared_clordid_merges_messages', () => {
+   expect(groupsFor(['D', [11, 'A']], ['8', [11, 'A']])).toEqual([
+-    { clOrdIds: ['A'], orderIds: [], numbers: [1, 2] },
++    { clOrdIds: ['A'], orderIds: [], sessions: [1], numbers: [1, 2] },
+   ]);
+ });
+ 
+ test('test_order_groups_shared_orderid_merges_messages', () => {
+   expect(groupsFor(['8', [11, 'A'], [37, 'X']], ['8', [11, 'B'], [37, 'X']])).toEqual([
+-    { clOrdIds: ['A', 'B'], orderIds: ['X'], numbers: [1, 2] },
++    { clOrdIds: ['A', 'B'], orderIds: ['X'], sessions: [1], numbers: [1, 2] },
+   ]);
+ });
+ 
+ test('test_order_groups_same_text_in_distinct_namespaces_stays_separate', () => {
+   expect(groupsFor(['D', [11, 'S']], ['8', [37, 'S']])).toEqual([
+-    { clOrdIds: ['S'], orderIds: [], numbers: [1] },
+-    { clOrdIds: [], orderIds: ['S'], numbers: [2] },
++    { clOrdIds: ['S'], orderIds: [], sessions: [1], numbers: [1] },
++    { clOrdIds: [], orderIds: ['S'], sessions: [1], numbers: [2] },
+   ]);
+ });
+ 
+@@ -46,14 +46,14 @@ test('test_order_groups_replace_cancel_chain_returns_one_group', () => {
+     ['G', [11, 'C2'], [41, 'C1']],
+     ['8', [11, 'C2'], [37, 'O1']],
+     ['F', [11, 'C3'], [41, 'C2']],
+-  )).toEqual([{ clOrdIds: ['C1', 'C2', 'C3'], orderIds: ['O1'], numbers: [1, 2, 3, 4] }]);
++  )).toEqual([{ clOrdIds: ['C1', 'C2', 'C3'], orderIds: ['O1'], sessions: [1], numbers: [1, 2, 3, 4] }]);
+ });
+ 
+ test('test_order_groups_late_execution_report_merges_earlier_groups', () => {
+   expect(groupsFor(
+     ['D', [11, 'A']], ['D', [11, 'B']],
+     ['8', [11, 'A'], [37, 'X']], ['8', [11, 'B'], [37, 'X']],
+-  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], numbers: [1, 2, 3, 4] }]);
++  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], sessions: [1], numbers: [1, 2, 3, 4] }]);
+ });
+ 
+ function cancelRejectGroups(orderId) {
+@@ -62,20 +62,20 @@ function cancelRejectGroups(orderId) {
+ 
+ test('test_order_groups_uppercase_none_omits_order_id', () => {
+   expect(cancelRejectGroups('NONE')).toEqual([
+-    { clOrdIds: ['K1'], orderIds: [], numbers: [1] },
+-    { clOrdIds: ['K2'], orderIds: [], numbers: [2] },
++    { clOrdIds: ['K1'], orderIds: [], sessions: [1], numbers: [1] },
++    { clOrdIds: ['K2'], orderIds: [], sessions: [1], numbers: [2] },
+   ]);
+ });
+ 
+ test('test_order_groups_mixed_case_none_retains_order_id', () => {
+   expect(cancelRejectGroups('None')).toEqual([
+-    { clOrdIds: ['K1', 'K2'], orderIds: ['None'], numbers: [1, 2] },
++    { clOrdIds: ['K1', 'K2'], orderIds: ['None'], sessions: [1], numbers: [1, 2] },
+   ]);
+ });
+ 
+ test('test_order_groups_missing_or_empty_identifiers_omits_messages', () => {
+   expect(groupsFor(['0'], ['8', [11, ''], [41, ''], [37, '']], ['D', [11, 'A']])).toEqual([
+-    { clOrdIds: ['A'], orderIds: [], numbers: [3] },
++    { clOrdIds: ['A'], orderIds: [], sessions: [1], numbers: [3] },
+   ]);
+ });
+ 
+@@ -87,8 +87,8 @@ test('test_order_groups_interleaved_late_merge_preserves_first_appearance', () =
+     ['8', [11, 'A'], [41, 'C'], [37, 'X']],
+     ['8', [11, 'Z'], [37, 'Y']],
+   )).toEqual([
+-    { clOrdIds: ['A', 'Z', 'C'], orderIds: ['Y', 'X'], numbers: [1, 3, 4, 5] },
+-    { clOrdIds: ['B'], orderIds: [], numbers: [2] },
++    { clOrdIds: ['A', 'Z', 'C'], orderIds: ['Y', 'X'], sessions: [1], numbers: [1, 3, 4, 5] },
++    { clOrdIds: ['B'], orderIds: [], sessions: [1], numbers: [2] },
+   ]);
+ });
+ 
+@@ -107,7 +107,7 @@ test('test_order_groups_repeated_identifier_tags_use_first_values', () => {
+   expect(groupsFor(
+     ['8', [11, 'A'], [41, 'B'], [37, 'X'], [11, 'C'], [41, 'D'], [37, 'Y']],
+     ['9', [11, ''], [37, 'NONE'], [11, 'C'], [37, 'Y']],
+-  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], numbers: [1] }]);
++  )).toEqual([{ clOrdIds: ['A', 'B'], orderIds: ['X'], sessions: [1], numbers: [1] }]);
+ });
+ 
+ function deepFreeze(value) {
+@@ -122,7 +122,7 @@ test('test_order_groups_repeated_calls_preserve_input_and_output', () => {
+   const decoded = deepFreeze(analyse(log(['D', [11, 'A']], ['G', [11, 'B'], [41, 'A']])).decoded);
+   const before = structuredClone(decoded);
+   const first = orderGroups(decoded);
+-  expect(first).toEqual([{ clOrdIds: ['A', 'B'], orderIds: [], numbers: [1, 2] }]);
++  expect(first).toEqual([{ clOrdIds: ['A', 'B'], orderIds: [], sessions: [1], numbers: [1, 2] }]);
+   expect(orderGroups(decoded)).toEqual(first);
+   expect(decoded).toEqual(before);
+ });
+@@ -167,8 +167,8 @@ test('test_order_groups_shared_clordid_across_clients_keeps_orders_separate', ()
+     const snapshot = structuredClone(decoded);
+     const groups = orderGroups(decoded);
+     expect(groups).toStrictEqual([
+-      { clOrdIds: ['7', '8'], orderIds: ['X1'], numbers: [1, 3, 5, 6] },
+-      { clOrdIds: ['7'], orderIds: ['X2'], numbers: [2, 4] },
++      { clOrdIds: ['7', '8'], orderIds: ['X1'], sessions: [1], numbers: [1, 3, 5, 6] },
++      { clOrdIds: ['7'], orderIds: ['X2'], sessions: [2], numbers: [2, 4] },
+     ]);
+     expect(orderGroups(decoded)).toStrictEqual(groups);
+     expect(decoded).toStrictEqual(snapshot);
+@@ -184,8 +184,8 @@ const venueLog = [
+ 
+ test('test_order_groups_shared_orderid_across_executors_keeps_orders_separate', () => {
+   expect(groupsFor(...venueLog)).toEqual([
+-    { clOrdIds: ['N1'], orderIds: ['5'], numbers: [1, 3] },
+-    { clOrdIds: ['S1'], orderIds: ['5'], numbers: [2, 4] },
++    { clOrdIds: ['N1'], orderIds: ['5'], sessions: [1], numbers: [1, 3] },
++    { clOrdIds: ['S1'], orderIds: ['5'], sessions: [2], numbers: [2, 4] },
+   ]);
+ });
+ 
+@@ -197,8 +197,8 @@ test('test_order_groups_third_party_report_copy_joins_by_orderid', () => {
+ test('test_order_groups_cancel_without_origclordid_joins_target_executor', () => {
+   const cancel = scopedMessage('F', 'FUND', 'NORTH', [11, 'N2'], [37, '5']);
+   expect(groupsFor(...venueLog, cancel)).toEqual([
+-    { clOrdIds: ['N1', 'N2'], orderIds: ['5'], numbers: [1, 3, 5] },
+-    { clOrdIds: ['S1'], orderIds: ['5'], numbers: [2, 4] },
++    { clOrdIds: ['N1', 'N2'], orderIds: ['5'], sessions: [1], numbers: [1, 3, 5] },
++    { clOrdIds: ['S1'], orderIds: ['5'], sessions: [2], numbers: [2, 4] },
+   ]);
+ });
+ 
+@@ -254,9 +254,9 @@ test('test_order_groups_same_party_and_value_keep_identifier_namespaces_separate
+     scopedMessage('8', 'SELF', 'SELF', [37, '1']),
+     scopedMessage('8', 'BRK', 'SELF', [37, '1']),
+   )).toEqual([
+-    { clOrdIds: ['1'], orderIds: [], numbers: [1] },
+-    { clOrdIds: [], orderIds: ['1'], numbers: [2] },
+-    { clOrdIds: [], orderIds: ['1'], numbers: [3] },
++    { clOrdIds: ['1'], orderIds: [], sessions: [1], numbers: [1] },
++    { clOrdIds: [], orderIds: ['1'], sessions: [1], numbers: [2] },
++    { clOrdIds: [], orderIds: ['1'], sessions: [2], numbers: [3] },
+   ]);
+ });
+ 
+@@ -318,7 +318,7 @@ test('test_orderGroups_facts_only_order_chain_forms_one_group', () => {
+     { number: 3, order: { kind: 'replaceRequest', client: 'CLIENT', clOrdId: 'C2', origClOrdId: 'C1' } },
+     { number: 4, order: { kind: 'fill', executor: 'VENUE', orderId: 'O1' } },
+   ];
+-  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['O1'], numbers: [1, 2, 3, 4] }]);
++  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['O1'], sessions: [''], numbers: [1, 2, 3, 4] }]);
+ });
+ 
+ test('test_orderGroups_missing_or_empty_order_identifiers_make_no_group', () => {
+@@ -329,7 +329,7 @@ test('test_orderGroups_missing_or_empty_order_identifiers_make_no_group', () =>
+     { number: 4, order: { clOrdId: '', origClOrdId: '', orderId: '' } },
+     { number: 5, order: { clOrdId: 'C1', client: null } },
+   ];
+-  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [5] }]);
++  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [5] }]);
+ });
+ 
+ test('test_orderGroups_shared_facts_identifiers_stay_party_scoped', () => {
+@@ -340,10 +340,10 @@ test('test_orderGroups_shared_facts_identifiers_stay_party_scoped', () => {
+     { number: 4, order: { executor: 'SOUTH', orderId: 'O1' } },
+   ];
+   expect(orderGroups(decoded)).toStrictEqual([
+-    { clOrdIds: ['C1'], orderIds: [], numbers: [1] },
+-    { clOrdIds: ['C1'], orderIds: [], numbers: [2] },
+-    { clOrdIds: [], orderIds: ['O1'], numbers: [3] },
+-    { clOrdIds: [], orderIds: ['O1'], numbers: [4] },
++    { clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [1] },
++    { clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [2] },
++    { clOrdIds: [], orderIds: ['O1'], sessions: [''], numbers: [3] },
++    { clOrdIds: [], orderIds: ['O1'], sessions: [''], numbers: [4] },
+   ]);
+ });
+ 
+@@ -353,5 +353,81 @@ test('test_orderGroups_conflicting_fix_fields_do_not_override_order_facts', () =
+     order: { client: 'CLIENT', clOrdId: 'C1' },
+     fields: [{ tag: 35, value: 'D' }, { tag: 49, value }, { tag: 11, value }],
+   }));
+-  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [1, 2] }]);
++  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], sessions: [''], numbers: [1, 2] }]);
++});
++
++
++const deskLog = [
++  scopedMessage('A', 'CLI', 'BRK', [50, 'DESK1'], [34, 1], [108, 30]),
++  scopedMessage('A', 'CLI', 'BRK', [50, 'DESK2'], [34, 1], [108, 30]),
++  scopedMessage('D', 'CLI', 'BRK', [50, 'DESK1'], [34, 2], [11, '1']),
++  scopedMessage('D', 'CLI', 'BRK', [50, 'DESK2'], [34, 2], [11, '1']),
++  scopedMessage('8', 'BRK', 'CLI', [57, 'DESK1'], [34, 1], [11, '1'], [37, 'O1']),
++  scopedMessage('8', 'BRK', 'CLI', [57, 'DESK2'], [34, 1], [11, '1'], [37, 'O2']),
++];
++
++const deskGroups = [
++  { clOrdIds: ['1'], orderIds: ['O1'], sessions: [1], numbers: [3, 5] },
++  { clOrdIds: ['1'], orderIds: ['O2'], sessions: [2], numbers: [4, 6] },
++];
++
++test('test_order_groups_two_subid_desks_reusing_clordid_stay_separate', () => {
++  const { pairs, errors, decoded } = analyse(log(...deskLog));
++  expect(errors).toEqual([]);
++  expect(pairs).toMatchObject([{ rule: 'sub' }]);
++  deepFreeze(decoded);
++  const before = structuredClone(decoded);
++  expect(orderGroups(decoded)).toStrictEqual(deskGroups);
++  expect(orderGroups(decoded)).toStrictEqual(deskGroups);
++  expect(decoded).toStrictEqual(before);
++});
++
++test('test_order_groups_comma_in_session_or_client_keeps_keys_distinct', () => {
++  const decoded = [
++    { number: 1, session: 'a', order: { client: 'b,c', clOrdId: '1' } },
++    { number: 2, session: 'a,b', order: { client: 'c', clOrdId: '1' } },
++    { number: 3, session: 'a', order: { client: 'b,c', clOrdId: 'F1', origClOrdId: '1' } },
++    { number: 4, session: 'a,b', order: { client: 'c', clOrdId: 'F2', origClOrdId: '1' } },
++  ];
++  expect(orderGroups(decoded)).toStrictEqual([
++    { clOrdIds: ['1', 'F1'], orderIds: [], sessions: ['a'], numbers: [1, 3] },
++    { clOrdIds: ['1', 'F2'], orderIds: [], sessions: ['a,b'], numbers: [2, 4] },
++  ]);
++  // Without session metadata, the same messages still group by client.
++  const withoutSessions = decoded.map(({ number, order }) => ({ number, order }));
++  expect(orderGroups(withoutSessions)).toStrictEqual([
++    { clOrdIds: ['1', 'F1'], orderIds: [], sessions: [''], numbers: [1, 3] },
++    { clOrdIds: ['1', 'F2'], orderIds: [], sessions: [''], numbers: [2, 4] },
++  ]);
++});
++
++test('test_order_groups_pair_rule_switch_regroups_same_log', () => {
++  const inferred = analyse(log(...deskLog));
++  const { key } = inferred.pairs[0];
++  const merged = reanalyse(inferred, { [key]: 'comp' });
++  expect(orderGroups(merged.decoded)).toStrictEqual([
++    { clOrdIds: ['1'], orderIds: ['O1', 'O2'], sessions: [1], numbers: [3, 4, 5, 6] },
++  ]);
++  const split = reanalyse(merged, { [key]: 'sub' });
++  expect(orderGroups(split.decoded)).toStrictEqual(deskGroups);
++});
++
++test('test_order_groups_second_desk_origclordid_joins_only_its_order', () => {
++  const cancel = scopedMessage('F', 'CLI', 'BRK', [50, 'DESK2'], [34, 3], [11, 'F2'], [41, '1']);
++  expect(groupsFor(...deskLog, cancel)).toStrictEqual([
++    deskGroups[0],
++    { clOrdIds: ['1', 'F2'], orderIds: ['O2'], sessions: [2], numbers: [4, 6, 7] },
++  ]);
++});
++
++test('test_order_groups_drop_copy_orderid_join_preserves_session_appearance_order', () => {
++  expect(groupsFor(
++    scopedMessage('0', 'BRK', 'DROP'),
++    scopedMessage('D', 'CLI', 'BRK', [11, '1']),
++    scopedMessage('8', 'BRK', 'CLI', [11, '1'], [37, 'O1']),
++    scopedMessage('8', 'BRK', 'DROP', [11, 'COPY1'], [37, 'O1']),
++    scopedMessage('8', 'BRK', 'CLI', [11, '1'], [37, 'O1']),
++  )).toStrictEqual([
++    { clOrdIds: ['1', 'COPY1'], orderIds: ['O1'], sessions: [2, 1], numbers: [2, 3, 4, 5] },
++  ]);
+ });
+diff --git a/test/summary.test.js b/test/summary.test.js
+index c0e9455..cf79bd3 100644
+--- a/test/summary.test.js
++++ b/test/summary.test.js
+@@ -772,7 +772,7 @@ test('test_order_readers_removing_fix_fields_preserves_results', () => {
+     repeatFrame('35=8 150=F 37=O1 11=C1 17=E2 55=IBM 54=1 32=3 31=0x10', 3),
+   ]);
+   const withoutFields = decoded.map(({ fields, ...record }) => record);
+-  const groups = [{ clOrdIds: ['C1'], orderIds: ['O1'], numbers: [1, 2, 3] }];
++  const groups = [{ clOrdIds: ['C1'], orderIds: ['O1'], sessions: [1], numbers: [1, 2, 3] }];
+   for (const records of [decoded, withoutFields]) {
+     expect(orderGroups(records)).toStrictEqual(groups);
+     expect(tradeSummary(records)).toStrictEqual({ rows: [row('IBM', metrics(1, 9, 1, 3, 6, 3))], unmatched: 0 });
+-- 
+2.43.0
+
+
+From 7574ce5809311ccc557cc8776fe8c1ea808fc535 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 1 Dec 2026 00:37:34 +0100
+Subject: [PATCH 2/2] FXL-55 Order group sessions by first appearance in the
+ log
+
+---
+ src/orders.js       | 10 +++++++---
+ test/orders.test.js |  2 +-
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/src/orders.js b/src/orders.js
+index 909f0ab..e3a1b0c 100644
+--- a/src/orders.js
++++ b/src/orders.js
+@@ -25,11 +25,14 @@ function mapFor(index, key) {
+ export function orderGroups(decoded) {
+   const clientNodesBySession = new Map();
+   const orderNodes = new Map();
++  const sessionRanks = new Map();
+   const messages = [];
+ 
+   for (const { number, order, session: recordSession } of decoded) {
+-    if (order == null) continue;
+     const session = recordSession ?? '';
++    // A session can first appear in a message that does not belong to an order.
++    if (!sessionRanks.has(session)) sessionRanks.set(session, sessionRanks.size);
++    if (order == null) continue;
+     const { clOrdId, origClOrdId, orderId, client, executor } = order;
+     const nodes = [];
+     for (const [value, isOrderId] of [[clOrdId, false], [origClOrdId, false], [orderId, true]]) {
+@@ -48,7 +51,7 @@ export function orderGroups(decoded) {
+   }
+ 
+   // A late message can join earlier orders. Replay only after roots are final
+-  // so group, identifier and session order follow the original messages.
++  // so group and identifier order follow the original order messages.
+   const groups = new Map();
+   for (const { number, session, nodes } of messages) {
+     const key = root(nodes[0]);
+@@ -63,8 +66,9 @@ export function orderGroups(decoded) {
+       (isOrderId ? group.orderIds : group.clOrdIds).add(value);
+     }
+   }
++  const bySessionRank = (a, b) => sessionRanks.get(a) - sessionRanks.get(b);
+   return Array.from(groups.values(), ({ clOrdIds, orderIds, sessions, numbers }) => ({
+-    clOrdIds: [...clOrdIds], orderIds: [...orderIds], sessions: [...sessions], numbers,
++    clOrdIds: [...clOrdIds], orderIds: [...orderIds], sessions: [...sessions].sort(bySessionRank), numbers,
+   }));
+ }
+ 
+diff --git a/test/orders.test.js b/test/orders.test.js
+index ee669c2..7111b6b 100644
+--- a/test/orders.test.js
++++ b/test/orders.test.js
+@@ -428,6 +428,6 @@ test('test_order_groups_drop_copy_orderid_join_preserves_session_appearance_orde
+     scopedMessage('8', 'BRK', 'DROP', [11, 'COPY1'], [37, 'O1']),
+     scopedMessage('8', 'BRK', 'CLI', [11, '1'], [37, 'O1']),
+   )).toStrictEqual([
+-    { clOrdIds: ['1', 'COPY1'], orderIds: ['O1'], sessions: [2, 1], numbers: [2, 3, 4, 5] },
++    { clOrdIds: ['1', 'COPY1'], orderIds: ['O1'], sessions: [1, 2], numbers: [2, 3, 4, 5] },
+   ]);
+ });
+-- 
+2.43.0
+

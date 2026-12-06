@@ -1,0 +1,6 @@
+{
+  "id": "D-20261205-18",
+  "action": "release",
+  "key": "FXL-73",
+  "reason": "The hold after FXL-73 is for one older hidden test, acc-pick 'a thousand averages on a half at the ninth decimal'. On the landed code (FXL-72 tree plus FXL-73.patch) it passes every time in a throwaway container (1.7 s, five pages of the trading summary), and FXL-73 changes only the paging of that summary, which the test walks; the VM ran it in the full hidden suite beside RCD-13's planner, so it most likely timed out at the default five seconds. D-20261205-17 gives it 60 seconds. FXL-73's own acc-list-pages passes 7 of 7; gates passed; mutation real (62 killed, 8 survived)."
+}

@@ -1,0 +1,9 @@
+{
+  "id": "D-20261201-19",
+  "action": "load_tickets",
+  "repo": "recon-desk",
+  "key": "RCD-1",
+  "tickets": ["RCD-1", "RCD-2", "RCD-3", "RCD-4", "RCD-5", "RCD-6", "RCD-7", "RCD-8", "RCD-9", "RCD-10"],
+  "commit": "df2321ea061b643970532019c46028d0597df07a",
+  "reason": "Recon Desk phase 1, the ten tickets of technical design v1.0 section 13 (approved by Ubay Gonzalez on 2026-12-01, 'yes'), each blocked by the one before it, so they flow one at a time in order. The copies are refreshed from this commit by D-20261201-18. The work repository has its first commit (17654ed, by Ubay on 2026-12-01) and the Python environment passed its no-network PostgreSQL check on the VM the same day. Nothing is held."
+}
