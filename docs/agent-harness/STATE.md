@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-07T15:47:29+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-07T16:22:51+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- decision applied D-20261207-5: refreshed the fix-lens copies from a2f7c1fdb5d1: design sha256 f0927fc46780, 77 hidden test files [commit 5485822f68de, 2026-12-07T14:45:57+00:00, signature: by a listed key]
-- decision applied D-20261207-6: released accept FXL-78 (t_585711dd), held after a hidden regression [commit 5485822f68de, 2026-12-07T14:45:57+00:00, signature: by a listed key]
-- holds now: none
+- finished: FXL-79
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -105,8 +103,8 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-76** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-77** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-78** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-79** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
-- **FXL-80** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-79** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-80** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 
 ## Blocks
 - none
@@ -115,11 +113,11 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-78', 'enabled': True, 'passed': 1052, 'total': 1095, 'regressions': ['test/acc-paging.test.js > the module exports PAGE_SIZE 200, pageOf and pageLabel'], 'trusted_main': '92edb15d9727e883640de86854e6386177aa3822'}
+{'ticket': 'FXL-79', 'enabled': True, 'passed': 1082, 'total': 1095, 'regressions': [], 'trusted_main': '8230b6968fecf4c34625fe542f5e9a64d3b0bf26'}
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-07 17:00 +0100: 4 calls, $5.90 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
-- `seven_day`, resets 2026-12-11 19:00 +0100: 2 calls, $1.20 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.5)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 3 calls, $2.61 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.75)
 
 ## Profiles
 | profile | default | fallbacks |
