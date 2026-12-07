@@ -109,10 +109,10 @@ describe("the runtime", () => {
     expect(tn("main.messages", 1)).toBe("1 mensaje");
     expect(tn("main.messages", 0)).toBe("0 mensajes");
     expect(tn("main.messages", 5)).toBe("5 mensajes");
-    expect(tn("groups.count", 1, { label: "NoPartyIDs (453)", value: "2" })).toBe("NoPartyIDs (453) dice 2, se encontró 1 entrada");
-    expect(tn("groups.count", 0, { label: "NoPartyIDs (453)", value: "2" })).toBe("NoPartyIDs (453) dice 2, se encontraron 0 entradas");
-    expect(tn("sessions.breaksSub", 1)).toBe("leído por SubID y LocationID, 1 vez.");
-    expect(tn("sessions.breaksSub", 2)).toBe("leído por SubID y LocationID, 2 veces.");
+    expect(tn("groups.count", 1, { label: "NoPartyIDs (453)", value: "2" })).toBe("NoPartyIDs (453) indica 2, se encontró 1 entrada");
+    expect(tn("groups.count", 0, { label: "NoPartyIDs (453)", value: "2" })).toBe("NoPartyIDs (453) indica 2, se encontraron 0 entradas");
+    expect(tn("sessions.breaksSub", 1)).toBe("separado por SubID y LocationID, 1 vez.");
+    expect(tn("sessions.breaksSub", 2)).toBe("separado por SubID y LocationID, 2 veces.");
   });
 
   test("tn: a count among the values is the one that is written", async () => {
@@ -232,6 +232,6 @@ describe("the catalogues", () => {
   test("the Spanish catalogue is the one of the ticket, byte for byte", async () => {
     const { es } = await catalogues();
     expect(createHash("sha256").update(JSON.stringify(Object.entries(es))).digest("hex"))
-      .toBe("8e3eb03f856930be5f741225c9b95a71e2bfe54b6745d6836b0977873205efe4");
+      .toBe("6dcac47ca6fe2255a9519e524ca438fa81ec35e9496ce92f5ba1c8d8ff5bb988");
   });
 });

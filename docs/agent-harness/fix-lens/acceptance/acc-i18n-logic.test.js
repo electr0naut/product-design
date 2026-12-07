@@ -70,7 +70,7 @@ describe("framing and limits", () => {
     ]);
     expect(es.map(([, , , t]) => t)).toEqual([
       `Mensaje 2: tag incorrecto '07' en la posición ${places[0]}`,
-      `Mensaje 3: BodyLength (9) dice 7, real 46 en la posición ${places[1]}`,
+      `Mensaje 3: BodyLength (9) indica 7, la longitud real es 46 en la posición ${places[1]}`,
       `Mensaje 4: CheckSum no coincide en la posición ${places[2]}`,
       `Mensaje 5: sin BeginString en la posición ${places[3]}`,
       `Mensaje 6: orden de la cabecera incorrecto en la posición ${places[4]}`,
@@ -156,7 +156,7 @@ describe("decoding and the findings of a message", () => {
       ["Mensaje 1: Logon"],
       ["Mensaje 2: Heartbeat", "required_missing: SendingTime (52) es obligatorio en Heartbeat y falta"],
       ["Mensaje 3: TestRequest", "empty_value: TestReqID (112) no tiene valor"],
-      ["Mensaje 4: NewOrderSingle", "bad_format: OrderQty (38) no tiene la forma de Qty",
+      ["Mensaje 4: NewOrderSingle", "bad_format: OrderQty (38) no se ajusta al formato de Qty",
         "not_in_code_set: OrdType (40) tiene un valor que no está en su conjunto de códigos", "duplicate_tag: OrdType (40) aparece más de una vez"],
       ["Mensaje 5: NewOrderSingle", "empty_value: Tag desconocido 20001 no tiene valor"],
     ]);
@@ -184,8 +184,8 @@ describe("decoding and the findings of a message", () => {
     ]);
     expect(es).toEqual([
       [],
-      ["NoPartyIDs (453) dice 2, se encontró 1 entrada"],
-      ["NoPartyIDs (453) dice 1, se encontraron 2 entradas", "Una entrada de NoPartyIDs debe empezar por PartyID (448)"],
+      ["NoPartyIDs (453) indica 2, se encontró 1 entrada"],
+      ["NoPartyIDs (453) indica 1, se encontraron 2 entradas", "Una entrada de NoPartyIDs debe empezar por PartyID (448)"],
       ["PartyIDSource (447) pertenece al grupo NoPartyIDs y aparece fuera de él"],
       ["PartyID (448) no está definido para Heartbeat en FIX.4.4"],
       ["ListSeqNo (67) es obligatorio en cada entrada de NoOrders y falta en la entrada 2", "Side (54) es obligatorio en cada entrada de NoOrders y falta en la entrada 2"],
@@ -222,8 +222,8 @@ describe("sessions", () => {
       [["comp", "sequence", "No Logon for this pair. Read as one session its sequence numbers break 0 times; read by SubID and LocationID, 2 times. So it is one session."]],
     ]);
     expect(es).toEqual([
-      [["sub", "sequence", "No hay Logon para este par. Leído como una sola sesión, sus números de secuencia se rompen 3 veces; leído por SubID y LocationID, 1 vez. Así que cada uno es una sesión propia."]],
-      [["comp", "sequence", "No hay Logon para este par. Leído como una sola sesión, sus números de secuencia se rompen 0 veces; leído por SubID y LocationID, 2 veces. Así que es una sola sesión."]],
+      [["sub", "sequence", "No hay Logon para este par. Leído como una sola sesión, la secuencia se interrumpe 3 veces; separado por SubID y LocationID, 1 vez. Así que cada uno es una sesión propia."]],
+      [["comp", "sequence", "No hay Logon para este par. Leído como una sola sesión, la secuencia se interrumpe 0 veces; separado por SubID y LocationID, 2 veces. Así que es una sola sesión."]],
     ]);
   });
 
@@ -232,7 +232,7 @@ describe("sessions", () => {
     const text = log(sub("0", 1, 0, "D1"), sub("0", 2, 1, "D1"), sub("0", 2, 2, "D2"), sub("0", 3, 3, "D2"));
     const { en, es } = await both(() => rules(analyse(text)));
     expect(en).toEqual([["sub", "sequence", "No Logon for this pair. Read as one session its sequence numbers break 1 time; read by SubID and LocationID, 0 times. So each is its own session."]]);
-    expect(es).toEqual([["sub", "sequence", "No hay Logon para este par. Leído como una sola sesión, sus números de secuencia se rompen 1 vez; leído por SubID y LocationID, 0 veces. Así que cada uno es una sesión propia."]]);
+    expect(es).toEqual([["sub", "sequence", "No hay Logon para este par. Leído como una sola sesión, la secuencia se interrumpe 1 vez; separado por SubID y LocationID, 0 veces. Así que cada uno es una sesión propia."]]);
   });
 
   test("the rule the reader chose is said in the language set", async () => {
@@ -269,10 +269,10 @@ describe("sessions", () => {
       ["2 messages have no readable SendingTime (52) and are not checked for late heartbeats."],
     ]);
     expect(es).toEqual([
-      ["No hay Logon en el log, así que no se comprueban los Heartbeat tardíos."],
-      ["El Logon no tiene un HeartBtInt (108) utilizable, así que no se comprueban los Heartbeat tardíos."],
-      ["1 mensaje no tiene un SendingTime (52) legible y no se comprueba para los Heartbeat tardíos."],
-      ["2 mensajes no tienen un SendingTime (52) legible y no se comprueban para los Heartbeat tardíos."],
+      ["No hay Logon en el log, así que no se comprueba si hay retrasos en los Heartbeat."],
+      ["El Logon no tiene un HeartBtInt (108) utilizable, así que no se comprueba si hay retrasos en los Heartbeat."],
+      ["1 mensaje no tiene un SendingTime (52) legible y queda fuera de la comprobación de retrasos en los Heartbeat."],
+      ["2 mensajes no tienen un SendingTime (52) legible y quedan fuera de la comprobación de retrasos en los Heartbeat."],
     ]);
   });
 });
@@ -296,7 +296,7 @@ describe("the timeline", () => {
     ]);
     expect(es).toEqual([
       [4, "SessionReject", "rechaza #3 (NewOrder); tag 38 OrderQty; motivo: ValueIsIncorrect; bad qty"],
-      [5, "SessionReject", "rechaza el número 77, que no está en este log; tag 9999; motivo: Other"],
+      [5, "SessionReject", "rechaza el mensaje número 77, que no está en este log; tag 9999; motivo: Other"],
       [6, "BusinessReject", "rechaza #3 (NewOrder); tipo de mensaje D; motivo: UnsupportedMessageType"],
       [7, "SessionReject", "rechaza #3 (NewOrder)"],
     ]);
@@ -330,9 +330,9 @@ describe("the timeline", () => {
     expect(es).toEqual([
       [8, "ResendRequest", "pidió de 2 a 5; reenviados 2; cubiertos con GapFill 3-4; sin respuesta 5"],
       [9, "Resent", "repite #3"],
-      [10, "Resent", "el número 3 no está antes en este log"],
+      [10, "Resent", "el número 3 no aparece en este log antes de este mensaje"],
       [11, "ResendRequest", "pidió de 6 al último (6); sin respuesta 6"],
-      [12, "ResendRequest", "el rango pedido no se puede leer"],
+      [12, "ResendRequest", "no se puede leer el rango solicitado"],
       [13, "GapFill", "NewSeqNo 3 no es mayor que el esperado 7; el número esperado no cambia"],
       [14, "Resent", "repite #3"],
       [15, "SequenceTooLow", "se esperaba 7, se recibió 1"],
@@ -360,8 +360,8 @@ describe("the timeline", () => {
       [4, "Heartbeat", "responde a #3"],
       [5, "TestRequest", "sin respuesta en este log"],
       [6, "TestRequest", "sin TestReqID (112)"],
-      [7, "HeartbeatLate", "nada de BUY entre 10:00:05 y 10:01:40; el intervalo es de 30 s"],
-      [8, "HeartbeatLate", "nada de SELL entre 10:00:03 y 10:01:41; el intervalo es de 30 s"],
+      [7, "HeartbeatLate", "ningún mensaje de BUY entre 10:00:05 y 10:01:40; el intervalo es de 30 s"],
+      [8, "HeartbeatLate", "ningún mensaje de SELL entre 10:00:03 y 10:01:41; el intervalo es de 30 s"],
     ]);
   });
 
@@ -456,8 +456,8 @@ describe("orders", () => {
     ]);
     expect(es).toEqual([
       ["2 leaves_qty: LeavesQty es 50; OrderQty 100 menos CumQty 40 da 60."],
-      ["2 leaves_qty: LeavesQty es 100; es 0 para una orden que está Canceled."],
-      ["2 status_qty: OrdStatus es Filled, pero CumQty 90 no es OrderQty 100."],
+      ["2 leaves_qty: LeavesQty es 100; es 0 para una orden con estado Canceled."],
+      ["2 status_qty: OrdStatus es Filled, pero CumQty 90 no coincide con OrderQty 100."],
       ["2 leaves_qty: LeavesQty es 10; OrderQty 100 menos CumQty 100 da 0.", "2 status_qty: OrdStatus es Filled, pero LeavesQty es 10."],
       ["2 status_qty: OrdStatus es PartiallyFilled, pero CumQty es 0."],
       ["3 fok_partial: Una orden FOK se ejecutó en parte: 40 de 100."],
@@ -482,11 +482,11 @@ describe("orders", () => {
       ["3: LeavesQty and OrdStatus not checked against OrderQty: it changed by a replace."],
     ]);
     expect(es).toEqual([
-      ["3: No comprobado: esta ejecución no tiene una cantidad o un precio utilizables."],
+      ["3: No comprobado: a esta ejecución le falta una cantidad o un precio utilizable."],
       ["4 cum_qty: CumQty es 70; las ejecuciones dan 60 (#3 por 50, #4).", "4 avg_px: AvgPx es 10.5; las ejecuciones dan ≈84.66666667 (#3 por 50, #4)."],
-      ["2: No comprobado: cancela o corrige una ejecución que no está antes en el log."],
+      ["2: No comprobado: cancela o corrige una ejecución que no aparece antes en el log."],
       ["1: No comprobado: los primeros mensajes de la orden no están en el log."],
-      ["3: LeavesQty y OrdStatus no se comprueban contra OrderQty: cambió por un reemplazo."],
+      ["3: LeavesQty y OrdStatus no se comprueban con OrderQty: un reemplazo cambió OrderQty."],
     ]);
   });
 
@@ -554,10 +554,10 @@ describe("the readers", () => {
       labels: ["Row", "Row"],
     });
     expect(es).toEqual({
-      reader: ["delimited", "Historial de órdenes (delimitado)", ["fila", "filas"], "No se han encontrado filas en el texto pegado."],
-      reading: { id: "delimited", name: "Historial de órdenes (delimitado)", noun: ["fila", "filas"], empty: "No se han encontrado filas en el texto pegado." },
+      reader: ["delimited", "Historial de órdenes (formato delimitado)", ["fila", "filas"], "No se han encontrado filas en el texto pegado."],
+      reading: { id: "delimited", name: "Historial de órdenes (formato delimitado)", noun: ["fila", "filas"], empty: "No se han encontrado filas en el texto pegado." },
       filters: [{ key: "account", label: "Account" }, { key: "client", label: "Cliente" }, { key: "executor", label: "Ejecutor" }],
-      errors: [{ number: 2, position: null, rule: "columns", text: "Fila 2: 5 valores donde la cabecera tiene 10" }],
+      errors: [{ number: 2, position: null, rule: "columns", text: "Fila 2: 5 valores, pero la cabecera tiene 10" }],
       labels: ["Fila", "Fila"],
     });
   });

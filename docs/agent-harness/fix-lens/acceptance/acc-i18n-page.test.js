@@ -361,7 +361,7 @@ describe("a pasted log", () => {
     expect(q("#summary").textContent).toContain("Solo mensajes con incidencias");
     expect(q("#summary").textContent).toContain("Canceled · ejecutada en parte, el resto cancelado");
     expect(q("#summary").textContent).toContain("Comprado y vendido son las cantidades ejecutadas según los ExecutionReport de este log");
-    expect(q("#summary").textContent).toContain("No hay Logon en el log, así que no se comprueban los Heartbeat tardíos.");
+    expect(q("#summary").textContent).toContain("No hay Logon en el log, así que no se comprueba si hay retrasos en los Heartbeat.");
     expect(q("#timeline").textContent).toContain("se esperaba 3, se recibió 9");
     expect(q("#timeline").textContent).toContain("sec. 9");
     expect(q("#decode").textContent).toContain("Mensaje mal formado");
@@ -415,7 +415,7 @@ describe("a pasted log", () => {
     q("#order-find").dispatchEvent(new Event("input", { bubbles: true }));
     q("#summary button.order-pick").click();
     expect(texts("#summary button.show-all")).toEqual(["Mostrar todos los mensajes"]);
-    expect(q("#summary").textContent).toContain("Canceled · 40 ejecutado @ 10 · ejecutada en parte, el resto cancelado · según el mensaje 3");
+    expect(q("#summary").textContent).toContain("Canceled · 40 ejecutado @ 10 · ejecutada en parte, el resto cancelado · hasta el mensaje 3");
 
     goTo("#lang=en");
     expect(document.documentElement.lang).toBe("en");

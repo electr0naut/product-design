@@ -109,8 +109,8 @@ describe("what present gives", () => {
       "No rows found in the pasted text.",
     ]);
     expect(es).toEqual([
-      ["Historial de órdenes (delimitado)", "2 filas", "2 válidos", "0 mal formados", "2 órdenes", "0 con incidencias"],
-      ["Historial de órdenes (delimitado)", "1 fila", "1 válido", "0 mal formados", "1 orden", "0 con incidencias"],
+      ["Historial de órdenes (formato delimitado)", "2 filas", "2 válidos", "0 mal formados", "2 órdenes", "0 con incidencias"],
+      ["Historial de órdenes (formato delimitado)", "1 fila", "1 válido", "0 mal formados", "1 orden", "0 con incidencias"],
       "No se han encontrado filas en el texto pegado.",
     ]);
   });
@@ -124,7 +124,7 @@ describe("what present gives", () => {
     const trades = (log) => { const { note, empty, unmatched, leftOut } = present(analyse(log), {}, log).trades; return { note, empty, unmatched, leftOut }; };
     const { en, es } = await both(() => [trades(text), trades(more)]);
     const NOTE = "Bought and sold are filled quantities from execution reports in this log, counted once per ExecID, after trade cancels and corrections.";
-    const NOTA = "Comprado y vendido son las cantidades ejecutadas según los ExecutionReport de este log, contadas una vez por ExecID, después de las cancelaciones y correcciones de ejecución.";
+    const NOTA = "Comprado y vendido son las cantidades ejecutadas según los ExecutionReport de este log, contadas una vez por ExecID, tras aplicar las cancelaciones y correcciones de ejecución.";
     expect(en).toEqual([
       { note: NOTE, empty: null, unmatched: "1 trade cancel or correction refers to an execution that is not in this log.", leftOut: "1 fill was left out because its quantity or price is not a number." },
       { note: NOTE, empty: null, unmatched: "2 trade cancels or corrections refer to an execution that is not in this log.", leftOut: "2 fills were left out because their quantity or price is not a number." },
@@ -204,7 +204,7 @@ describe("what present gives", () => {
     expect(es).toEqual([
       ["#1", "Logon", "sec. 1", null, null, null],
       ["#5", "ExecutionReport", "sec. 2", "Repite el mensaje #4.", null, null],
-      ["#9", "ExecutionReport", "sec. 5", null, null, ["No comprobado: cancela o corrige una ejecución que no está antes en el log."]],
+      ["#9", "ExecutionReport", "sec. 5", null, null, ["No comprobado: cancela o corrige una ejecución que no aparece antes en el log."]],
       ["#15", "Mensaje mal formado", null, null, expect.stringMatching(/^Mensaje 15: CheckSum no coincide en la posición \d+$/), null],
     ]);
   });
@@ -262,10 +262,10 @@ describe("what present gives", () => {
     });
     expect(es).toEqual({
       stories: [
-        { ids: "C1 · O1", terms: "Buy 100 AAA @ 10 Limit", state: "Canceled · 40 ejecutado @ 10 · ejecutada en parte, el resto cancelado · según el mensaje 3", base: null },
-        { ids: "C2 · O2", terms: "Buy 100 AAA Market", state: 'Rejected · motivo: UnknownSymbol · "no such symbol" · según el mensaje 5', base: null },
-        { ids: "C3 · O3", terms: "Buy AAA", state: "PartiallyFilled · 55 ejecutado @ ≈8.36363636 · según el mensaje 7", base: "ejecuciones contadas desde el mensaje 6" },
-        { ids: "C4 · O4", terms: "Buy AAA", state: "PartiallyFilled · 40 ejecutado · según el mensaje 8", base: "ejecuciones contadas desde el mensaje 8" },
+        { ids: "C1 · O1", terms: "Buy 100 AAA @ 10 Limit", state: "Canceled · 40 ejecutado @ 10 · ejecutada en parte, el resto cancelado · hasta el mensaje 3", base: null },
+        { ids: "C2 · O2", terms: "Buy 100 AAA Market", state: 'Rejected · motivo: UnknownSymbol · "no such symbol" · hasta el mensaje 5', base: null },
+        { ids: "C3 · O3", terms: "Buy AAA", state: "PartiallyFilled · 55 ejecutado @ ≈8.36363636 · hasta el mensaje 7", base: "ejecuciones contadas desde el mensaje 6" },
+        { ids: "C4 · O4", terms: "Buy AAA", state: "PartiallyFilled · 40 ejecutado · hasta el mensaje 8", base: "ejecuciones contadas desde el mensaje 8" },
       ],
       states: ["Canceled · ejecutada en parte, el resto cancelado", "Rejected", "PartiallyFilled", "PartiallyFilled"],
     });
@@ -287,8 +287,8 @@ describe("what present gives", () => {
       [["BUY ↔ SELL: You chose to separate this pair by SubID and LocationID.", "comp", "Read as one session"]],
     ]);
     expect(es).toEqual([
-      ["BUY ↔ SELL: No hay Logon en el log, así que no se comprueban los Heartbeat tardíos."],
-      [["BUY ↔ SELL: No hay Logon para este par. Leído como una sola sesión, sus números de secuencia se rompen 0 veces; leído por SubID y LocationID, 2 veces. Así que es una sola sesión.", "sub", "Separar por SubID y LocationID"]],
+      ["BUY ↔ SELL: No hay Logon en el log, así que no se comprueba si hay retrasos en los Heartbeat."],
+      [["BUY ↔ SELL: No hay Logon para este par. Leído como una sola sesión, la secuencia se interrumpe 0 veces; separado por SubID y LocationID, 2 veces. Así que es una sola sesión.", "sub", "Separar por SubID y LocationID"]],
       [["BUY ↔ SELL: Ha elegido separar este par por SubID y LocationID.", "comp", "Leer como una sola sesión"]],
     ]);
   });
@@ -433,7 +433,7 @@ describe("what render and draw put on the page", () => {
     expect([en.showAll, en.clean]).toEqual([["Show all messages"], ["clean"]]);
     expect([es.showAll, es.clean]).toEqual([["Mostrar todos los mensajes"], ["sin incidencias"]]);
     expect(en.summary).toContain("Canceled · 40 filled @ 10 · filled in part, the rest cancelled · as of message 5");
-    expect(es.summary).toContain("Canceled · 40 ejecutado @ 10 · ejecutada en parte, el resto cancelado · según el mensaje 5");
+    expect(es.summary).toContain("Canceled · 40 ejecutado @ 10 · ejecutada en parte, el resto cancelado · hasta el mensaje 5");
     expect(en.summary).toContain("3 of 7 messages");
     expect(es.summary).toContain("3 de 7 mensajes");
     expect(en.timeline).toContain("seq 2");
@@ -453,7 +453,7 @@ describe("what render and draw put on the page", () => {
     expect(spanish.stats).toEqual(["15 mensajes", "14 válidos", "1 mal formado", "1 salto de secuencia", "3 órdenes"]);
     expect(spanish.decode).toContain("Mensaje mal formado");
     expect(spanish.decode).toContain("Repite el mensaje #4.");
-    expect(spanish.decode).toContain("No comprobado: esta ejecución no tiene una cantidad o un precio utilizables.");
+    expect(spanish.decode).toContain("No comprobado: a esta ejecución le falta una cantidad o un precio utilizable.");
     expect(spanish.summary).toContain("Comprado y vendido son las cantidades ejecutadas según los ExecutionReport de este log");
     expect(spanish.summary).toContain("Se dejó fuera 1 ejecución porque su cantidad o su precio no es un número.");
     expect(spanish.summary).toContain("1 con incidencias");
@@ -615,7 +615,7 @@ describe("the file work", () => {
       await w.work.handle({ type: "order", order: [0, 0] });
       return w.last("failed").text;
     };
-    expect(await refused("es")).toBe("El orden debe nombrar una vez cada índice de archivo.");
+    expect(await refused("es")).toBe("El orden debe incluir cada índice de archivo exactamente una vez.");
     expect(await refused()).toBe("Order must list every file index once.");
   });
 
