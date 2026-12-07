@@ -14,7 +14,9 @@ Technical design section 75. PRD AC-157 to AC-159, AC-169.
   `data-i18n-aria-label="<entry>"`. The entries are `page.*` (and `main.darkTheme` on the theme button); the
   English text of each entry equals the text in the HTML. Not the `<title>`, not the `<h1>`. The two `<h2>`
   headings keep their HTML exactly (`<h2>Timeline</h2>`, `<h2>Decode</h2>`) and are set by `main.js` from
-  `page.timelineHeading` and `page.decodeHeading`.
+  `page.timelineHeading` and `page.decodeHeading`. (`page.decode`, the button, and `page.decodeHeading`, the
+  heading, have the same English and different Spanish.) The theme button carries
+  `data-i18n="main.darkTheme"` in the HTML; its label is `main.darkTheme` or `main.lightTheme` as today.
 - In the masthead, after the theme button:
   `<nav id="language" aria-label="Language" data-i18n-aria-label="page.language"><a href="#lang=en" lang="en" hreflang="en">English</a> <a href="#lang=es" lang="es" hreflang="es">Español</a></nav>`.
   The two names are never translated.
@@ -35,10 +37,12 @@ custom properties only, no new colour.
   properties (`ariaLabel`, `ariaCurrent`, `placeholder`, `textContent`).
 - On `hashchange`: when `chooseLanguage` now gives another language than the current one, set it, label the
   page again (the theme button too), and do again what showed the log, with a new view as for a newly
-  opened log (filters, search, page, chosen order and the order tools cleared): a pasted log that is shown is
+  opened log (filters, search, page, chosen order, order sort and order find cleared): a pasted log that is shown is
   decoded again from the text that was decoded, and the textarea keeps its content; opened files are opened
   again (the worker is ended and the same files are opened in a new one), also when a reading is in
-  progress. With no log shown nothing else happens. When the language is the same, nothing happens at all.
+  progress. With no log shown (nothing decoded yet, or the file closed) nothing is drawn or opened. When the language
+  is the same, also when the new hash is empty or not exactly `#lang=en` or `#lang=es`, nothing happens at
+  all: the elements on the page stay the same elements.
 - The `open` message to the worker carries `language: 'es'` in Spanish. In English it has no `language`
   property, so it is `{ type: 'open', files }` as today. The worker's constructor line and `src/worker.js`
   do not change.

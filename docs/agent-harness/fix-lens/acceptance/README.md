@@ -699,3 +699,31 @@ fails on the old code and passes on the new; a change to tests alone has none, s
 Ubay withdrew the ticket (its cards were archived on 2026-12-06) and `acc-source-checks.test.js` is removed. Its
 one test that had passed ("the four modules pass the same checks") is retired by D-20261206-8.
 `test/filework.test.js` stays in `[mutation] source_text_tests`, as before.
+
+## The public page, FXL-76 to FXL-80 (2026-12-07)
+
+| File | Ticket | Tests |
+|---|---|---|
+| `acc-i18n.test.js` | FXL-76 | 24 |
+| `acc-i18n-logic.test.js` | FXL-77 | 25 |
+| `acc-i18n-present.test.js` | FXL-78 | 25 |
+| `acc-i18n-page.test.js` | FXL-79 | 30 |
+| `acc-release.test.js` | FXL-80 | 12 |
+
+Checked against a reference build made in four commits on FXL-74's tree, one per ticket: each file fails
+before its ticket and passes at it and at every later commit. Before their ticket, one test of
+`acc-i18n-present` passes from FXL-77 (texts that come from the readers), and three of `acc-i18n-page` pass
+from FXL-76 (the English page is as it was: the audit, the `open` message, the progress line); they guard
+what must stay true. `acc-release` passes with the reference `tools/build-release.mjs` on that tree and on
+FXL-74's, and fails without the script. With all five present the product's own tests pass as before.
+
+`acc-i18n.test.js` pins both sets of texts by a SHA-256 of their entries, so a change to a Spanish text after
+the check by another laboratory means a new hash here and an amended FXL-76.
+
+`acc-reader-page.test.js` changes by one line: `"./i18n/index.js"` joins its set of allowed imports
+(permission of Ubay Gonzalez, 2026-12-07). It passes on FXL-74's tree as before.
+
+Not covered: `framing.fieldWithoutEquals`, `main.rulesCleared`, `fix.reread` and `groups.unknownTag` in
+Spanish (no cheap way to reach them through the public functions; the last has the same Spanish as the two
+other unknown-tag entries); `src/worker.js` in a realm of its own (the fake worker shares the test's
+modules; the reviewer checked the real worker in headless Chromium on the reference build).

@@ -250,7 +250,7 @@ test("the layers: orders, summary, filters, paging and the page look up no FIX f
 });
 
 test("the layers: orders, summary, filters, paging and the page import no module that knows FIX", () => {
-  const allowed = new Set(["./limits.js", "./orders.js", "./summary.js", "./filters.js", "./paging.js", "./analyse.js", "./render.js", "./decimal.js", "./present.js"]);
+  const allowed = new Set(["./limits.js", "./orders.js", "./summary.js", "./filters.js", "./paging.js", "./analyse.js", "./render.js", "./decimal.js", "./present.js", "./i18n/index.js"]);
   for (const name of CORE) expect([name, imports(source(name)).filter((path) => !allowed.has(path))]).toEqual([name, []]);
   // the decimal module is the core's own: it imports nothing, so no FIX module comes in through it
   expect(imports(source("decimal"))).toEqual([]);

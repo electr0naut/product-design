@@ -37,7 +37,9 @@ Rules:
   code joins them as today: a framing error is `framing.error` with one of the `framing.*` problems as
   `{problem}`; the "No Logon for this pair" note is `sessions.noLogon`, `sessions.breaksComp` (with `tn`),
   `sessions.breaksSub` (with `tn`) and `sessions.eachOwn` or `sessions.oneSession`, joined by one space;
-  the parts of a timeline detail keep their `; ` and the list of an order check its `, `.
+  the parts of a timeline detail keep their `; ` and the list of an order check its `, `. Every join, space
+  and punctuation mark between entries stays the one of today's English; a reject's own text and other text
+  quoted from the log are appended as they are.
 - What is not translated stays as it is: FIX field, message type and value names, everything under
   `src/dictionary/`, the names of timeline events (`SequenceGap`, `HeartbeatLate`, `Fill`, ...), rule ids,
   and the words `src/readers/delimited.js` recognises in its input. Numbers are written as today.
