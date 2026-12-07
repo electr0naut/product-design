@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-07T01:49:01+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-07T12:27:43+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- kit commit is now b73c4365c03fc073060d7321e44b10fd8d9cd1ef
+- decision applied D-20261207-1: refreshed the fix-lens copies from 5022389f3540: design sha256 f0927fc46780, 77 hidden test files [commit a99955236512, 2026-12-07T11:24:47+00:00, signature: by a listed key]
+- decision applied D-20261207-2: loaded 5 ticket(s) from 5022389f3540. FXL-76: triage t_2462bc30, gate t_2d724800, triage waits on accept FXL-74. FXL-77: triage t_e59a00d0, gate t_cac7deca, triage waits on accept FXL-76. FXL-78: triage t_d60886f5, gate t_585711dd, triage waits on accept FXL-77. FXL-79: triage t_ace411d8, gate t_994656f6, triage waits on accept FXL-78. FXL-80: triage t_cf376575, gate t_6bf56f17, triage waits on accept FXL-79 [commit a99955236512, 2026-12-07T11:24:47+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -100,6 +101,11 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-72** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-76** (open): gatekeeper: todo, implementer: todo, planner: running, reviewer: todo, scribe: todo, triage: done
+- **FXL-77** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-78** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-79** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-80** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
 ## Blocks
 - none
