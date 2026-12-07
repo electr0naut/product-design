@@ -2237,3 +2237,206 @@ The gate of section 77 follows FXL-80 and has no ticket.
 | 4 | How the worker learns the language | In the `open` message | The worker's constructor is fixed by the page's source checks |
 | 5 | Subresource Integrity | On the stylesheet and the entry module; `SHA256SUMS` for the rest | Browsers do not check imported modules or workers against a hash |
 | 6 | An address that is not a file | 404 | Without `404.html` Cloudflare Pages answers every address with the page |
+
+## 80. Text of the log made fit to show (AC-171 to AC-175)
+
+Everything the page shows that came from the input (a field's value or tag, a party, an id, a time, a file
+name, a text built from them) passes one function before it reaches the page: `shownText(value)`, exported
+by `src/i18n/index.js`. It lives there because every module may already import that file (section 74) and
+because its one text, `shown.cut`, is in the catalogue.
+
+`shownText` does two things, in this order:
+
+1. **Cut.** A text longer than 1,000 characters (UTF-16 code units, the text's `length`) is cut to its first
+   1,000. The length reported is that of the text as given, written as in AC-161.
+2. **Codes.** In what is kept, each character of the list below becomes `U+` and four upper-case
+   hexadecimal digits.
+
+| Characters | Why |
+|---|---|
+| U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C | They change the direction of the text around them: `ok<U+202E>gnp.log` reads as `okgol.png` |
+| U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, U+007F, U+0080 to U+009F | Controls: not visible, some change the line. Tab, line feed and carriage return are kept, the page handles them |
+| U+2028, U+2029 | Line and paragraph separators that do not look like a line end in the log |
+| U+FEFF | Not visible |
+| U+D800 to U+DFFF without its pair | Not a character; shown as a box or nothing |
+
+The result of a cut text is `t('shown.cut', { start, count })`: `<first 1,000 characters>… (30,000
+characters in all)`.
+
+The order matters. Cutting first means the 1,000 are counted in the log's own characters, so the length
+shown is the length a technician would find in the file, and a text of 1,000 control characters is not cut
+because its codes are long. A pair that the cut splits shows as the code of its first half.
+
+**Where it is called.**
+
+- **At the sink, in `src/render.js`.** The one helper that puts a text into an element, and the one text
+  node the drawing makes (a field's tag), call `shownText`. So nothing that `present` gives can reach the
+  page without it, including what later tickets add, and `present` itself stays as it is: its values are
+  the log's, filters and picks compare the values themselves, and the worker's answers are not changed.
+  The cut is therefore applied to the whole text of an element. A line made of two values (`sender →
+  target`) is cut as one text, which is what bounds the layout: no element gets more than 1,000 characters
+  and the note.
+- **By value, for file names**, in `src/main.js` and `src/filework.js`: the name goes through `shownText`
+  before it is placed in a text of the catalogue (`{name}, {size}, {messages}`, `{name} is not a text
+  file.`), so that a long name cannot push the rest of that text out of the cut. The `file` property of the
+  worker's answers keeps the name as given, because the page compares it with the files it holds.
+
+Texts of the catalogue pass through `shownText` unchanged: none holds a character of the list and none is
+1,000 characters long.
+
+**Second layer.** `styles.css` gives `unicode-bidi: isolate` to the places that hold text of the log
+(`#file-label`, `#files span`, `#progress-text`, `.event span`, `.card-head span`, `.order-story strong`,
+`.order-story span`, `.session-version`, `.pair-text`). The codes are the protection; the isolation is for
+a direction character a later Unicode version adds, which then cannot reorder the page's own words next to
+it. Table cells and list items are isolated by the browser already.
+
+**What is not covered.** Invisible characters outside the list (U+200B zero-width space, U+00AD soft
+hyphen, U+2060 word joiner, the tag characters) are shown as they are: they do not change direction and the
+decision's list does not name them. Look-alike letters of other scripts are text.
+
+## 81. What a card and a filter list draw at most (AC-176 to AC-179)
+
+The limits are in `src/present.js`, because what `present` gives is what crosses from the worker to the
+page: a message of 600,000 fields gave 108 MB of data for one card.
+
+| What | Limit | What is said |
+|---|---|---|
+| Fields of one card | 2,000 | `moreFields`: `514 more fields are not shown.` in `p.more-fields` after the table |
+| Findings of one card | 2,000 | `moreFindings`: `99 more findings are not shown.` in `p.more-findings` after the list |
+| Values of one filter list (and of the list of files) | 500 | `more`: `The first 500 of 1,204 values are listed.` in `span.filter-more` in the list's label |
+
+`analyse` is not changed: the message is read, checked and counted whole, its findings count in the summary,
+and an order whose terms come after the 2,000th field is still an order.
+
+A value that is not among the first 500 cannot be chosen from the list. The search box (section 68) finds
+it.
+
+**Lists that are kept.** `src/render.js` keeps each filter list it made, by key: the `label.filter`, its
+`select` and its entries, with the label, the text of `All`, the note and the values it was made from. A
+draw compares what `present` gives now with the kept one, by content, and when they are equal puts the kept
+element into the new panel and sets only `selectedIndex` and `disabled`. The comparison costs at most 500
+string comparisons a list. It has to be by content: on the file path every answer of the worker is a copy.
+A kept list holds a reference to the handlers of the latest draw. When the values, the note or the language
+change the list is made anew.
+
+## 82. Lists that grew with the square (AC-180 to AC-182)
+
+**Reports of one execution.** `duplicates` in `src/orderbook.js` gave each report the list of the others:
+n lists of n-1 numbers. Now, when an execution is in more than 20 other messages, all its reports get one
+list, the numbers of every report of it in log order, their own included. `present` leaves the report's own
+number out when it names the first 20 and counts `length - 1` others. With 20 others or fewer nothing
+changes, so every existing test of the lists holds. The threshold is the number the card names: below it
+the whole list is shown and the copies are small. The ticket does not fix this shape: a build may keep the
+first 21 numbers and a count instead. What it fixes is the sentence, and that what `analyse` returns for
+8,000 reports is at most 2.5 times what it returns for 4,000 (everything reachable counted; before 3.6
+times, now 2.0).
+
+| Reports of one ExecID | Before | After |
+|---|---|---|
+| 10,000 (paste, Node) | analyse 3.7 s, present 1.5 s, 924 MB | analyse 1.1 s, present 0.07 s, 108 MB |
+| numbers kept for 6,000 | 35,994,000 | 6,000 |
+
+**Resend requests.** `src/timeline.js` compared each message that can answer (PossDup, GapFill) with every
+open request of its stream. Now an answer is only recorded while the log is read. When the timeline is
+finished, the requests of each stream are sorted by the first number of their range and a segment tree over
+that order holds the furthest range end among the requests asked so far. Requests and answers are then
+walked in log order: a request is switched on in the tree when it is reached; an answer walks the tree and
+visits only the requests whose range holds its number. Requests for the same range that were asked before
+the same answers share one list of them, and the reading of a list (runs resent, gap-filled, not answered)
+is worked out once per list; each event still gets its own `resend` object.
+
+The meaning is unchanged. It was checked by running both versions on 12,000 generated scenarios (about
+125,000 requests, 44,000 of them answered): no difference.
+
+What is left: requests with different ranges that all hold the same answers still cost one step for each
+request and answer, because each has to be given the answer. A log made of such requests is bounded by the
+limits of the file (500,000 messages).
+
+## 83. Reading files (AC-183 to AC-186)
+
+**The longest line.** `createPieceReader` (`src/pieces.js`) keeps the bytes since the last line end until
+the next one, and joins them into one string. Without a line end it keeps the whole file, and at about
+512 MiB the engine refuses the string. The reader now counts the bytes since the last LF or CR across the
+pieces and refuses at 268,435,457 (256 MiB and one byte) with `pieces.lineTooLong`, through the same path as the refusal of a log
+that is too large; the file work stops reading. Only a piece that can take the line past the limit is
+looked at byte by byte.
+
+Why 256 MiB. A log whose messages follow each other with no line end at all is one line to the reader. A
+first limit of 16 MiB refused such logs (200,000 messages, 26.7 MB, read before). With 256 MiB that file is
+read (Chromium: 5.5 s), and so is one of 450,000 messages and 255 MB (27 s). The longest string the reader
+then makes is the line and at most 4 MiB and 16 KB of the lines before it, about 260 MiB, under the
+shortest engine limit for one string (V8: 536,870,888 characters). A line at the limit costs memory: the
+bytes kept, the pieces of text and the joined string, about 0.9 GB at the peak for a line of 256 MiB, and
+about 2 GB for 255 MB of messages with no line end (their fields are made before the count of messages is
+checked). Before this section the same files were read with the same cost, up to the string limit.
+
+**Unexpected errors.** The file work throws four errors of its own, with texts of the catalogue; they are
+now of a class of their own, and only their text is posted. Any other error is posted as
+`filework.unexpected`. The page shows `main.unexpected` where it showed an error's message (the worker's
+error event, a post that throws, a worker that cannot start). The engine's message is not shown anywhere;
+it is still in the browser's console, where the browser puts it.
+
+**gzip members.** The browser's `DecompressionStream` reads one member, fails on a byte after it, gives no
+position, and on failure drops output not yet read. The file work therefore feeds it so that no write
+crosses a place where a member can begin (`1F 8B`). If the stream fails on a write that begins at such a
+place, is not the first of its member, and is preceded by four bytes that equal the number of bytes the
+member gave (a member ends with its size), the member ended there with all its output read, and a new
+stream reads on from that write. Every other failure is damage. The size check is what tells a member that
+ended from a member that was cut: without it a truncated member followed by a whole one was accepted with
+part of its content missing.
+
+Checked in Chromium on the built pages: one to 400 members, an empty member, a message across two members,
+two members of 460 KB each, and nine kinds of damage.
+
+In Node, whose stream reads members itself, the same code gives the same results except one: a first member
+with a wrong check followed by a whole member is read (Node reports the error late). Browsers refuse it.
+The tests use a stand-in that behaves as the browsers do.
+
+**The note.** `decodePaste` in `src/main.js` always clears the note and the offer to read the other files.
+
+## 84. The page's own policy (AC-187)
+
+The `<meta>` policy of `index.html` becomes `default-src 'self'; connect-src 'none'; object-src 'none';
+base-uri 'none'; form-action 'none'`. `default-src 'self'` already limited plugins to the page's own files;
+`base-uri` has no fallback to `default-src`, so it was not limited at all when the page is served without
+the headers. `cspValue` of `tools/audit-source.mjs` is the same text.
+
+The header tests (G10) are not changed. `test/build-release.test.js` compares the whole table with a
+written copy, and a changed value fails it. The mutation tool reported 28 of 28 changes to the table as not
+caught because, with coverage per test, it runs a change only against the tests that executed its line, and
+the table is executed once, by the first test that loads the builder. That is how the tool chooses tests,
+not a gap in them.
+
+## 85. Tickets for the fix round
+
+| Ticket | What | Depends on |
+|---|---|---|
+| FXL-81 | `shownText`: codes for hidden characters, the first 1,000 characters; the second layer; every new text of the round (section 80) | FXL-80 |
+| FXL-82 | 2,000 fields and findings a card, 500 values a filter list, lists kept between draws (section 81) | FXL-81 |
+| FXL-83 | Many reports of one execution kept in linear space, the short sentence; resend requests matched through an index (section 82) | FXL-82 |
+| FXL-84 | The 256 MiB line, catalogue text for unexpected errors, every gzip member, the note of an earlier file (section 83) | FXL-83 |
+| FXL-85 | The page's own policy (section 84) | FXL-84 |
+
+The gate of section 77 is run again on the release made after FXL-85.
+
+## 86. Decisions of the fix round
+
+| # | Question | Decision | Why |
+|---|---|---|---|
+| 1 | Where the text is made fit | At the one place where the drawing sets an element's text, and by value for file names | A place nobody can forget; `present` and the filters keep the log's own values |
+| 2 | Cut first or codes first | Cut first | The length shown is the length in the file; codes do not use up the 1,000 |
+| 3 | A line of two values | Cut as one text | What has to be bounded is the text of one element; the note says the length of the whole |
+| 4 | Which module holds `shownText` | `src/i18n/index.js` | Every module may import it already; its text is in the catalogue |
+| 5 | All new texts in the first ticket | Yes | The catalogue files and their pinned hashes change once (as in FXL-76) |
+| 6 | Where the limits of a card and a list are applied | In `present` | It is what the worker posts; 108 MB for one card before |
+| 7 | A limit on the findings of a card | 2,000, with a line | Not in the owner's decisions; without it a card of 600,000 fields still lists 1,199,999 findings. Waits for his word |
+| 8 | How lists are compared between draws | By content | The worker's answers are copies; identity would never match |
+| 9 | Shape of `also` for many reports | The reference: one shared list of all, own number included, above 20 others. The ticket leaves the shape free and bounds the growth | No copy per report; existing tests of small groups unchanged; a build with the first ones and a count is as good |
+| 10 | When requests are matched | After the log is read, through a sorted order and a tree | Each answer visits only the requests that hold it; same results (12,000 scenarios compared) |
+| 11 | What a line is | Bytes between LF or CR | It is what the reader keeps in memory; simple to state |
+| 12 | Pasted text and the line limit | Not limited | It is already one string; the paste limit of 10 MB is far below 256 MiB |
+| 13 | How the next gzip member is found | Writes cut at `1F 8B`, restart on a failure there if the size before it matches | The stream gives no position; the size check keeps a cut member from passing |
+| 14 | What an unexpected error says | One sentence of the catalogue | The decision; the engine's text stays in the console |
+| 15 | The header tests and the mutation tool (G10) | Nothing changed | The existing test fails on any changed value; the tool's report came from per-test coverage of a table that is executed once |
+| 16 | The size of the line limit | 256 MiB | 16 MiB refused logs with no line ends; 256 MiB keeps the longest string at about half of the shortest engine limit |
+| 17 | A test of the time of resend matching | None; the reviewer measures after landing | Only a file at the limit of 500,000 messages shows it, and such a test takes 37 minutes on a build without the fix |

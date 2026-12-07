@@ -709,6 +709,73 @@ decisions are in `drafts/public-page-draft.md`; he answered them on 2026-12-06.
   from and under which licence, and that the page is not affiliated with the FIX Trading Community.
 - AC-170: After launch a scan of the page's dependencies runs every week and its result is reported.
 
+## The page with a hostile log (v3.2)
+
+The security gate of AC-167 was run on the release made from FXL-80. Nothing was found that runs a script,
+sends data or stores anything. What was found is that a log built for the purpose can make the page say
+something other than what the log holds (a file name that reads as another name), can make the tab stop
+answering for seconds or run out of memory, and that some failures are told in the engine's English words.
+The findings are G1 to G14 of `validation/public-release/findings.md`. The gate's rule (no medium finding
+left open) is not met until G1 to G5 are closed. The six limits below were proposed by the reviewer and accepted by Ubay Gonzalez on 2026-12-07 (see
+Approvals).
+
+### US-032: The page stays readable and honest with a hostile log
+
+**As a** support technician who opens a log somebody else sent
+**I want** the page to show what the log holds, in the time and memory a normal log takes, whatever was put
+in it
+**So that** a crafted log can neither mislead me nor take my browser down
+
+- AC-171: A character that changes the direction of text or cannot be seen is never shown raw: the direction
+  controls (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C), the C0 and C1 controls other than
+  the separators the page handles (tab, line feed, carriage return), U+2028, U+2029, U+FEFF and a surrogate
+  without its pair are shown as their code, `U+202E`. This holds for every text that comes from the input,
+  wherever the page shows it: values, ids, parties, times, tags, file names, the texts of refusals.
+- AC-172: A text from the input longer than 1,000 characters is shown as its first 1,000 characters and its
+  whole length (`… (30,000 characters in all)`). The log is still read with the whole value; filters and
+  search use the value itself.
+- AC-173: No place on the page gets a text longer than 1,000 characters and that note, also where two
+  values are shown together (sender and target).
+- AC-174: As a second layer the places that show text of the log are set apart for direction in the style
+  sheet (`unicode-bidi: isolate`), so that a character the list does not know cannot reorder the page's own
+  words around it.
+- AC-175: The texts added by this story are in both sets of texts; figures in them are written as in AC-161.
+- AC-176: A card shows the first 2,000 fields of its message and then one line that says how many more are
+  not shown. The message is still read, checked and counted in full.
+- AC-177: A card lists the first 2,000 findings of its message and then says how many more there are.
+  (Added by the reviewer: a message of N fields can have about 2 N findings. It waits for Ubay Gonzalez's
+  word.)
+- AC-178: A filter list shows the first 500 values and then says how many values there are.
+- AC-179: The filter lists are not made again on a draw that does not change them.
+- AC-180: When the same execution is in more than 20 other messages, a card names the first 20 and says how
+  many there are.
+- AC-181: The memory and time taken by reports of one execution grow with their number, not with its
+  square.
+- AC-182: Matching resend requests with their answers takes time that grows with the size of the log, not
+  with the number of requests times the number of answers. What is matched does not change. The time is
+  measured by the reviewer after the ticket lands, not by a test.
+- AC-183: The longest line the page reads from a file is 256 MiB (268,435,456 bytes). A file with a longer
+  line is refused with a text of the page, in the page's language, soon after the limit is passed. A log
+  whose messages follow each other with no line end is one line; up to that size it is read as before.
+- AC-184: An error the page did not expect is told with a text of the page, in the page's language. The
+  engine's own message is never shown.
+- AC-185: Every member of a gzip file is read (`cat a.gz b.gz` is a valid file). A damaged file is still
+  refused as damaged.
+- AC-186: The note about an earlier file does not stay on the page while a log opened or pasted later is
+  shown.
+- AC-187: The policy the page carries itself names `object-src 'none'` and `base-uri 'none'`, as the
+  response header does.
+
+G10 (changes to the response headers that the mutation tool reported as not caught) is not a fault: the
+repository's test fails on any changed header value; the tool's report came from how it chooses the tests
+to run. Nothing is changed for it.
+
+Not in this story, by decision: millions of line breaks pasted into the browser's own text box (G11), the
+time a file of 256 MiB to 1 GiB takes to read in the worker (G12), and the advisories in the test tools
+(G14).
+
+After this story the gate of AC-167 is run again on a new release, with the two re-checks of each fix.
+
 ## Technical Requirements
 
 ### TR-001: FIX Field Dictionary
@@ -962,4 +1029,5 @@ The test with real FIX logs and a deployment have not happened. Ubay started pha
 - **PRD v2.0, theme F (US-019, step 3b):** approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"), in answer to the draft of the same day. He had asked for it the same day: "lets decouple the frontend from the backend from the best of our ability to plug other protocols formats of input and even stuff that isnt FIX so that we can reuse pieces for decoding and summarising orders history files".
 - **PRD v3.0:** approved by Ubay Gonzalez on 2026-12-02 ("approved"), in answer to the request of the same day to approve or correct the draft and its six decisions, each with a recommendation. The phasing (themes A, B and G in phase 3) he had agreed on 2026-11-27; he chose to continue with FIX Lens on 2026-12-02 ("1"). The limit of 500,000 messages in place of 1,000,000 he set the same day ("go with the recommendation"), in answer to the measurements and the three limits offered, 500,000 recommended.
 - **PRD v3.1 (the public page, US-030 and US-031):** asked for by Ubay Gonzalez on 2026-12-05 (quoted in the section); the plan and its five decisions agreed by him on 2026-12-06 ("1. fine. 2 suggest. 3 ok. 4 I think you can handle it. 5 agreed"). AC-169 was added by the reviewer when writing this section and is not in the plan he saw; it waits for his word.
+- **PRD v3.2 (the page with a hostile log, US-032):** the six limits (2,000 fields, 1,000 characters, 500 entries, 20 reports, the list of characters shown as codes, the longest line) were proposed by the reviewer on 2026-12-07 with the findings of the security gate; Ubay Gonzalez answered "go on". Two things were changed by the reviewer afterwards and told to him the same day, and stand unless he objects: the longest line is 256 MiB, not the 16 MiB first proposed, because 16 MiB refuses logs that have no line ends; and AC-177 (2,000 findings shown per card) is new.
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.

@@ -1,0 +1,149 @@
++++
+key = "FXL-84"
+title = "Reading files: long lines, unexpected errors, gzip members, the note of an earlier file"
+rank = 84
+blocked_by = ["FXL-83"]
+labels = []
++++
+Technical design section 83. PRD AC-183, AC-184, AC-185, AC-186.
+
+Four faults in how files are read. A gzip file of 1 MB that expands to one line of 1 GiB is read for about
+50 seconds and then fails with the engine's `Invalid string length`, in English on the Spanish page too. A
+valid gzip file of two members (`cat a.gz b.gz`) is refused as damaged. And the note about a refused file
+stays on the page while a log pasted afterwards is shown. The texts are in the catalogue since FXL-81; this
+ticket changes neither catalogue file.
+
+**A line longer than 256 MiB** (`src/pieces.js`). A line is a run of bytes with no line feed (0x0A) and no
+carriage return (0x0D). The piece reader counts the bytes since the last of either, across the pieces it is
+given (for a gzip file these are the bytes after decompression). A line of 268,435,456 bytes is read. When a
+line reaches 268,435,457 bytes the reader refuses, in the same way it refuses a log that is too large (the
+same shape, and every later `push` and `end` gives the refusal again), with the warning
+`t('pieces.lineTooLong', { limit: '268,435,456' })`:
+
+- `A line of the log is longer than 268,435,456 bytes; FIX Lens does not read lines that long.`
+- `Una línea del log tiene más de 268,435,456 bytes; FIX Lens no lee líneas tan largas.`
+
+The file work passes that warning on as it passes the other one: the answer to `open` is
+`{ type: 'refused', reason: <the warning>, file: <the name>, ... }`, without `damaged`, and the page shows
+it in the note as any refusal. The file is not read further: once a line is too long, no read of the file
+goes beyond its first 335,544,320 bytes (the limit and 64 MiB), however large the file is. The count must
+not slow down the reading of ordinary logs (look at each byte only in a piece that can take the line past
+the limit).
+
+Why 256 MiB and not less: a log whose messages follow each other with no line end at all is one line to
+the reader, and such logs must keep working (a file of 200,000 messages and 26.7 MB with no line end is
+read, as before). Why not more: a line is joined into one string, and the shortest limit an engine has for
+one string is about 512 MiB. Pasted text is not affected.
+
+For your own tests: reading a line of the limit to its end takes about ten seconds and 1 GB of memory (the
+default time of a test is 5 seconds), so read one such line once; a line that is too long is refused in
+under a second, and the piece reader can be given 64 pieces of 4 MiB with no line end after them without
+turning any of it into text.
+
+**An error nobody expected.** Two kinds of error reach the visitor: the four things the file work refuses
+in its own words (`filework.openOne`, `filework.unknownType`, `filework.notReady`, `filework.badOrder`),
+whose texts stay as they are, and everything else (a read of the file that fails, an engine error). For
+everything else:
+
+- `src/filework.js` posts `{ type: 'failed', text: t('filework.unexpected') }` (with the `id` when it posts
+  one today), in the language of the last `open`. The error's own message is not posted.
+- `src/main.js` shows `t('main.unexpected')` in the note in the three places where it shows an error's own
+  message today: the worker's `error` event, a `postMessage` that throws, and a worker that cannot be
+  started.
+
+Both texts are `FIX Lens could not read the log because of an unexpected error.` and
+`FIX Lens no ha podido leer el log por un error inesperado.`.
+
+**Every member of a gzip file** (`src/filework.js`). A gzip file may hold several members one after the
+other; its content is the content of all of them joined. The browsers' `DecompressionStream('gzip')` reads
+one member, fails when any byte follows it, does not say where the member ended, and when it fails drops the
+output not yet read. Node's own reads all members, so the fault does not show there: the tests replace
+`globalThis.DecompressionStream` with one that behaves as the browsers' does before the file work is
+loaded. Make the stream with `new DecompressionStream('gzip')` at the time a file is read.
+
+One way that works with such a stream, and that the reference build uses:
+
+- A member begins with the bytes `1F 8B`. Feed the stream so that no write crosses a place where a member
+  could begin: cut each write before any `1F` that is followed by `8B` (or that is the last byte in hand).
+  Such bytes also occur inside compressed data; that only makes a write shorter.
+- Count the bytes the stream has given for the current member. Remember the last four bytes fed before each
+  write.
+- When the stream fails on a write that is not the first of its member and that begins where a member could
+  begin, and the four bytes before that write, read as a little-endian number, equal the count of bytes
+  given modulo 2^32 (the last four bytes of a member are its size), then the member ended exactly there and
+  all of its output was read: start a new stream and feed it from that write on. The bytes read, the
+  progress and the limits go on as for one stream.
+- Any other failure is damage, as today: a failure in the first write of a member, in a write that does not
+  begin with `1F 8B`, or where the four bytes do not match.
+
+What must hold, however it is built: a file of one, two, three or 400 members is read whole, with the
+messages of all members in order; an empty member anywhere changes nothing; a message may begin in one
+member and end in the next; members larger than one write (several hundred kilobytes) work; members written
+by other tools work (a file name in the header, stored blocks, data that holds `1F 8B`). The answer is
+`ready` with `bytes` the size of the file as stored. And damage is still refused as damaged
+(`<name> is damaged and cannot be read`, `damaged: true`): text or a lone `1F` after the last member, the
+first bytes of a member and nothing else, a member cut short, a member whose check does not match, in the
+first place or in a later one, and a first member cut short (in its last bytes, or in its data) followed by
+a whole member.
+
+**The note of an earlier file** (`src/main.js`). When a pasted log is decoded, the note (`#file-note`) is
+emptied and hidden and the offer to read the other files is withdrawn, always, not only when that offer is
+showing. So the note about a file that was refused, that failed, or whose worker broke does not stay over a
+pasted log.
+
+**Existing tests.** Three existing tests expect an error's own message where the page's text is now shown.
+This ticket changes exactly these four lines, and no other line of an existing test. This is the owner's
+written permission for them.
+
+In `test/filepage.test.js`, in `test_filepage_worker_error_displays_message_and_recreates_worker`:
+
+```
+-  expect(get('#file-note').textContent).toBe(message);
++  expect(get('#file-note').textContent).toBe('FIX Lens could not read the log because of an unexpected error.');
+```
+
+In `test/filework.test.js`, in `test_handle_invalid_or_failed_work_resolves_and_recovers`:
+
+```
+-      await failed({ type: 'view', id: 21 }, 'bad read 3');
+-    } else await failed({ type: 'open', files: [broken] }, `bad read ${read}`,
++      await failed({ type: 'view', id: 21 }, 'unexpected error');
++    } else await failed({ type: 'open', files: [broken] }, 'unexpected error',
+```
+
+and in `test_open_gzip_slice_error_posts_failed_with_read_text`:
+
+```
+-    { type: 'failed', text: 'camera storage disconnected' },
++    { type: 'failed', text: 'FIX Lens could not read the log because of an unexpected error.' },
+```
+
+Acceptance criteria
+- AC1: A file of 1 MiB of letters, a line feed, a line of 268,435,456 letters, a carriage return and one
+  Heartbeat is read (`ready`, one message): the line is counted from the last line feed or carriage
+  return, wherever the reads of the file fall.
+- AC2: The same file with one letter more in the long line is answered `refused` with the English text
+  above, `file` the name, and no `damaged`; after `open` with `language: 'es'` the Spanish text. A long
+  line after two real messages is refused in the same way.
+- AC3: When the long line is followed by 128 MiB more, and when the file is one line of 1 GiB, it is
+  refused with that text and no read of it goes beyond its first 335,544,320 bytes.
+- AC4: A gzip file that expands to one line of 268,435,457 bytes is refused with that text (Spanish after
+  `language: 'es'`). This one is read with the engine's own `DecompressionStream`.
+- AC5: A file whose read throws (`RangeError: Invalid string length`, or any `Error`) is answered
+  `{ type: 'failed', text: 'FIX Lens could not read the log because of an unexpected error.' }`, in Spanish
+  after `language: 'es'`. The answers `No file is ready.`, `Open at least one file.` and
+  `Unknown message type: bogus` are as before.
+- AC6: On the page, a worker's error event, a `postMessage` that throws and a `Worker` constructor that
+  throws each show that text in `#file-note`, in the page's language, and the error's own message is
+  nowhere in the page.
+- AC7: With a `DecompressionStream` that reads one member, the files described above are read whole
+  (messages counted: 1, 2, 3, 2 with an empty member between or last, 2 when a message crosses two members,
+  400, 40,000 in two large members, 4 in members of other makes), and a view of the last one has its cards.
+- AC8: With that stream, each kind of damage above is refused with `x.log.gz is damaged and cannot be read`
+  and `damaged: true`.
+- AC9: After a file is refused, or fails, or its worker breaks, and a log is then pasted and decoded,
+  `#file-note` is hidden and empty and the log's cards are shown.
+- AC10: Every existing test passes; the only changes to existing tests are the four lines above.
+
+Files expected to change: `src/pieces.js`, `src/filework.js`, `src/main.js`; `test/filepage.test.js` (one
+line), `test/filework.test.js` (three lines); new tests.

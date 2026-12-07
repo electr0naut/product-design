@@ -171,7 +171,7 @@ describe("the catalogues", () => {
   test("the two have the same keys in the same order", async () => {
     const { en, es } = await catalogues();
     expect(Object.keys(es)).toEqual(Object.keys(en));
-    expect(Object.keys(en).length).toBe(253);
+    expect(Object.keys(en).length).toBe(263);
   });
 
   test("every key names its part and its text: lower-case part, a dot, then the name", async () => {
@@ -220,12 +220,12 @@ describe("the catalogues", () => {
   test("the English catalogue is the one of the ticket, byte for byte", async () => {
     const { en } = await catalogues();
     expect(createHash("sha256").update(JSON.stringify(Object.entries(en))).digest("hex"))
-      .toBe("02bca1b826aad79bce5fad028041c49be2ec3cf24b1adc6731d076b91e8975bf");
+      .toBe("670a2be5321009f8ffed4af160bbac8a9365402aeb18144c7591e2f66adfd380");
   });
 
   test("the Spanish catalogue is the one of the ticket, byte for byte", async () => {
     const { es } = await catalogues();
     expect(createHash("sha256").update(JSON.stringify(Object.entries(es))).digest("hex"))
-      .toBe("6dcac47ca6fe2255a9519e524ca438fa81ec35e9496ce92f5ba1c8d8ff5bb988");
+      .toBe("8e46ccda46b48ec18c61fc2b9612952a113099fc7086d107d0f2563413e8a525");
   });
 });
