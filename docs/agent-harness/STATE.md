@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-07T16:22:51+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-07T16:51:30+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- finished: FXL-79
+- finished: FXL-80
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -104,7 +104,7 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-77** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-78** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-79** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-80** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-80** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -113,11 +113,11 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-79', 'enabled': True, 'passed': 1082, 'total': 1095, 'regressions': [], 'trusted_main': '8230b6968fecf4c34625fe542f5e9a64d3b0bf26'}
+{'ticket': 'FXL-80', 'enabled': True, 'passed': 1094, 'total': 1094, 'regressions': [], 'trusted_main': 'df6139ad5f06e90eac72b6e93a0609bfe7e9e6ed'}
 
 ## Claude's usage windows
 - `five_hour`, resets 2026-12-07 17:00 +0100: 4 calls, $5.90 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
-- `seven_day`, resets 2026-12-11 19:00 +0100: 3 calls, $2.61 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.75)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 4 calls, $3.79 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.75)
 
 ## Profiles
 | profile | default | fallbacks |
