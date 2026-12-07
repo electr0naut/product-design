@@ -51,3 +51,12 @@ tickets alone: at each of the eight commits every test of that ticket and the on
 that passed at one commit fails at a later one. Two tests of `test_acc_late.py` (a load of repeats, and a change
 matching does not see, leave the sign-off) pass from RCD-17, since they check that nothing changes; they must
 keep passing at RCD-18.
+
+Known gaps after phase 2, 2026-12-07 (from the surviving mutants in `runs/RCD-14.md` and `runs/RCD-16.md`):
+no test tells an exclusive broker lock from a shared one in the tolerance route
+(`matching.lock_broker_tolerance(conn, broker, shared=False)` in `src/recondesk/api/brokers.py`), and no test
+reads the message of a 404 on a break (`"Not found."` in `src/recondesk/api/breaks.py`). Neither can be a ticket
+of its own: a ticket that only adds tests has no test that fails before and passes after, so it cannot land.
+The message check is to be added to `test_acc_breaks.py` with the first phase 3 ticket that touches breaks,
+after a run against the landed code. The lock is left untested on purpose: a test of it has to time two
+connections against each other, and timing tests have held four landings on the busy VM.
