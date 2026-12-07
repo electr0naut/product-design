@@ -2083,3 +2083,157 @@ each kind, an order picked.
 | 5 | Malformed messages and search | Not shown while a search is set | A search is a filter, and every filter hides them (AC-054) |
 | 6 | Search on the file path | Read the log again for each new search; keep the latest result | Keeping the text of 500,000 messages is the memory step 1 removed; at 95.9 MB a read is well under 2 s |
 | 7 | Sort by last message | Highest last message first | The orders active most recently are the ones asked about |
+
+## 74. Texts in two languages (AC-157, AC-158, AC-160 to AC-162)
+
+Every text a person reads comes from one of two sets of texts with the same entries.
+
+- `src/i18n/en.js` and `src/i18n/es.js` each export one frozen object: an entry name such as
+  `validate.required` and its text, `{label} is required in {name} and is missing`. Plain strings only.
+  Names are `<module>.<what>`. A text with a singular and a plural has two entries, `.one` and `.other`,
+  each a whole phrase.
+- `src/i18n/index.js` holds the language of the page as module state and exports:
+  `LANGUAGES` (`['en', 'es']`); `setLanguage(code)` (a code not in `LANGUAGES` means English);
+  `language()`; `t(name, values)`; `tn(name, count, values)`, which is `t` of `name.one` when the count is
+  1 and of `name.other` otherwise, with `count` among the values; and `chooseLanguage(hash, preferred)`.
+- `t` finds the entry with `Object.hasOwn` and fills `{word}` places in one pass, so a value that itself
+  holds `{x}` is never filled again. An entry that does not exist, or a place with no value, throws: a
+  missing text is a failed test and never a blank (AC-162).
+- `chooseLanguage`: a hash that is exactly `#lang=en` or `#lang=es` decides. Otherwise the first entry of
+  the browser's preferred languages does: `es` or `es-…` gives Spanish, anything else English (AC-157).
+- A module asks for a text when it makes it, never when it is loaded, because the language is set after
+  loading. English is the language until one is set, so everything that runs without a page (the logic
+  modules under test) gives the English of before (AC-160).
+
+What is not in the sets: FIX field, message type and value names and everything under `src/dictionary/`;
+the name FIX Lens; the names of timeline events (`SequenceGap`, `HeartbeatLate`, `Fill`, …), which the code
+compares and which are written like FIX names; ids, classes, rule ids and the `type` and `step` values of the
+messages between page and worker; the words the order-history reader recognises in its input; `KB` and `MB`.
+Counts and sizes are written with `en-US` grouping in both languages (AC-161): FIX prices use the decimal
+point, and one way of writing figures on a page that shows both avoids misreading `1.204`.
+
+Where the code compared or rewrote a finished text, it now keeps the parts: a framing error keeps its problem
+and position and its text is made once (no ` at position N` rewritten afterwards); `unknown value` and
+`not answered` are told by the record, not by the words; a progress `step` stays the value it was and the
+page turns it into text. A text made in one language is never compared in the other: changing the language
+makes the results again (section 75).
+
+The Spanish is written by the reviewer and checked against the English by a model from another laboratory
+(AC-163); the check and what it changed are filed in `validation/`.
+
+The import rules of the product's tests name which modules a module may import. `./i18n/index.js` is added
+to them, and `src/readers/delimited.js`, which imported nothing, may import it too (permission of
+Ubay Gonzalez, 2026-12-07, "yes", in answer to the request for these two edits of
+`test/static-checks.test.js`).
+
+## 75. The language on the page (AC-157, AC-159, AC-169)
+
+- `index.html` keeps its English text. An element whose text, placeholder or `aria-label` is read by a person
+  names its entry in `data-i18n`, `data-i18n-placeholder` or `data-i18n-aria-label`. The two `h2` headings
+  are set by `main.js`. The title and the `h1` are the product name.
+- The masthead gains `nav#language` with two links, `English` (`#lang=en`) and `Español` (`#lang=es`),
+  each in its own language whatever the page's. The current one has `aria-current="true"`.
+- After `main`, `footer#about` holds three sentences: nothing leaves the browser; the FIX dictionary is from
+  the FIX Trading Community's Orchestra files under the Apache License 2.0; FIX Lens is not affiliated with
+  the FIX Trading Community.
+- At the start `main.js` sets the language from `chooseLanguage(location.hash, navigator.languages)`, sets
+  `<html lang>` and fills every named element. Attributes are set through properties (`ariaLabel`,
+  `ariaCurrent`), since `setAttribute` stays forbidden (section 9).
+- On `hashchange`, when the language differs: it is set, the page is labelled again, and what showed the
+  log is done again with a new view: a pasted log is decoded again from the text that was decoded; opened
+  files are opened again in a new worker. With no log shown nothing else happens.
+- The worker learns the language from the `open` message, which carries `language` when it is not English;
+  the worker's address and constructor stay as section 57 fixes them.
+- Nothing is stored: the language lives in the address and in memory only.
+
+## 76. The release folder (AC-164, AC-165, AC-169)
+
+`node tools/build-release.mjs <new folder>` makes the folder that is uploaded. It uses Node's standard library
+only and reads nothing but the repository, so the same commit gives the same bytes. It refuses a folder that
+exists. It exports `buildRelease(out)` and `HEADERS`, and writes:
+
+| File | What |
+|---|---|
+| `styles.css`, every file under `src/` | copied byte for byte (the modules, the worker, the two sets of texts, the dictionary with its `LICENSE` and `SOURCE.md`) |
+| `index.html` | the repository's page with `integrity="sha384-..."` added to the stylesheet link and to the module script tag, and nothing else changed |
+| `404.html` | a fixed page that says `Not found.`, so that an address that is not a file answers 404 and not the page |
+| `_headers` | one rule, `/*`, with the headers below, in the form Cloudflare Pages reads |
+| `SHA256SUMS` | one line `<sha256>  <path>` for every other file, sorted by path, in the form `sha256sum -c` reads |
+
+Nothing else is in it: no test, no tool, no `node_modules`, no package file.
+
+The headers, on every answer:
+
+| Header | Value |
+|---|---|
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests` |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+| `Referrer-Policy` | `no-referrer` |
+| `Permissions-Policy` | every feature the browsers name, each with `()` |
+| `Cross-Origin-Opener-Policy` | `same-origin` |
+| `Cross-Origin-Embedder-Policy` | `require-corp` |
+| `Cross-Origin-Resource-Policy` | `same-origin` |
+
+The page keeps its own `<meta>` policy (section 8); a browser applies both, so the header can only tighten it.
+The header is what stops framing: `frame-ancestors` has no effect in a `<meta>`.
+
+What the hashes do and do not do. The `integrity` values make the browser refuse a stylesheet or an entry
+module that differs from the one the page names. They do not cover the modules the entry imports or the
+worker, and they cannot protect against someone who can change `index.html` itself. The protection against a
+changed upload is `SHA256SUMS`: it is published with the release tag, and anyone can fetch the files of the
+site and compare. The owner compares staging and production with it (AC-168).
+
+The footer of AC-169 is page text (section 75). The licence it names is in the release at
+`src/dictionary/LICENSE`.
+
+## 77. The security gate and the upload (AC-166 to AC-168, AC-170)
+
+No code. The gate is run by the reviewer on a release folder made from a tagged commit, as section 4 of
+`drafts/public-page-draft.md` sets out: five model reviews from four laboratories, each blind to the others,
+and the scanners. What is added here is what each one is given and how the results are joined.
+
+- **Given to every reviewer:** the tagged source, the release folder, this section and section 76, the threat
+  list of the plan (section 3), and nothing about the other reviewers. Read-only.
+- **Asked of every reviewer:** findings in one form: a title, the file and line, the way to reproduce it, the
+  harm, a severity (critical, high, medium, low, note) with its reason, and a fix. A finding with no way to
+  reproduce it is a question, not a finding.
+- **Joined by the reviewer:** every finding is reproduced or refuted with evidence before it counts. Findings
+  from two sources about one fault are one finding with two sources. Nothing is dropped without a written
+  reason.
+- **The run of hostile logs:** 10,000 generated logs in each language against the served release in headless
+  Chromium: markup and script in every field, file name and JSON value, oversized and nested input, damaged
+  gzip, text built to make a pattern slow. It watches for a script that runs, an element the page did not
+  make, a request beyond the page's own files, storage, and a tab that stops answering.
+- **Staging:** the owner uploads the folder to a Cloudflare Pages address that only his login opens. The
+  scans that send requests (ZAP, testssl.sh, the header check, the hostile logs, AC-166) run there.
+- **The report:** `validation/public-release-<tag>.md`, with every finding, its sources, verdict, fix and the
+  two re-checks of each fix, and the `SHA256SUMS` of the release it is about.
+- **Production:** after the owner approves the report in writing he uploads the same folder a second time.
+  The reviewer then fetches every file of the public address and compares it with `SHA256SUMS`.
+- **Afterwards:** a weekly job runs `npm audit` and osv-scanner on the repository and reports the result.
+  The page itself has no third-party code at run time; the scan is about the tools that test and build it.
+
+## 78. Tickets for the public page
+
+| Ticket | What | Depends on |
+|---|---|---|
+| FXL-76 | `src/i18n`: the two sets of texts and `t`, `tn`, `setLanguage`, `chooseLanguage` (section 74); the two permitted test edits | FXL-74 |
+| FXL-77 | The logic modules take their texts from the sets: framing, decoding, validation, groups, sessions, timeline, order checks, the two readers (section 74) | FXL-76 |
+| FXL-78 | The presentation, paging, drawing and file work take their texts from the sets; the worker sets the language from `open` (sections 74 and 75) | FXL-77 |
+| FXL-79 | The page: named elements, the switch, the footer, the language from the address, changing it with a log shown (section 75) | FXL-78 |
+| FXL-80 | `tools/build-release.mjs` (section 76) | FXL-79 |
+
+The gate of section 77 follows FXL-80 and has no ticket.
+
+## 79. Decisions the PRD left open for the public page
+
+| # | Question | Decision | Why |
+|---|---|---|---|
+| 1 | How figures are written in Spanish | As in English | One page shows counts and FIX prices; two conventions invite misreading |
+| 2 | Timeline event names | Not translated | They are identifiers the code compares, written like FIX names |
+| 3 | Changing language with a log shown | The log is read again, the view starts new | Texts are made with the results; keeping filters across two languages would compare texts of different languages |
+| 4 | How the worker learns the language | In the `open` message | The worker's constructor is fixed by the page's source checks |
+| 5 | Subresource Integrity | On the stylesheet and the entry module; `SHA256SUMS` for the rest | Browsers do not check imported modules or workers against a hash |
+| 6 | An address that is not a file | 404 | Without `404.html` Cloudflare Pages answers every address with the page |
