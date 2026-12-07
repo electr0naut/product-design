@@ -1,12 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-07T13:01:18+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-07T13:04:25+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- hold: hidden regression after FXL-76
-- finished: FXL-76
-- holds now: accept FXL-76 (hidden regression after FXL-76)
+- decision applied D-20261207-3: refreshed the fix-lens copies from e7681323d6f2: design sha256 f0927fc46780, 77 hidden test files [commit 099a067c4344, 2026-12-07T12:02:49+00:00, signature: by a listed key]
+- decision applied D-20261207-4: released accept FXL-76 (t_2d724800), held after a hidden regression [commit 099a067c4344, 2026-12-07T12:02:49+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -103,7 +103,7 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-76** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-77** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-77** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 - **FXL-78** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-79** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-80** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
@@ -112,7 +112,7 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - none
 
 ## Holds
-- accept FXL-76 (hidden regression after FXL-76)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-76', 'enabled': True, 'passed': 1004, 'total': 1096, 'regressions': ['test/acc-findings.test.js > validate over 10,000 messages finishes in under half a second (TR-005)'], 'trusted_main': 'cdfcefa4fd6986209448d25e56efc59f1ffd8bdd'}
