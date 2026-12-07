@@ -1,0 +1,844 @@
+From 613b0d2436173f417d8474c25876692985e8ead2 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 7 Dec 2026 12:37:25 +0100
+Subject: [PATCH 1/2] FXL-76: Add English and Spanish localization catalogs
+
+---
+ src/i18n/en.js             | 272 +++++++++++++++++++++++++++++++++++++
+ src/i18n/es.js             | 272 +++++++++++++++++++++++++++++++++++++
+ src/i18n/index.js          |  33 +++++
+ test/i18n.test.js          | 103 ++++++++++++++
+ test/static-checks.test.js |  10 +-
+ 5 files changed, 685 insertions(+), 5 deletions(-)
+ create mode 100644 src/i18n/en.js
+ create mode 100644 src/i18n/es.js
+ create mode 100644 src/i18n/index.js
+ create mode 100644 test/i18n.test.js
+
+diff --git a/src/i18n/en.js b/src/i18n/en.js
+new file mode 100644
+index 0000000..03cf303
+--- /dev/null
++++ b/src/i18n/en.js
+@@ -0,0 +1,272 @@
++export default Object.freeze({
++  'page.tagline': 'Runs entirely in this page. Nothing you paste is sent, stored or logged.',
++  'page.language': 'Language',
++  'page.notStarted': 'FIX Lens did not start. Open it through a web server, not as a file from disk.',
++  'page.openFile': 'Open a log file',
++  'page.dropHint': 'or drop a file anywhere on this page',
++  'page.closeFile': 'Close file',
++  'page.cancel': 'Cancel',
++  'page.readOthers': 'Read the other files',
++  'page.pasteLabel': 'Paste FIX log',
++  'page.decode': 'Decode',
++  'page.search': 'Search',
++  'page.searchPlaceholder': 'text, tag=value or #number',
++  'page.find': 'Find',
++  'page.sortOrders': 'Sort orders by',
++  'page.sortFirst': 'First message',
++  'page.sortLast': 'Last message',
++  'page.sortState': 'State',
++  'page.findOrders': 'Find orders by ID',
++  'page.findOrdersPlaceholder': 'ClOrdID, OrderID or ExecID',
++  'page.summary': 'Decode summary',
++  'page.timelineHeading': 'Timeline',
++  'page.decodeHeading': 'Decode',
++  'page.aboutPrivacy': 'Nothing leaves your browser: the page makes no request with your data and stores nothing.',
++  'page.aboutDictionary': 'FIX dictionary: FIX Trading Community Orchestra, Apache License 2.0.',
++  'page.aboutAffiliation': 'FIX Lens is not affiliated with the FIX Trading Community.',
++
++  'main.darkTheme': 'Dark theme',
++  'main.lightTheme': 'Light theme',
++  'main.bytes.one': '{count} byte',
++  'main.bytes.other': '{count} bytes',
++  'main.messages.one': '{count} message',
++  'main.messages.other': '{count} messages',
++  'main.progress': '{step}: {read} of {total}, {messages}',
++  'main.stepReading': 'Reading',
++  'main.stepReadingFile': 'Reading {name}',
++  'main.stepSessions': 'Sessions',
++  'main.stepOrders': 'Orders',
++  'main.stepPreparing': 'Preparing the page',
++  'main.stepSearching': 'Searching',
++  'main.fileRow': '{name}, {size}, {messages}, {first} to {last}',
++  'main.earlier': 'Earlier',
++  'main.later': 'Later',
++  'main.files': '{count} files',
++  'main.fileLabel': '{name}, {size}',
++  'main.readyLabel': '{name}, {size}, {messages}',
++  'main.rulesCleared': 'Session rules were cleared because the order of the files changed',
++
++  'filework.capture': '{name} is a network capture. FIX Lens cannot read it yet.',
++  'filework.notText': '{name} is not a text file.',
++  'filework.damaged': '{name} is damaged and cannot be read',
++  'filework.openOne': 'Open at least one file.',
++  'filework.files': '{count} files',
++  'filework.empty': 'No FIX messages found in the file.',
++  'filework.errorAt': 'Message {number}: {problem} at line {line}, column {column}',
++  'filework.errorAtFile': 'Message {number}: {problem} at {file}, line {line}, column {column}',
++  'filework.unknownType': 'Unknown message type: {type}',
++  'filework.notReady': 'No file is ready.',
++  'filework.badOrder': 'Order must list every file index once.',
++
++  'pieces.tooLarge': 'Log has {bytes} bytes and {messages} message candidates; split the log into smaller chunks.',
++
++  'limits.tooLarge': 'Log has {bytes} bytes and {messages} message candidates; split the log into smaller chunks.',
++
++  'framing.error': 'Message {number}: {problem} at position {position}',
++  'framing.noBeginString': 'no BeginString',
++  'framing.fieldWithoutEquals': "field without '='",
++  'framing.badTag': "bad tag '{tag}'",
++  'framing.headerOrder': 'header order wrong',
++  'framing.missingChecksum': 'missing CheckSum (tag 10)',
++  'framing.checksumFormat': 'CheckSum format wrong',
++  'framing.bodyLengthNotNumber': 'BodyLength (9) not a number',
++  'framing.bodyLengthMismatch': 'BodyLength (9) says {expected}, actual {actual}',
++  'framing.checksumMismatch': 'CheckSum mismatch',
++
++  'decode.unknownValue': 'unknown value',
++  'decode.unknownTag': 'Unknown tag {tag}',
++  'decode.label': 'Message {number}: {title}',
++  'decode.unsupported': 'unsupported version {version}',
++
++  'validate.unknownTag': 'Unknown tag {tag}',
++  'validate.required': '{label} is required in {name} and is missing',
++  'validate.duplicate': '{label} appears more than once',
++  'validate.emptyValue': '{label} has no value',
++  'validate.notInCodeSet': '{label} has a value that is not in its code set',
++  'validate.badFormat': '{label} does not have the form of {type}',
++
++  'groups.unknownTag': 'Unknown tag {tag}',
++  'groups.requiredInEntry': '{label} is required in each {group} entry and is missing from entry {entry}',
++  'groups.count.one': '{label} says {value}, {count} entry found',
++  'groups.count.other': '{label} says {value}, {count} entries found',
++  'groups.outside': '{label} belongs to the {group} group and appears outside it',
++  'groups.notInMessage': '{label} is not defined for {name} in {version}',
++  'groups.first': 'A {group} entry must start with {label}',
++
++  'execution.noExecType': 'ExecutionReport (no ExecType)',
++  'execution.execType': 'ExecutionReport (ExecType {execType})',
++
++  'sessions.choseSub': 'You chose to separate this pair by SubID and LocationID.',
++  'sessions.choseComp': 'You chose to read this pair as one session.',
++  'sessions.logonsSplit': 'Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.',
++  'sessions.logonsSame': 'The Logons of this pair carry the same SubIDs and LocationIDs, so it is one session.',
++  'sessions.noLogon': 'No Logon for this pair.',
++  'sessions.breaksComp.one': 'Read as one session its sequence numbers break {count} time;',
++  'sessions.breaksComp.other': 'Read as one session its sequence numbers break {count} times;',
++  'sessions.breaksSub.one': 'read by SubID and LocationID, {count} time.',
++  'sessions.breaksSub.other': 'read by SubID and LocationID, {count} times.',
++  'sessions.eachOwn': 'So each is its own session.',
++  'sessions.oneSession': 'So it is one session.',
++  'sessions.noLogonInLog': 'No Logon in the log, so late heartbeats are not checked.',
++  'sessions.noInterval': 'The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.',
++  'sessions.unreadable.one': '{count} message has no readable SendingTime (52) and is not checked for late heartbeats.',
++  'sessions.unreadable.other': '{count} messages have no readable SendingTime (52) and are not checked for late heartbeats.',
++
++  'timeline.rejects': 'rejects #{number} ({name})',
++  'timeline.rejectsMissing': 'rejects number {number}, which is not in this log',
++  'timeline.tagNamed': 'tag {tag} {name}',
++  'timeline.tag': 'tag {tag}',
++  'timeline.messageType': 'message type {type}',
++  'timeline.reason': 'reason: {reason}',
++  'timeline.badRange': 'the range asked cannot be read',
++  'timeline.asked': 'asked {begin} to {end}',
++  'timeline.askedLatest': 'asked {begin} to the latest ({end})',
++  'timeline.resent': 'resent {runs}',
++  'timeline.gapFilled': 'gap-filled {runs}',
++  'timeline.notAnswered': 'not answered {runs}',
++  'timeline.late': 'nothing from {sender} between {from} and {to}; the interval is {interval} s',
++  'timeline.restart': 'restart',
++  'timeline.backToOne': 'numbers back to 1',
++  'timeline.continued': 'numbers continued',
++  'timeline.wentTo': 'numbers went to {seq}, expected {expected}',
++  'timeline.resetFlag': 'ResetSeqNumFlag set',
++  'timeline.dailyReset': 'daily reset',
++  'timeline.noTestReqId': 'no TestReqID (112)',
++  'timeline.testNotAnswered': 'not answered in this log',
++  'timeline.answers': 'answers #{number}',
++  'timeline.answeredBy': 'answered by #{number}',
++  'timeline.notBefore': 'number {seq} is not in this log before it',
++  'timeline.repeats': 'repeats #{number}',
++  'timeline.expected': 'expected {expected}, received {seq}',
++  'timeline.newSeqNo': 'NewSeqNo {next} is not above the expected {expected}; the expected number does not move',
++  'timeline.noLogout': "the session's last message, #{number}, was not a Logout",
++
++  'orderbook.notCheckedFill': 'Not checked: this fill has no usable quantity or price.',
++  'orderbook.notCheckedReference': 'Not checked: it cancels or corrects an execution that is not in the log before it.',
++  'orderbook.notCheckedTruncated': "Not checked: the order's first messages are not in the log.",
++  'orderbook.replaceNote': 'LeavesQty and OrdStatus not checked against OrderQty: it changed by a replace.',
++  'orderbook.sourceBase': '#{number} for {quantity}',
++  'orderbook.sourceMore': '{list} and {count} more',
++  'orderbook.noFills': 'no fills',
++  'orderbook.cumQty': 'CumQty is {cumQty}; the fills give {total} ({source}).',
++  'orderbook.avgPxZero': 'AvgPx is {avgPx}; the fills give 0 ({source}).',
++  'orderbook.avgPx': 'AvgPx is {avgPx}; the fills give {average} ({source}).',
++  'orderbook.leavesTerminal': 'LeavesQty is {leavesQty}; it is 0 for an order that is {status}.',
++  'orderbook.leavesDifference': 'LeavesQty is {leavesQty}; OrderQty {orderQty} minus CumQty {cumQty} gives {difference}.',
++  'orderbook.filledCumQty': 'OrdStatus is Filled, but CumQty {cumQty} is not OrderQty {orderQty}.',
++  'orderbook.filledLeaves': 'OrdStatus is Filled, but LeavesQty is {leavesQty}.',
++  'orderbook.partiallyFilled': 'OrdStatus is PartiallyFilled, but CumQty is {cumQty}.',
++  'orderbook.cumDown': 'CumQty went down from {previous} (#{number}) to {cumQty} without a trade cancel or correction.',
++  'orderbook.fokPartial': 'A FOK order was filled in part: {filled} of {orderQty}.',
++  'orderbook.filledInFull': 'filled in full',
++  'orderbook.filledInPart': 'filled in part, the rest cancelled',
++  'orderbook.cancelledNoFill': 'cancelled without a fill',
++
++  'present.seq': 'seq {number}',
++  'present.tradeNote': 'Bought and sold are filled quantities from execution reports in this log, counted once per ExecID, after trade cancels and corrections.',
++  'present.noTrades': 'No orders or fills in the messages shown.',
++  'present.noEvents': 'No timeline events found.',
++  'present.unmatched.one': '{count} trade cancel or correction refers to an execution that is not in this log.',
++  'present.unmatched.other': '{count} trade cancels or corrections refer to an execution that is not in this log.',
++  'present.leftOut.one': '{count} fill was left out because its quantity or price is not a number.',
++  'present.leftOut.other': '{count} fills were left out because their quantity or price is not a number.',
++  'present.shownOf': '{shown} of {total} {nouns}',
++  'present.total': '{count} {noun}',
++  'present.valid.one': '{count} valid',
++  'present.valid.other': '{count} valid',
++  'present.malformed.one': '{count} malformed',
++  'present.malformed.other': '{count} malformed',
++  'present.gaps.one': '{count} sequence gap',
++  'present.gaps.other': '{count} sequence gaps',
++  'present.orders.one': '{count} order',
++  'present.orders.other': '{count} orders',
++  'present.withFindings.one': '{count} with findings',
++  'present.withFindings.other': '{count} with findings',
++  'present.separate': 'Separate by SubID and LocationID',
++  'present.readAsOne': 'Read as one session',
++  'present.reason': 'reason: {reason}',
++  'present.filledAt': '{quantity} filled @ {price}',
++  'present.filled': '{quantity} filled',
++  'present.asOf': 'as of message {number}',
++  'present.fillsCountedFrom': 'fills counted from message {number}',
++  'present.repeatsEvent': 'repeats #{number}',
++  'present.alsoTo': '#{number} (to {target})',
++  'present.listAnd': '{items} and {last}',
++  'present.also.one': 'The same execution is in message {list}.',
++  'present.also.other': 'The same execution is in messages {list}.',
++  'present.answers': 'answers #{number}',
++  'present.notAnswered': 'not answered',
++  'present.answeredBy': 'answered by #{number}',
++  'present.malformedTitle': 'Malformed message',
++  'present.repeatsMessage': 'Repeats message #{number}.',
++  'present.file': 'File',
++  'present.place': '{file}, line {line}',
++  'present.noMatch': 'No {nouns} match the current filters.',
++
++  'paging.messages': 'messages',
++  'paging.items': '{label} {from} to {to} of {total}',
++  'paging.itemsShown': '{label} {from} to {to} of {total} shown',
++  'paging.sessions': 'Sessions {from} to {to} of {total}',
++  'paging.sessionsShown': 'Sessions {from} to {to} of {total} shown',
++  'paging.orders': 'Orders {from} to {to} of {total}',
++  'paging.ordersShown': 'Orders {from} to {to} of {total} shown',
++  'paging.symbols': 'Symbols {from} to {to} of {total}',
++  'paging.symbolsShown': 'Symbols {from} to {to} of {total} shown',
++
++  'render.symbol': 'Symbol',
++  'render.buyOrders': 'Buy orders',
++  'render.bought': 'Bought',
++  'render.avgBuy': 'Avg buy',
++  'render.sellOrders': 'Sell orders',
++  'render.sold': 'Sold',
++  'render.avgSell': 'Avg sell',
++  'render.net': 'Net',
++  'render.all': 'All',
++  'render.onlyFindings': 'Only messages with findings',
++  'render.clearFilters': 'Clear filters',
++  'render.session': 'Session',
++  'render.messages': 'Messages',
++  'render.first': 'First',
++  'render.last': 'Last',
++  'render.gaps': 'Gaps',
++  'render.tooLow': 'Too low',
++  'render.resends': 'Resends',
++  'render.rejects': 'Rejects',
++  'render.restarts': 'Restarts',
++  'render.late': 'Late',
++  'render.clean': 'clean',
++  'render.pageFirst': 'First',
++  'render.pagePrevious': 'Previous',
++  'render.pageNext': 'Next',
++  'render.pageLast': 'Last',
++  'render.showAll': 'Show all messages',
++  'render.order': 'Order',
++  'render.orderSession': 'Session',
++  'render.terms': 'Terms',
++  'render.state': 'State',
++  'render.filled': 'Filled',
++  'render.avgPx': 'Avg px',
++  'render.findings': 'Findings',
++  'render.tag': 'Tag',
++  'render.field': 'Field',
++  'render.value': 'Value',
++  'render.meaning': 'Meaning',
++
++  'fix.name': 'FIX log',
++  'fix.noun.one': 'message',
++  'fix.noun.other': 'messages',
++  'fix.empty': 'No FIX messages found in the pasted text.',
++  'fix.account': 'Account',
++  'fix.reread': 'Could not reread the FIX message.',
++
++  'delimited.name': 'Order history (delimited)',
++  'delimited.noun.one': 'row',
++  'delimited.noun.other': 'rows',
++  'delimited.empty': 'No rows found in the pasted text.',
++  'delimited.label': 'Row',
++  'delimited.account': 'Account',
++  'delimited.client': 'Client',
++  'delimited.executor': 'Executor',
++  'delimited.rowError': 'Row {number}: {count} values where the header has {expected}',
++  'delimited.tooLarge': 'Text has {bytes} bytes and {messages} rows; split it into smaller parts.',
++});
+diff --git a/src/i18n/es.js b/src/i18n/es.js
+new file mode 100644
+index 0000000..f4e6574
+--- /dev/null
++++ b/src/i18n/es.js
+@@ -0,0 +1,272 @@
++export default Object.freeze({
++  'page.tagline': 'Funciona por completo en esta página. Nada de lo que pegue se envía, se guarda ni se registra.',
++  'page.language': 'Idioma',
++  'page.notStarted': 'FIX Lens no se ha iniciado. Ábralo a través de un servidor web, no como un archivo del disco.',
++  'page.openFile': 'Abrir un archivo de log',
++  'page.dropHint': 'o suelte un archivo en cualquier parte de esta página',
++  'page.closeFile': 'Cerrar archivo',
++  'page.cancel': 'Cancelar',
++  'page.readOthers': 'Leer los demás archivos',
++  'page.pasteLabel': 'Pegar log FIX',
++  'page.decode': 'Decodificar',
++  'page.search': 'Buscar',
++  'page.searchPlaceholder': 'texto, tag=valor o #número',
++  'page.find': 'Buscar',
++  'page.sortOrders': 'Ordenar las órdenes por',
++  'page.sortFirst': 'Primer mensaje',
++  'page.sortLast': 'Último mensaje',
++  'page.sortState': 'Estado',
++  'page.findOrders': 'Buscar órdenes por ID',
++  'page.findOrdersPlaceholder': 'ClOrdID, OrderID o ExecID',
++  'page.summary': 'Resumen de la decodificación',
++  'page.timelineHeading': 'Cronología',
++  'page.decodeHeading': 'Decodificación',
++  'page.aboutPrivacy': 'Nada sale de su navegador: la página no hace ninguna petición con sus datos y no guarda nada.',
++  'page.aboutDictionary': 'Diccionario FIX: FIX Trading Community Orchestra, Apache License 2.0.',
++  'page.aboutAffiliation': 'FIX Lens no está afiliado a la FIX Trading Community.',
++
++  'main.darkTheme': 'Tema oscuro',
++  'main.lightTheme': 'Tema claro',
++  'main.bytes.one': '{count} byte',
++  'main.bytes.other': '{count} bytes',
++  'main.messages.one': '{count} mensaje',
++  'main.messages.other': '{count} mensajes',
++  'main.progress': '{step}: {read} de {total}, {messages}',
++  'main.stepReading': 'Leyendo',
++  'main.stepReadingFile': 'Leyendo {name}',
++  'main.stepSessions': 'Sesiones',
++  'main.stepOrders': 'Órdenes',
++  'main.stepPreparing': 'Preparando la página',
++  'main.stepSearching': 'Buscando',
++  'main.fileRow': '{name}, {size}, {messages}, {first} a {last}',
++  'main.earlier': 'Antes',
++  'main.later': 'Después',
++  'main.files': '{count} archivos',
++  'main.fileLabel': '{name}, {size}',
++  'main.readyLabel': '{name}, {size}, {messages}',
++  'main.rulesCleared': 'Las reglas de sesión se han borrado porque cambió el orden de los archivos',
++
++  'filework.capture': '{name} es una captura de red. FIX Lens aún no puede leerla.',
++  'filework.notText': '{name} no es un archivo de texto.',
++  'filework.damaged': '{name} está dañado y no se puede leer',
++  'filework.openOne': 'Abra al menos un archivo.',
++  'filework.files': '{count} archivos',
++  'filework.empty': 'No se han encontrado mensajes FIX en el archivo.',
++  'filework.errorAt': 'Mensaje {number}: {problem} en la línea {line}, columna {column}',
++  'filework.errorAtFile': 'Mensaje {number}: {problem} en {file}, línea {line}, columna {column}',
++  'filework.unknownType': 'Tipo de mensaje desconocido: {type}',
++  'filework.notReady': 'No hay ningún archivo listo.',
++  'filework.badOrder': 'El orden debe incluir cada índice de archivo exactamente una vez.',
++
++  'pieces.tooLarge': 'El log tiene {bytes} bytes y {messages} posibles mensajes; divídalo en partes más pequeñas.',
++
++  'limits.tooLarge': 'El log tiene {bytes} bytes y {messages} posibles mensajes; divídalo en partes más pequeñas.',
++
++  'framing.error': 'Mensaje {number}: {problem} en la posición {position}',
++  'framing.noBeginString': 'sin BeginString',
++  'framing.fieldWithoutEquals': "campo sin '='",
++  'framing.badTag': "tag incorrecto '{tag}'",
++  'framing.headerOrder': 'orden de la cabecera incorrecto',
++  'framing.missingChecksum': 'falta CheckSum (tag 10)',
++  'framing.checksumFormat': 'formato de CheckSum incorrecto',
++  'framing.bodyLengthNotNumber': 'BodyLength (9) no es un número',
++  'framing.bodyLengthMismatch': 'BodyLength (9) indica {expected}, la longitud real es {actual}',
++  'framing.checksumMismatch': 'CheckSum no coincide',
++
++  'decode.unknownValue': 'valor desconocido',
++  'decode.unknownTag': 'Tag desconocido {tag}',
++  'decode.label': 'Mensaje {number}: {title}',
++  'decode.unsupported': 'versión no admitida {version}',
++
++  'validate.unknownTag': 'Tag desconocido {tag}',
++  'validate.required': '{label} es obligatorio en {name} y falta',
++  'validate.duplicate': '{label} aparece más de una vez',
++  'validate.emptyValue': '{label} no tiene valor',
++  'validate.notInCodeSet': '{label} tiene un valor que no está en su conjunto de códigos',
++  'validate.badFormat': '{label} no se ajusta al formato de {type}',
++
++  'groups.unknownTag': 'Tag desconocido {tag}',
++  'groups.requiredInEntry': '{label} es obligatorio en cada entrada de {group} y falta en la entrada {entry}',
++  'groups.count.one': '{label} indica {value}, se encontró {count} entrada',
++  'groups.count.other': '{label} indica {value}, se encontraron {count} entradas',
++  'groups.outside': '{label} pertenece al grupo {group} y aparece fuera de él',
++  'groups.notInMessage': '{label} no está definido para {name} en {version}',
++  'groups.first': 'Una entrada de {group} debe empezar por {label}',
++
++  'execution.noExecType': 'ExecutionReport (sin ExecType)',
++  'execution.execType': 'ExecutionReport (ExecType {execType})',
++
++  'sessions.choseSub': 'Ha elegido separar este par por SubID y LocationID.',
++  'sessions.choseComp': 'Ha elegido leer este par como una sola sesión.',
++  'sessions.logonsSplit': 'Los Logon de este par llevan SubID o LocationID distintos, así que cada uno es una sesión propia.',
++  'sessions.logonsSame': 'Los Logon de este par llevan los mismos SubID y LocationID, así que es una sola sesión.',
++  'sessions.noLogon': 'No hay Logon para este par.',
++  'sessions.breaksComp.one': 'Leído como una sola sesión, la secuencia se interrumpe {count} vez;',
++  'sessions.breaksComp.other': 'Leído como una sola sesión, la secuencia se interrumpe {count} veces;',
++  'sessions.breaksSub.one': 'separado por SubID y LocationID, {count} vez.',
++  'sessions.breaksSub.other': 'separado por SubID y LocationID, {count} veces.',
++  'sessions.eachOwn': 'Así que cada uno es una sesión propia.',
++  'sessions.oneSession': 'Así que es una sola sesión.',
++  'sessions.noLogonInLog': 'No hay Logon en el log, así que no se comprueba si hay retrasos en los Heartbeat.',
++  'sessions.noInterval': 'El Logon no tiene un HeartBtInt (108) utilizable, así que no se comprueba si hay retrasos en los Heartbeat.',
++  'sessions.unreadable.one': '{count} mensaje no tiene un SendingTime (52) legible y queda fuera de la comprobación de retrasos en los Heartbeat.',
++  'sessions.unreadable.other': '{count} mensajes no tienen un SendingTime (52) legible y quedan fuera de la comprobación de retrasos en los Heartbeat.',
++
++  'timeline.rejects': 'rechaza #{number} ({name})',
++  'timeline.rejectsMissing': 'rechaza el mensaje número {number}, que no está en este log',
++  'timeline.tagNamed': 'tag {tag} {name}',
++  'timeline.tag': 'tag {tag}',
++  'timeline.messageType': 'tipo de mensaje {type}',
++  'timeline.reason': 'motivo: {reason}',
++  'timeline.badRange': 'no se puede leer el rango solicitado',
++  'timeline.asked': 'pidió de {begin} a {end}',
++  'timeline.askedLatest': 'pidió de {begin} al último ({end})',
++  'timeline.resent': 'reenviados {runs}',
++  'timeline.gapFilled': 'cubiertos con GapFill {runs}',
++  'timeline.notAnswered': 'sin respuesta {runs}',
++  'timeline.late': 'ningún mensaje de {sender} entre {from} y {to}; el intervalo es de {interval} s',
++  'timeline.restart': 'reinicio',
++  'timeline.backToOne': 'los números vuelven a 1',
++  'timeline.continued': 'los números continúan',
++  'timeline.wentTo': 'los números pasaron a {seq}, se esperaba {expected}',
++  'timeline.resetFlag': 'ResetSeqNumFlag activado',
++  'timeline.dailyReset': 'reinicio diario',
++  'timeline.noTestReqId': 'sin TestReqID (112)',
++  'timeline.testNotAnswered': 'sin respuesta en este log',
++  'timeline.answers': 'responde a #{number}',
++  'timeline.answeredBy': 'respondido por #{number}',
++  'timeline.notBefore': 'el número {seq} no aparece en este log antes de este mensaje',
++  'timeline.repeats': 'repite #{number}',
++  'timeline.expected': 'se esperaba {expected}, se recibió {seq}',
++  'timeline.newSeqNo': 'NewSeqNo {next} no es mayor que el esperado {expected}; el número esperado no cambia',
++  'timeline.noLogout': 'el último mensaje de la sesión, #{number}, no fue un Logout',
++
++  'orderbook.notCheckedFill': 'No comprobado: a esta ejecución le falta una cantidad o un precio utilizable.',
++  'orderbook.notCheckedReference': 'No comprobado: cancela o corrige una ejecución que no aparece antes en el log.',
++  'orderbook.notCheckedTruncated': 'No comprobado: los primeros mensajes de la orden no están en el log.',
++  'orderbook.replaceNote': 'LeavesQty y OrdStatus no se comprueban con OrderQty: un reemplazo cambió OrderQty.',
++  'orderbook.sourceBase': '#{number} por {quantity}',
++  'orderbook.sourceMore': '{list} y {count} más',
++  'orderbook.noFills': 'sin ejecuciones',
++  'orderbook.cumQty': 'CumQty es {cumQty}; las ejecuciones dan {total} ({source}).',
++  'orderbook.avgPxZero': 'AvgPx es {avgPx}; las ejecuciones dan 0 ({source}).',
++  'orderbook.avgPx': 'AvgPx es {avgPx}; las ejecuciones dan {average} ({source}).',
++  'orderbook.leavesTerminal': 'LeavesQty es {leavesQty}; es 0 para una orden con estado {status}.',
++  'orderbook.leavesDifference': 'LeavesQty es {leavesQty}; OrderQty {orderQty} menos CumQty {cumQty} da {difference}.',
++  'orderbook.filledCumQty': 'OrdStatus es Filled, pero CumQty {cumQty} no coincide con OrderQty {orderQty}.',
++  'orderbook.filledLeaves': 'OrdStatus es Filled, pero LeavesQty es {leavesQty}.',
++  'orderbook.partiallyFilled': 'OrdStatus es PartiallyFilled, pero CumQty es {cumQty}.',
++  'orderbook.cumDown': 'CumQty bajó de {previous} (#{number}) a {cumQty} sin una cancelación ni una corrección de ejecución.',
++  'orderbook.fokPartial': 'Una orden FOK se ejecutó en parte: {filled} de {orderQty}.',
++  'orderbook.filledInFull': 'ejecutada por completo',
++  'orderbook.filledInPart': 'ejecutada en parte, el resto cancelado',
++  'orderbook.cancelledNoFill': 'cancelada sin ejecución',
++
++  'present.seq': 'sec. {number}',
++  'present.tradeNote': 'Comprado y vendido son las cantidades ejecutadas según los ExecutionReport de este log, contadas una vez por ExecID, tras aplicar las cancelaciones y correcciones de ejecución.',
++  'present.noTrades': 'No hay órdenes ni ejecuciones en los mensajes mostrados.',
++  'present.noEvents': 'No se han encontrado eventos en la cronología.',
++  'present.unmatched.one': '{count} cancelación o corrección de ejecución se refiere a una ejecución que no está en este log.',
++  'present.unmatched.other': '{count} cancelaciones o correcciones de ejecución se refieren a una ejecución que no está en este log.',
++  'present.leftOut.one': 'Se dejó fuera {count} ejecución porque su cantidad o su precio no es un número.',
++  'present.leftOut.other': 'Se dejaron fuera {count} ejecuciones porque su cantidad o su precio no es un número.',
++  'present.shownOf': '{shown} de {total} {nouns}',
++  'present.total': '{count} {noun}',
++  'present.valid.one': '{count} válido',
++  'present.valid.other': '{count} válidos',
++  'present.malformed.one': '{count} mal formado',
++  'present.malformed.other': '{count} mal formados',
++  'present.gaps.one': '{count} salto de secuencia',
++  'present.gaps.other': '{count} saltos de secuencia',
++  'present.orders.one': '{count} orden',
++  'present.orders.other': '{count} órdenes',
++  'present.withFindings.one': '{count} con incidencias',
++  'present.withFindings.other': '{count} con incidencias',
++  'present.separate': 'Separar por SubID y LocationID',
++  'present.readAsOne': 'Leer como una sola sesión',
++  'present.reason': 'motivo: {reason}',
++  'present.filledAt': '{quantity} ejecutado @ {price}',
++  'present.filled': '{quantity} ejecutado',
++  'present.asOf': 'hasta el mensaje {number}',
++  'present.fillsCountedFrom': 'ejecuciones contadas desde el mensaje {number}',
++  'present.repeatsEvent': 'repite #{number}',
++  'present.alsoTo': '#{number} (a {target})',
++  'present.listAnd': '{items} y {last}',
++  'present.also.one': 'La misma ejecución está en el mensaje {list}.',
++  'present.also.other': 'La misma ejecución está en los mensajes {list}.',
++  'present.answers': 'responde a #{number}',
++  'present.notAnswered': 'sin respuesta',
++  'present.answeredBy': 'respondido por #{number}',
++  'present.malformedTitle': 'Mensaje mal formado',
++  'present.repeatsMessage': 'Repite el mensaje #{number}.',
++  'present.file': 'Archivo',
++  'present.place': '{file}, línea {line}',
++  'present.noMatch': 'No hay {nouns} que coincidan con los filtros actuales.',
++
++  'paging.messages': 'mensajes',
++  'paging.items': '{label} {from} a {to} de {total}',
++  'paging.itemsShown': '{label} {from} a {to} de {total} en pantalla',
++  'paging.sessions': 'Sesiones {from} a {to} de {total}',
++  'paging.sessionsShown': 'Sesiones {from} a {to} de {total} en pantalla',
++  'paging.orders': 'Órdenes {from} a {to} de {total}',
++  'paging.ordersShown': 'Órdenes {from} a {to} de {total} en pantalla',
++  'paging.symbols': 'Símbolos {from} a {to} de {total}',
++  'paging.symbolsShown': 'Símbolos {from} a {to} de {total} en pantalla',
++
++  'render.symbol': 'Símbolo',
++  'render.buyOrders': 'Órdenes de compra',
++  'render.bought': 'Comprado',
++  'render.avgBuy': 'Precio medio de compra',
++  'render.sellOrders': 'Órdenes de venta',
++  'render.sold': 'Vendido',
++  'render.avgSell': 'Precio medio de venta',
++  'render.net': 'Neto',
++  'render.all': 'Todos',
++  'render.onlyFindings': 'Solo mensajes con incidencias',
++  'render.clearFilters': 'Quitar filtros',
++  'render.session': 'Sesión',
++  'render.messages': 'Mensajes',
++  'render.first': 'Primero',
++  'render.last': 'Último',
++  'render.gaps': 'Saltos',
++  'render.tooLow': 'Demasiado bajos',
++  'render.resends': 'Reenvíos',
++  'render.rejects': 'Rechazos',
++  'render.restarts': 'Reinicios',
++  'render.late': 'Tardíos',
++  'render.clean': 'sin incidencias',
++  'render.pageFirst': 'Primera',
++  'render.pagePrevious': 'Anterior',
++  'render.pageNext': 'Siguiente',
++  'render.pageLast': 'Última',
++  'render.showAll': 'Mostrar todos los mensajes',
++  'render.order': 'Orden',
++  'render.orderSession': 'Sesión',
++  'render.terms': 'Condiciones',
++  'render.state': 'Estado',
++  'render.filled': 'Ejecutado',
++  'render.avgPx': 'Precio medio',
++  'render.findings': 'Incidencias',
++  'render.tag': 'Tag',
++  'render.field': 'Campo',
++  'render.value': 'Valor',
++  'render.meaning': 'Significado',
++
++  'fix.name': 'Log FIX',
++  'fix.noun.one': 'mensaje',
++  'fix.noun.other': 'mensajes',
++  'fix.empty': 'No se han encontrado mensajes FIX en el texto pegado.',
++  'fix.account': 'Account',
++  'fix.reread': 'No se pudo volver a leer el mensaje FIX.',
++
++  'delimited.name': 'Historial de órdenes (formato delimitado)',
++  'delimited.noun.one': 'fila',
++  'delimited.noun.other': 'filas',
++  'delimited.empty': 'No se han encontrado filas en el texto pegado.',
++  'delimited.label': 'Fila',
++  'delimited.account': 'Account',
++  'delimited.client': 'Cliente',
++  'delimited.executor': 'Ejecutor',
++  'delimited.rowError': 'Fila {number}: {count} valores, pero la cabecera tiene {expected}',
++  'delimited.tooLarge': 'El texto tiene {bytes} bytes y {messages} filas; divídalo en partes más pequeñas.',
++});
+diff --git a/src/i18n/index.js b/src/i18n/index.js
+new file mode 100644
+index 0000000..8eaeddb
+--- /dev/null
++++ b/src/i18n/index.js
+@@ -0,0 +1,33 @@
++import en from './en.js';
++import es from './es.js';
++
++export const LANGUAGES = Object.freeze(['en', 'es']);
++let currentLanguage = 'en';
++
++export function setLanguage(code) {
++  currentLanguage = LANGUAGES.includes(code) ? code : 'en';
++}
++
++export function language() {
++  return currentLanguage;
++}
++
++export function t(key, values) {
++  const catalog = currentLanguage === 'es' ? es : en;
++  if (!Object.hasOwn(catalog, key)) throw new Error(`No text for ${key}`);
++  return catalog[key].replace(/\{(\w+)\}/g, (place, word) => {
++    if (!Object.hasOwn(values ?? {}, word)) throw new Error(`No value for ${place} in ${key}`);
++    return String(values[word]);
++  });
++}
++
++export function tn(key, count, values) {
++  return t(`${key}.${count === 1 ? 'one' : 'other'}`, { ...values, count });
++}
++
++export function chooseLanguage(hash, preferred) {
++  if (hash === '#lang=en') return 'en';
++  if (hash === '#lang=es') return 'es';
++  const first = preferred?.[0]?.toLowerCase();
++  return first === 'es' || first?.startsWith('es-') ? 'es' : 'en';
++}
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+new file mode 100644
+index 0000000..c624706
+--- /dev/null
++++ b/test/i18n.test.js
+@@ -0,0 +1,103 @@
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { expect, test, vi } from 'vitest';
++
++// Keep the tests collectable before the catalogs and their reader exist.
++const modules = import.meta.glob('../src/i18n/*.js');
++
++async function load(file) {
++  const loadModule = modules[`../src/i18n/${file}.js`];
++  expect(loadModule, `Missing i18n module: ${file}`).toBeTypeOf('function');
++  return loadModule();
++}
++
++function freshReader() {
++  vi.resetModules();
++  return load('index');
++}
++
++test('test_language_initial_and_updated_selection_uses_supported_codes', async () => {
++  const { LANGUAGES, language, setLanguage } = await freshReader();
++  expect(LANGUAGES).toEqual(['en', 'es']);
++  expect(language()).toBe('en');
++  for (const code of ['fr', 'ES', '__proto__', 'constructor', undefined, 'en']) {
++    setLanguage('es');
++    expect(language()).toBe('es');
++    setLanguage(code);
++    expect(language()).toBe('en');
++  }
++});
++
++test('test_t_required_message_uses_current_language', async () => {
++  const { t, setLanguage } = await freshReader();
++  const values = { label: 'ClOrdID (11)', name: 'NewOrderSingle' };
++  expect(t('validate.required', values)).toBe('ClOrdID (11) is required in NewOrderSingle and is missing');
++  setLanguage('es');
++  expect(t('validate.required', values)).toBe('ClOrdID (11) es obligatorio en NewOrderSingle y falta');
++});
++
++test('test_t_placeholder_values_are_stringified_once', async () => {
++  const { t } = await freshReader();
++  expect(t('validate.required', { label: '{name}', name: 42 })).toBe('{name} is required in 42 and is missing');
++});
++
++test('test_t_missing_own_entries_throw_exact_errors', async () => {
++  const { t } = await freshReader();
++  for (const key of ['missing.key', 'constructor', 'toString']) {
++    const translate = () => t(key);
++    expect(translate).toThrow(Error);
++    expect(translate).toThrow(new Error(`No text for ${key}`));
++  }
++  for (const values of [{ label: 'ClOrdID' }, { __proto__: { name: 'NewOrderSingle' }, label: 'ClOrdID' }, undefined]) {
++    const translate = () => t('validate.required', values);
++    expect(translate).toThrow(Error);
++    const word = values ? 'name' : 'label';
++    expect(translate).toThrow(new Error(`No value for {${word}} in validate.required`));
++  }
++});
++
++test('test_tn_counts_select_singular_or_plural', async () => {
++  const { tn, setLanguage } = await freshReader();
++  const counts = [1, 2, 0, '1'];
++  const gaps = () => counts.map(count => tn('present.gaps', count));
++  expect(gaps()).toEqual(['1 sequence gap', '2 sequence gaps', '0 sequence gaps', '1 sequence gaps']);
++  expect(tn('groups.count', 2, { label: 'NoPartyIDs', value: 3, count: 99 })).toBe('NoPartyIDs says 3, 2 entries found');
++  setLanguage('es');
++  expect(gaps()).toEqual(['1 salto de secuencia', '2 saltos de secuencia', '0 saltos de secuencia', '1 saltos de secuencia']);
++});
++
++test('test_choose_language_hash_and_first_preference_select_locale', async () => {
++  const { chooseLanguage } = await freshReader();
++  for (const [hash, preferred, expected] of [
++    ['#lang=es', ['en'], 'es'], ['#lang=en', ['es'], 'en'], ['', ['es-MX'], 'es'],
++    ['#x', ['ES-ar'], 'es'], ['#lang=ES', ['en'], 'en'], ['', ['en', 'es'], 'en'],
++    ['', [], 'en'], ['', undefined, 'en'], ['', ['ES'], 'es'], ['#lang=EN', ['es'], 'es'],
++  ]) expect(chooseLanguage(hash, preferred)).toBe(expected);
++});
++
++test('test_catalogs_export_frozen_matching_entries', async () => {
++  const { default: en } = await load('en');
++  const { default: es } = await load('es');
++  for (const catalog of [en, es]) {
++    expect(catalog).toBeTypeOf('object');
++    expect(Object.isFrozen(catalog)).toBe(true);
++    expect(Object.keys(catalog).length).toBeGreaterThan(0);
++    for (const text of Object.values(catalog)) {
++      expect(text).toBeTypeOf('string');
++      expect(text).not.toBe('');
++    }
++  }
++  const placeholders = text => [...text.matchAll(/\{(\w+)\}/g)].map(([, word]) => word).sort();
++  expect(Object.keys(es)).toEqual(Object.keys(en));
++  for (const key of Object.keys(en)) expect(placeholders(es[key]), key).toEqual(placeholders(en[key]));
++});
++
++test('test_catalogs_source_matches_ticket_bytes', () => {
++  for (const [file, digest] of [
++    ['en.js', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
++    ['es.js', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++  ]) {
++    const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
++    expect(createHash('sha256').update(source).digest('hex'), file).toBe(digest);
++  }
++});
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 2fd581c..72b908e 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -184,7 +184,7 @@ test('test_static_checks_results_grid_changes_at_900px', () => {
+ 
+ test('test_static_checks_reader_consumers_have_no_tag_lookup_or_outside_imports', () => {
+   const consumers = ['orders', 'summary', 'filters', 'paging', 'render', 'main'];
+-  const specifiers = names => names.map(name => `./${name}.js`);
++  const specifiers = names => [...names, 'i18n/index'].map(name => `./${name}.js`);
+   const tagLookups = [
+     /\bfields\s*(?:\?\.|\.)\s*(?:find(?:Last|Index|LastIndex)?|some|filter|map|reduce)\s*\([^;\n]*?(?:\.\s*tag\b|\{\s*tag\b)/,
+     /\bfields\s*(?:\?\.)?\s*\[\s*tag\b/,
+@@ -204,7 +204,7 @@ test('test_static_checks_reader_consumers_have_no_tag_lookup_or_outside_imports'
+ });
+ 
+ test('test_static_checks_render_imports_only_present', () => {
+-  expect(moduleSpecifiers('src/render.js')).toEqual(['./present.js']);
++  expect(moduleSpecifiers('src/render.js').filter(s => s !== './i18n/index.js')).toEqual(['./present.js']);
+ });
+ 
+ test('test_static_checks_decimal_module_imports_nothing', () => {
+@@ -221,13 +221,13 @@ function moduleSpecifiers(path) {
+ test('test_static_checks_delimited_reader_and_registry_respect_import_boundaries', () => {
+   expect(moduleSpecifiers('src/analyse.js')).toEqual(['./readers/index.js', './orders.js', './orderbook.js']);
+   expect(moduleSpecifiers('src/readers/index.js')).toEqual(['./fix.js', './delimited.js']);
+-  expect(moduleSpecifiers('src/readers/delimited.js')).toEqual([]);
++  expect(moduleSpecifiers('src/readers/delimited.js').filter(s => s !== '../i18n/index.js')).toEqual([]);
+ });
+ 
+ test('test_static_checks_fix_modules_do_not_import_reader_core_or_page', () => {
+   const fixModules = ['framing', 'decode', 'dictionary', 'dictionary/fix42', 'dictionary/fix44',
+     'groups', 'validate', 'core', 'sessions', 'timeline', 'facts', 'execution', 'limits', 'decimal'];
+-  const allowed = fixModules.map(name => new URL(`../src/${name}.js`, import.meta.url).href);
++  const allowed = [...fixModules, 'i18n/index'].map(name => new URL(`../src/${name}.js`, import.meta.url).href);
+   for (const file of [...fixModules.map(name => `src/${name}.js`), 'src/readers/fix.js']) {
+     for (const specifier of moduleSpecifiers(file)) {
+       expect(specifier, file).toMatch(/^\.{1,2}\//);
+@@ -245,7 +245,7 @@ test('test_static_checks_source_discovery_includes_readers', () => {
+ 
+ test('test_static_checks_worker_and_filework_respect_import_boundaries', () => {
+   expect(moduleSpecifiers('src/worker.js')).toEqual(['./filework.js']);
+-  expect(moduleSpecifiers('src/filework.js').sort()).toEqual(['./analyse.js', './core.js', './pieces.js', './present.js']);
++  expect(moduleSpecifiers('src/filework.js').filter(s => s !== './i18n/index.js').sort()).toEqual(['./analyse.js', './core.js', './pieces.js', './present.js']);
+ });
+ 
+ 
+-- 
+2.43.0
+
+
+From cdfcefa4fd6986209448d25e56efc59f1ffd8bdd Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 7 Dec 2026 12:45:18 +0100
+Subject: [PATCH 2/2] FXL-76: make catalog checks compatible with mutation
+ testing
+
+---
+ test/i18n-catalog-bytes.check.js | 15 +++++++++++++++
+ test/i18n.test.js                | 24 +++++++++++++++++++-----
+ 2 files changed, 34 insertions(+), 5 deletions(-)
+ create mode 100644 test/i18n-catalog-bytes.check.js
+
+diff --git a/test/i18n-catalog-bytes.check.js b/test/i18n-catalog-bytes.check.js
+new file mode 100644
+index 0000000..59c4d80
+--- /dev/null
++++ b/test/i18n-catalog-bytes.check.js
+@@ -0,0 +1,15 @@
++// Run against pristine source with: node --test test/i18n-catalog-bytes.check.js
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { test } from 'node:test';
++
++test('test_catalogs_source_matches_ticket_bytes', () => {
++  for (const [file, digest] of [
++    ['en.js', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
++    ['es.js', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++  ]) {
++    const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
++    assert.equal(createHash('sha256').update(source).digest('hex'), digest, file);
++  }
++});
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+index c624706..53b12d7 100644
+--- a/test/i18n.test.js
++++ b/test/i18n.test.js
+@@ -92,12 +92,26 @@ test('test_catalogs_export_frozen_matching_entries', async () => {
+   for (const key of Object.keys(en)) expect(placeholders(es[key]), key).toEqual(placeholders(en[key]));
+ });
+ 
+-test('test_catalogs_source_matches_ticket_bytes', () => {
++test('test_catalogs_export_the_exact_ordered_translations', async () => {
++  // Hash the ordered exports here; the separate Node check verifies the pristine source bytes.
+   for (const [file, digest] of [
+-    ['en.js', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
+-    ['es.js', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++    ['en', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
++    ['es', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
+   ]) {
+-    const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
+-    expect(createHash('sha256').update(source).digest('hex'), file).toBe(digest);
++    const { default: catalog } = await load(file);
++    expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex'), file).toBe(digest);
+   }
+ });
++
++test('test_i18n_entry_preserves_existing_import_boundaries', () => {
++  const imports = file => {
++    const source = readFileSync(new URL(`../src/${file}.js`, import.meta.url), 'utf8');
++    return [...source.matchAll(/^\s*import\s+.*?['"]([^'"]+)['"]/gm)].map(([, specifier]) => specifier).sort();
++  };
++  // The newly allowed dependency must not pull the page or readers into its consumers.
++  expect(Object.keys(modules)).toContain('../src/i18n/index.js');
++  expect(imports('i18n/index')).toEqual(['./en.js', './es.js']);
++  expect(imports('render').filter(specifier => specifier !== './i18n/index.js')).toEqual(['./present.js']);
++  expect(imports('readers/delimited').filter(specifier => specifier !== '../i18n/index.js')).toEqual([]);
++  expect(imports('filework').filter(specifier => specifier !== './i18n/index.js')).toEqual(['./analyse.js', './core.js', './pieces.js', './present.js']);
++});
+-- 
+2.43.0
+
