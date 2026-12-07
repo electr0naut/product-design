@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-07T13:04:25+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-07T14:02:07+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- decision applied D-20261207-3: refreshed the fix-lens copies from e7681323d6f2: design sha256 f0927fc46780, 77 hidden test files [commit 099a067c4344, 2026-12-07T12:02:49+00:00, signature: by a listed key]
-- decision applied D-20261207-4: released accept FXL-76 (t_2d724800), held after a hidden regression [commit 099a067c4344, 2026-12-07T12:02:49+00:00, signature: by a listed key]
-- holds now: none
+- finished: FXL-77
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -103,8 +101,8 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-73** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-76** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
-- **FXL-77** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
-- **FXL-78** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
+- **FXL-77** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-78** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 - **FXL-79** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-80** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
@@ -115,10 +113,10 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-76', 'enabled': True, 'passed': 1004, 'total': 1096, 'regressions': ['test/acc-findings.test.js > validate over 10,000 messages finishes in under half a second (TR-005)'], 'trusted_main': 'cdfcefa4fd6986209448d25e56efc59f1ffd8bdd'}
+{'ticket': 'FXL-77', 'enabled': True, 'passed': 1030, 'total': 1095, 'regressions': [], 'trusted_main': '734228f199f60295787aa344c49ace772d4641d3'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-07 17:00 +0100: 1 calls, $1.50 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-07 17:00 +0100: 2 calls, $3.23 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 - `seven_day`, resets 2026-12-11 19:00 +0100: 2 calls, $1.20 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.5)
 
 ## Profiles
