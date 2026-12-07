@@ -31,5 +31,5 @@ OpenAI's `gpt-6.2-sol` through the `planner` profile on the VM, run by Ubay Gonz
 | `delimited.account` | left in English | Kept: the same word as the FIX reader's filter, where it is the FIX field name |
 | `delimited.executor` | "Ejecutor" | Kept: a short filter label; the proposal is a sentence |
 
-28 entries changed, 4 kept with the reason given. The changed file is the one in ticket FXL-76, and the hidden
+26 entries changed, 5 kept with the reason given. The changed file is the one in ticket FXL-76, and the hidden
 test `acc-i18n.test.js` pins it by its SHA-256.
