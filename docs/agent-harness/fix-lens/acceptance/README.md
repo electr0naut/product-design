@@ -742,3 +742,10 @@ as it is and translates the text elsewhere, which is the reading the design's ru
 expects the same event names in both languages. The copies on the VM are refreshed with the next decision
 that refreshes them, when no card runs; until then that one test shows as failing and holds nothing (it never
 passed).
+
+After FXL-78 landed (2026-12-07): the queue held for `acc-paging` "the module exports PAGE_SIZE 200, pageOf
+and pageLabel", which compared the module's exports with exactly those three. FXL-78 added a fourth,
+`panelPageLabel`, for the page lines of the sessions, orders and symbols; the three are unchanged and every
+other test of `acc-paging` passes. The test now requires the three and allows more. For the same reason one
+test of `acc-i18n-present` no longer calls `pageLabel` with `sessions`, `orders` or `symbols` as a noun (how
+the reference build chose those lines); the lines of those lists stay checked through `present`.

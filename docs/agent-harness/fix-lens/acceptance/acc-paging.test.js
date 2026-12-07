@@ -10,7 +10,8 @@ test("the module exports PAGE_SIZE 200, pageOf and pageLabel", () => {
   expect(PAGE_SIZE).toBe(200);
   expect(typeof pageOf).toBe("function");
   expect(typeof pageLabel).toBe("function");
-  expect(Object.keys(paging).sort()).toEqual(["PAGE_SIZE", "pageLabel", "pageOf"]);
+  // FXL-78 added an export for the page lines of the page's own lists; the three of AC-057 must stay.
+  expect(Object.keys(paging)).toEqual(expect.arrayContaining(["PAGE_SIZE", "pageLabel", "pageOf"]));
 });
 
 test("pageOf result keys", () => {

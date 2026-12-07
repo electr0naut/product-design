@@ -341,23 +341,15 @@ describe("the lines of the pages", () => {
     ]);
   });
 
-  test("pageLabel: the general sentence takes the reader's noun, and the page's own lists have their sentences", async () => {
+  test("pageLabel: the general sentence takes the reader's noun", async () => {
     const info = { from: 201, to: 400, total: 12345 };
-    const labels = () => [
-      pageLabel(info), pageLabel(info, true), pageLabel(info, false, "rows"), pageLabel(info, true, "filas"),
-      pageLabel(info, false, "sessions"), pageLabel(info, true, "sessions"), pageLabel(info, false, "orders"), pageLabel(info, true, "orders"),
-      pageLabel(info, false, "symbols"), pageLabel(info, true, "symbols"),
-    ];
+    const labels = () => [pageLabel(info), pageLabel(info, true), pageLabel(info, false, "rows"), pageLabel(info, true, "filas")];
     const { en, es } = await both(labels);
     expect(en).toEqual([
       "Messages 201 to 400 of 12,345", "Messages 201 to 400 of 12,345 shown", "Rows 201 to 400 of 12,345", "Filas 201 to 400 of 12,345 shown",
-      "Sessions 201 to 400 of 12,345", "Sessions 201 to 400 of 12,345 shown", "Orders 201 to 400 of 12,345", "Orders 201 to 400 of 12,345 shown",
-      "Symbols 201 to 400 of 12,345", "Symbols 201 to 400 of 12,345 shown",
     ]);
     expect(es).toEqual([
       "Mensajes 201 a 400 de 12,345", "Mensajes 201 a 400 de 12,345 en pantalla", "Rows 201 a 400 de 12,345", "Filas 201 a 400 de 12,345 en pantalla",
-      "Sesiones 201 a 400 de 12,345", "Sesiones 201 a 400 de 12,345 en pantalla", "Órdenes 201 a 400 de 12,345", "Órdenes 201 a 400 de 12,345 en pantalla",
-      "Símbolos 201 a 400 de 12,345", "Símbolos 201 a 400 de 12,345 en pantalla",
     ]);
   });
 });
