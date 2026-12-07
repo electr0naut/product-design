@@ -5,6 +5,8 @@
 **Status:** v3.0 was approved by Ubay Gonzalez on 2026-12-02 ("approved"), with the six decisions of its draft taken as recommended. v2.0 is built (tickets FXL-1 to FXL-60); v3.0 is built step by step (see the delivery plan), and until a step's tickets land the page behaves as v2.0 for it. v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
 **BRD Status:** Approved by Risk Committee (2026-11-24). Refreshed on 2026-11-27 for the phased plan and the limits of v1.3; that refresh was approved by Ubay Gonzalez.
 
+> **Added on 2026-12-07 (v3.1, the public page):** the page is shown in English or Spanish (US-030) and is put on the internet as a static site, only after an independent security assessment by every model and laboratory available and Ubay Gonzalez's written approval of the release (US-031). Asked for by Ubay Gonzalez on 2026-12-05 and agreed on 2026-12-06 with the five decisions of the plan (`drafts/public-page-draft.md`). It is delivered between steps 3 and 4 of phase 3. Until then the BRD's internal deployment is unchanged. TR-004 and TR-006 change.
+>
 > **Changes in v3.0 (phase 3):** the page opens log files as well as a paste: one file or several, plain or gzip, up to 500,000 messages or 1,073,741,824 bytes, with rotated files read as one log, search and paged lists (US-020 to US-022). More input forms are read: data fields by their length, lines with a logging prefix, FIX messages wrapped in JSON, and network captures (US-023 to US-026). Every time says which clock it comes from, and latency figures are given only where the clocks allow (US-027 to US-029). Three checks are added to the validation (AC-154 to AC-156). TR-002, TR-004, TR-005 and TR-006 change. The page still runs entirely in the browser and sends, stores and logs nothing.
 >
 > **Corrected in v2.0 on 2026-11-30 (AC-081):** EndSeqNo `999999` means "to the latest" in FIX 4.2 and the versions before it, not in FIX 4.2 alone. Approved by Ubay Gonzalez on 2026-11-30 ("approved on all suggestions").
@@ -648,6 +650,65 @@ read again from the file when a message is shown (a scratch prototype, same mach
 - AC-156 (size): the figures of AC-110 and AC-123 are measured in a real browser at the limit size as part of
   the acceptance suite.
 
+## The public page (v3.1)
+
+Asked for by Ubay Gonzalez on 2026-12-05: "serve the page publicly, offer english and spanish options, but with
+the focus of SAFETY. I do NOT want to be hacked so the page can only go online after a THOROUGH security
+assessment from all models and labs we have available, independently, from every angle". The plan and its five
+decisions are in `drafts/public-page-draft.md`; he answered them on 2026-12-06.
+
+### US-030: Read the page in English or Spanish
+
+**As a** support technician who works in Spanish
+**I want to** read the page in my language
+**So that** I do not have to translate a finding before I act on it
+
+- AC-157: A switch `English | Español` is at the top of the page. The choice is kept in the address
+  (`#lang=es`, `#lang=en`) and nowhere else: the page still stores nothing (AC-021). Without a choice in the
+  address the browser's first preferred language decides: Spanish when it is Spanish, English otherwise.
+- AC-158: Every text of the page is in the chosen language: labels, buttons, notices, progress, errors,
+  findings, the summary and the sentences of the order story. FIX field names, message type names and value
+  names stay as the specification writes them, and so does the name FIX Lens.
+- AC-159: Changing the language while a log is shown shows the same log in the other language without the
+  technician opening it again. The view starts as for a newly opened log: filters, search, page and chosen
+  order are cleared.
+- AC-160: In English every text is what it was before this story; every earlier test passes unchanged.
+- AC-161: Counts and sizes are written the same way in both languages (`1,204`, `95.9 MB`), and prices and
+  quantities as the log writes them, so that a figure never reads differently on the two pages.
+- AC-162: The two sets of texts hold the same entries. A text missing from one is a failed test, never a blank
+  or an English text on the Spanish page. A translated text is put on the page as text and is never read as
+  markup (TR-006).
+- AC-163: The Spanish text is checked against the English by a model from another laboratory than the one
+  that wrote it, for meaning, register and missing text; every difference is settled before the release.
+
+### US-031: A public page that is safe to open
+
+**As** the owner of the page
+**I want** it on the internet only when independent reviewers have looked for every way to break it
+**So that** neither a visitor nor I am harmed by it
+
+- AC-164: A release is a folder made from a tagged commit by a script that needs no network. It holds only what
+  the page needs to run, the licence and source note of the FIX dictionary, the response headers of AC-165 and a
+  list of the SHA-256 of every file. Making it twice from the same commit gives the same bytes.
+- AC-165: The site answers every request with a Content Security Policy that allows only the page's own files
+  and no connection (no `unsafe-inline`, no `unsafe-eval`, no framing by another site), and with
+  `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, a
+  `Permissions-Policy` that denies every feature, and same-origin opener and resource policies.
+- AC-166: On the served release, in a real browser and in both languages, opening the page and decoding a log
+  by paste and by file makes no request except for the page's own files, sets no cookie and writes no storage
+  (AC-098 on the public address).
+- AC-167: Before the first release, and before every later one, the release passes the security gate of the
+  plan: Claude, OpenAI, Qwen and DeepSeek models each assess it without seeing another's findings, together
+  with the scanners and the run of hostile logs it lists. No critical, high or medium finding is left open;
+  each low finding is fixed or accepted in writing by Ubay Gonzalez; each fix is checked again by two reviewers
+  from different laboratories. One report holds every finding, its source, its verdict and its fix.
+- AC-168: The release is first uploaded to a staging address that only Ubay Gonzalez can open, where the scans
+  that send requests are run. The public upload is a second upload of the same bytes, made by him after his
+  written approval of the report; the list of AC-164 shows they are the same.
+- AC-169: The page says, in both languages, that nothing leaves the browser, where the FIX dictionary comes
+  from and under which licence, and that the page is not affiliated with the FIX Trading Community.
+- AC-170: After launch a scan of the page's dependencies runs every week and its result is reported.
+
 ## Technical Requirements
 
 ### TR-001: FIX Field Dictionary
@@ -704,6 +765,7 @@ read again from the file when a message is shown (a scratch prototype, same mach
 - **Layout:** as US-006 describes.
 - **Browsers:** current desktop Chrome, Firefox, Safari and Edge.
 - **v3.0:** a file chooser and a drop area, the list of files, progress and Cancel, search, and paged lists (US-020 to US-022).
+- **v3.1:** a language switch; every text comes from one of two sets of texts, English and Spanish (US-030).
 - **Code structure:** the parsing, decoding and timeline logic, order grouping, the trading summary and the filters are plain JavaScript modules with no DOM access, so they can be tested without a browser.
 
 ### TR-005: Performance
@@ -725,6 +787,8 @@ read again from the file when a message is shown (a scratch prototype, same mach
 - **Input:** input is framed and validated (TR-002) before decoding.
 - **v2.0:** the privacy check (AC-098) and the markup check (AC-099) run in a real browser as part of the acceptance suite.
 - **v3.0:** the same rules hold for files: no request, no storage, no third-party code (AC-107). The analysis may run in a worker of the page's own origin; the Content Security Policy names it.
+
+- **v3.1:** on the internet the rules above are also enforced by the site's response headers (AC-165), and no release is uploaded before the security gate of AC-167 and the owner's written approval (AC-168). No deploy credential is kept in the harness or in any automation; uploads are made by the owner by hand.
 
 ## Success Metrics
 
@@ -802,6 +866,8 @@ written, and then its tickets, numbered from FXL-61 as they are written.
 | 6. Clocks and precision | US-027, US-029 | 3 to 4 |
 | 7. Latency | US-028 | 2 to 3 |
 | 8. Network captures | US-026 | 3 to 4 |
+
+The public page (v3.1, US-030 and US-031) is delivered between steps 3 and 4: the two languages, then the release folder, then the security gate, then the upload by the owner. About 4 to 6 tickets, numbered from FXL-76.
 
 About 22 to 28 tickets. At the pace of phase 2 that is roughly two to three days of queue time.
 
@@ -895,4 +961,5 @@ The test with real FIX logs and a deployment have not happened. Ubay started pha
 - **PRD v2.0:** approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), in answer to the draft of the same day with its six decisions recommended. The phasing (themes C, D and E in phase 2) he had agreed on 2026-11-27.
 - **PRD v2.0, theme F (US-019, step 3b):** approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"), in answer to the draft of the same day. He had asked for it the same day: "lets decouple the frontend from the backend from the best of our ability to plug other protocols formats of input and even stuff that isnt FIX so that we can reuse pieces for decoding and summarising orders history files".
 - **PRD v3.0:** approved by Ubay Gonzalez on 2026-12-02 ("approved"), in answer to the request of the same day to approve or correct the draft and its six decisions, each with a recommendation. The phasing (themes A, B and G in phase 3) he had agreed on 2026-11-27; he chose to continue with FIX Lens on 2026-12-02 ("1"). The limit of 500,000 messages in place of 1,000,000 he set the same day ("go with the recommendation"), in answer to the measurements and the three limits offered, 500,000 recommended.
+- **PRD v3.1 (the public page, US-030 and US-031):** asked for by Ubay Gonzalez on 2026-12-05 (quoted in the section); the plan and its five decisions agreed by him on 2026-12-06 ("1. fine. 2 suggest. 3 ok. 4 I think you can handle it. 5 agreed"). AC-169 was added by the reviewer when writing this section and is not in the plan he saw; it waits for his word.
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.
