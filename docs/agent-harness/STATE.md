@@ -1,10 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-07T14:02:07+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-07T15:44:36+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- finished: FXL-77
+- hold: hidden regression after FXL-78
+- finished: FXL-78
+- holds now: accept FXL-78 (hidden regression after FXL-78)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -102,7 +104,7 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-74** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-76** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
 - **FXL-77** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-78** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-78** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-79** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 - **FXL-80** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: todo
 
@@ -110,13 +112,13 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - none
 
 ## Holds
-- none
+- accept FXL-78 (hidden regression after FXL-78)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-77', 'enabled': True, 'passed': 1030, 'total': 1095, 'regressions': [], 'trusted_main': '734228f199f60295787aa344c49ace772d4641d3'}
+{'ticket': 'FXL-78', 'enabled': True, 'passed': 1052, 'total': 1095, 'regressions': ['test/acc-paging.test.js > the module exports PAGE_SIZE 200, pageOf and pageLabel'], 'trusted_main': '92edb15d9727e883640de86854e6386177aa3822'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-07 17:00 +0100: 2 calls, $3.23 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-07 17:00 +0100: 4 calls, $5.90 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 - `seven_day`, resets 2026-12-11 19:00 +0100: 2 calls, $1.20 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, utilization 0.5)
 
 ## Profiles
