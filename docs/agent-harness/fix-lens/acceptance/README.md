@@ -734,3 +734,11 @@ nothing `validate` runs changed, so it is the busy machine again. The test now t
 passes against the same 500 ms. `acc-i18n` loses one test, "tn: a count among the values is the one that is
 written": the ticket says only that `count` is added to the values, the landed `tn` lets the count win, and
 both are within the ticket. 23 tests remain in that file.
+
+After FXL-77 landed (2026-12-07): `acc-i18n-logic` passed 24 of 25. The one failure expected the timeline
+event name `ExecutionReport (no ExecType)` in Spanish. The ticket says both that `src/execution.js` uses
+`execution.*` and that the names of timeline events are not translated; the landed code keeps the event name
+as it is and translates the text elsewhere, which is the reading the design's rule supports. The test now
+expects the same event names in both languages. The copies on the VM are refreshed with the next decision
+that refreshes them, when no card runs; until then that one test shows as failing and holds nothing (it never
+passed).

@@ -507,7 +507,8 @@ describe("orders", () => {
     const names = () => read(order(), fill("E1", "1", "1"), row("8", "BRK", "CLI", [11, "C1"], [37, "O1"], [17, "E2"]), rep("E3", "Z")).timeline.map((e) => e.name);
     const { en, es } = await both(names);
     expect(en).toEqual(["NewOrder", "Fill", "ExecutionReport (no ExecType)", "ExecutionReport (ExecType Z)"]);
-    expect(es).toEqual(["NewOrder", "Fill", "ExecutionReport (sin ExecType)", "ExecutionReport (ExecType Z)"]);
+    // The name of a timeline event is an identifier, like the other event names: the same in both languages.
+    expect(es).toEqual(en);
   });
 });
 
