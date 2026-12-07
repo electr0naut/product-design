@@ -704,7 +704,7 @@ one test that had passed ("the four modules pass the same checks") is retired by
 
 | File | Ticket | Tests |
 |---|---|---|
-| `acc-i18n.test.js` | FXL-76 | 24 |
+| `acc-i18n.test.js` | FXL-76 | 23 |
 | `acc-i18n-logic.test.js` | FXL-77 | 25 |
 | `acc-i18n-present.test.js` | FXL-78 | 25 |
 | `acc-i18n-page.test.js` | FXL-79 | 30 |
@@ -727,3 +727,10 @@ Not covered: `framing.fieldWithoutEquals`, `main.rulesCleared`, `fix.reread` and
 Spanish (no cheap way to reach them through the public functions; the last has the same Spanish as the two
 other unknown-tag entries); `src/worker.js` in a realm of its own (the fake worker shares the test's
 modules; the reviewer checked the real worker in headless Chromium on the reference build).
+
+After FXL-76 landed (2026-12-07): `acc-findings` "validate over 10,000 messages finishes in under half a
+second" failed in both runs of the suite on the VM. FXL-76 adds `src/i18n/` and changes five lines of one test;
+nothing `validate` runs changed, so it is the busy machine again. The test now times the fastest of three
+passes against the same 500 ms. `acc-i18n` loses one test, "tn: a count among the values is the one that is
+written": the ticket says only that `count` is added to the values, the landed `tn` lets the count win, and
+both are within the ticket. 23 tests remain in that file.

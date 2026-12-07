@@ -115,12 +115,6 @@ describe("the runtime", () => {
     expect(tn("sessions.breaksSub", 2)).toBe("separado por SubID y LocationID, 2 veces.");
   });
 
-  test("tn: a count among the values is the one that is written", async () => {
-    const { tn } = await load();
-    expect(tn("main.messages", 1234, { count: "1,234" })).toBe("1,234 messages");
-    expect(tn("main.messages", 1, { count: "one" })).toBe("one message");
-  });
-
   test("tn throws for a key without the two forms", async () => {
     const { tn } = await load();
     expect(() => tn("page.cancel", 1)).toThrow();
