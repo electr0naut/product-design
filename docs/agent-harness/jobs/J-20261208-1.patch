@@ -1,0 +1,212 @@
+From 7d5e7425542f68d0983c7e9bf23919f345f41eb4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 14:10:14 +0000
+Subject: [PATCH] Hidden suite: a test whose worker died is an error, not a
+ pass; memory and workers of the FIX Lens run
+
+Vitest lists every test of a file whose worker was killed as a case with no
+failure and reports the death once, apart. The scoring read those cases as
+passes: after FXL-81, FXL-82 and FXL-83 the 17 tests of acc-reading.test.js
+were counted as passing while 14 of them fail on that code. Such cases are now
+errors; an unhandled error that names no file puts every pass of the report in
+doubt.
+
+The scoring container's memory is [score] isolated_memory (2g when not set).
+FIX Lens gets 8g and two test files at a time: acc-reading.test.js alone
+reaches 2.5 GB, the whole run 4.5 GB.
+---
+ eval/fix-lens/harness.fixlens.toml |  6 +++++-
+ src/harness/isolated.py            |  8 +++++++-
+ src/harness/score.py               | 22 +++++++++++++++++++++-
+ tests/data/vitest/crash.xml        | 19 +++++++++++++++++++
+ tests/test_d20.py                  | 21 +++++++++++++++++++++
+ tests/test_js.py                   | 20 ++++++++++++++++++++
+ 6 files changed, 93 insertions(+), 3 deletions(-)
+ create mode 100644 tests/data/vitest/crash.xml
+
+diff --git a/eval/fix-lens/harness.fixlens.toml b/eval/fix-lens/harness.fixlens.toml
+index b89a553..6b6f5fe 100644
+--- a/eval/fix-lens/harness.fixlens.toml
++++ b/eval/fix-lens/harness.fixlens.toml
+@@ -44,7 +44,11 @@ proof_failure_types = ["AssertionError"]
+ [score]
+ # D20: how the hidden suite runs, in its own no-network container (never under work/). `{xml}` is
+ # the report; the words are the entrypoint and its arguments.
+-isolated_cmd = ["node", "node_modules/vitest/vitest.mjs", "run", "--reporter=junit", "--outputFile={xml}"]
++# Two files at a time and 8g: acc-reading.test.js alone reaches 2.5 GB (lines of 256 MiB and 1 GiB) and the
++# whole run, two files at a time, 4.5 GB. With one worker per processor in 2g the worker of that file was
++# killed and its 17 tests were counted as passes (FXL-81 to FXL-83).
++isolated_cmd = ["node", "node_modules/vitest/vitest.mjs", "run", "--maxWorkers=2", "--reporter=junit", "--outputFile={xml}"]
++isolated_memory = "8g"
+ junit_style = "file"
+ hidden_glob = "*.test.js"
+ tests_dir = "test"
+diff --git a/src/harness/isolated.py b/src/harness/isolated.py
+index 7232012..cdd05a1 100644
+--- a/src/harness/isolated.py
++++ b/src/harness/isolated.py
+@@ -16,6 +16,7 @@ from __future__ import annotations
+ 
+ import io
+ import os
++import re
+ import shutil
+ import subprocess
+ import tarfile
+@@ -168,10 +169,15 @@ def score(
+         report = f"harness-{uuid.uuid4().hex}.xml"  # a name the commit under test cannot know
+         words = [w.format(xml=f"/w/{report}") for w in template]
+         image = cfg.get("score", {}).get("isolated_image") or default_image(docker)
++        memory = str(cfg.get("score", {}).get("isolated_memory", "2g"))
++        if not re.fullmatch(r"[1-9][0-9]*[mg]", memory):
++            raise HarnessError(
++                f"[score] isolated_memory: {memory!r} is not a size such as '2g' or '512m'"
++            )
+         argv = [
+             "docker", "run", "--rm", "--name", container, "--network", "none",
+             "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop", "ALL",
+-            "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "2g",
++            "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", memory,
+             "-e", "HOME=/tmp", *mounted, "-w", "/w", "--entrypoint", words[0], image, *words[1:],
+         ]  # fmt: skip
+         timeout = int(cfg.get("gates", {}).get("cmd_timeout_s", 600))
+diff --git a/src/harness/score.py b/src/harness/score.py
+index e51042c..e869976 100644
+--- a/src/harness/score.py
++++ b/src/harness/score.py
+@@ -19,6 +19,7 @@ from . import HarnessError, trusted
+ from .gates import deps_dir, run_cmd, split_id, worktree
+ 
+ KIT = Path("/srv/lab/agent-harness")
++UNHANDLED = "vitest unhandled errors"  # the suite Vitest reports a dead worker under
+ 
+ 
+ def parse_junit(xml_path: Path, style: str = "pytest", sep: str = "::") -> list[tuple[str, str]]:
+@@ -26,9 +27,26 @@ def parse_junit(xml_path: Path, style: str = "pytest", sep: str = "::") -> list[
+ 
+     `pytest`: classname is the dotted module. `file`: classname is the test file path (Vitest); a
+     case named after its own file is the runner's report that the file could not be loaded.
++
++    Vitest lists every test of a file whose worker died (killed for memory, say) as a case with no
++    failure, and reports the death once, apart, under `UNHANDLED`. Such a case never ran: it is an
++    error, not a pass. An unhandled error that names no file of the report puts every pass in doubt.
+     """
++    root = ET.parse(xml_path).getroot()
++    cases = list(root.iter("testcase"))
++    crashed: set[str] = set()
++    if style == "file":
++        files = {c.get("classname", "") for c in cases} - {UNHANDLED, ""}
++        for case in cases:
++            if case.get("classname") != UNHANDLED:
++                continue
++            text = case.get("name", "") + "".join(
++                (e.get("message") or "") + (e.text or "") for e in case
++            )
++            named = {f for f in files if f in text}
++            crashed |= named or files
+     rows = []
+-    for case in ET.parse(xml_path).getroot().iter("testcase"):
++    for case in cases:
+         classname, name = case.get("classname", ""), case.get("name", "")
+         unloadable = False
+         if style == "file":
+@@ -47,6 +65,8 @@ def parse_junit(xml_path: Path, style: str = "pytest", sep: str = "::") -> list[
+             status = "error"
+         elif case.find("skipped") is not None:
+             status = "skip"
++        elif classname in crashed:
++            status = "error"
+         rows.append((tid, status))
+     return rows
+ 
+diff --git a/tests/data/vitest/crash.xml b/tests/data/vitest/crash.xml
+new file mode 100644
+index 0000000..9a9ad13
+--- /dev/null
++++ b/tests/data/vitest/crash.xml
+@@ -0,0 +1,19 @@
++<?xml version="1.0" encoding="UTF-8" ?>
++<testsuites name="vitest tests" tests="4" failures="0" errors="1" time="0">
++    <testsuite name="test/zzcrash.test.js" timestamp="2026-12-08T13:57:21.206Z" hostname="host" tests="3" failures="0" errors="0" skipped="0" time="0">
++        <testcase classname="test/zzcrash.test.js" name="one" time="0">
++        </testcase>
++        <testcase classname="test/zzcrash.test.js" name="two" time="0">
++        </testcase>
++        <testcase classname="test/zzcrash.test.js" name="three" time="0">
++        </testcase>
++    </testsuite>
++    <testsuite name="vitest unhandled errors" timestamp="2026-12-08T13:57:21.208Z" hostname="host" tests="1" failures="0" errors="1" skipped="0" time="0">
++        <testcase classname="vitest unhandled errors" name="Unhandled Error: [vitest-pool]: Worker forks emitted error." time="0">
++            <error message="[vitest-pool]: Worker forks emitted error." type="Error">
++Error: [vitest-pool]: Worker forks emitted error.
++Caused by: Error: Worker exited unexpectedly with signal SIGKILL during started state while running test file /w/test/zzcrash.test.js
++            </error>
++        </testcase>
++    </testsuite>
++</testsuites>
+diff --git a/tests/test_d20.py b/tests/test_d20.py
+index 7d8ee2a..b0fffc1 100644
+--- a/tests/test_d20.py
++++ b/tests/test_d20.py
+@@ -619,6 +619,27 @@ def test_scoring_runs_in_its_own_container_with_no_network(tmp_path):
+     assert not list((w.kit / "work").rglob("acc-*.test.js"))
+ 
+ 
++def test_scoring_memory_is_2g_unless_the_configuration_says_otherwise(tmp_path):
++    w, hidden = score_world(tmp_path)
++    docker = FakeDocker(isolated.scratch_root(w.root))
++    run_score(w, hidden, docker)
++    argv = next(c for c in docker.calls if c[1] == "run")
++    assert argv[argv.index("--memory") + 1] == "2g"
++    cfg = SCORE_CFG | {"host": {"container_mounts": ["/srv/lab"]}}
++    cfg["score"] = cfg["score"] | {"isolated_memory": "4g"}
++    isolated.score(cfg, w.repo, hidden, w.root, docker)
++    argv = [c for c in docker.calls if c[1] == "run"][-1]
++    assert argv[argv.index("--memory") + 1] == "4g"
++
++
++def test_scoring_memory_that_is_not_a_size_is_refused(tmp_path):
++    w, hidden = score_world(tmp_path)
++    cfg = SCORE_CFG | {"host": {"container_mounts": ["/srv/lab"]}}
++    cfg["score"] = cfg["score"] | {"isolated_memory": "lots"}
++    with pytest.raises(HarnessError, match="isolated_memory: 'lots'"):
++        isolated.score(cfg, w.repo, hidden, w.root, FakeDocker(isolated.scratch_root(w.root)))
++
++
+ def test_the_dependency_folder_is_mounted_read_only(tmp_path):
+     w, hidden = score_world(tmp_path)
+     deps = tmp_path / "deps" / "node_modules"
+diff --git a/tests/test_js.py b/tests/test_js.py
+index 3199120..b2bf4e7 100644
+--- a/tests/test_js.py
++++ b/tests/test_js.py
+@@ -233,6 +233,26 @@ def test_score_reads_vitest_junit():
+     ]
+ 
+ 
++def test_score_worker_that_died_is_an_error_not_a_pass():
++    # Vitest's report of a file whose worker was killed: three cases with no failure, and the death
++    # reported apart. The first of the three fails when it runs; none of them may count as a pass.
++    rows = dict(parse_junit(DATA / "crash.xml", "file", " > "))
++    assert [rows[f"test/zzcrash.test.js > {n}"] for n in ("one", "two", "three")] == ["error"] * 3
++
++
++def test_score_unhandled_error_naming_no_file_doubts_every_pass(tmp_path):
++    xml = tmp_path / "r.xml"
++    text = (
++        (DATA / "crash.xml")
++        .read_text()
++        .replace("while running test file /w/test/zzcrash.test.js", "")
++    )
++    xml.write_text(text.replace('name="one" time="0">', 'name="one" time="0"><failure/>'))
++    rows = dict(parse_junit(xml, "file", " > "))
++    assert rows["test/zzcrash.test.js > one"] == "fail"  # a real result stays what it is
++    assert rows["test/zzcrash.test.js > two"] == "error"
++
++
+ def test_score_defaults_are_pytest_and_js_overrides_them():
+     d = score_settings({})
+     assert d["style"] == "pytest" and d["hidden_glob"] == "test_*.py" and d["sep"] == "::"
+-- 
+2.43.0
+
