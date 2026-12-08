@@ -1,12 +1,13 @@
 # Harness state
 
-Written by the runner at 2026-12-08T12:18:47+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-08T12:23:09+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- hold: hidden regression after FXL-81
-- finished: FXL-81
-- holds now: accept FXL-81 (hidden regression after FXL-81)
+- decision applied D-20261208-3: refreshed the fix-lens copies from 5dcfe07d0512: design sha256 d343a7347b83, 84 hidden test files [commit 95cb81a20f3e, 2026-12-08T11:20:58+00:00, signature: by a listed key]
+- decision applied D-20261208-4: released accept FXL-81 (t_8b2b6eb6), held after a hidden regression [commit 95cb81a20f3e, 2026-12-08T11:20:58+00:00, signature: by a listed key]
+- decision applied D-20261208-5: loaded 1 ticket(s) from 5dcfe07d0512. FXL-82: triage t_69c590c3, gate t_448f1f5a, triage waits on accept FXL-81 [commit 95cb81a20f3e, 2026-12-08T11:20:58+00:00, signature: by a listed key]
+- holds now: none
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -108,12 +109,13 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-79** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-80** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-81** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-82** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
 
 ## Holds
-- accept FXL-81 (hidden regression after FXL-81)
+- none
 
 ## Last hidden-suite result
 {'ticket': 'FXL-81', 'enabled': True, 'passed': 1140, 'total': 1184, 'regressions': ['test/acc-findings.test.js > validate over 10,000 messages finishes in under half a second (TR-005)'], 'trusted_main': '682d50436682dbed11385ebef2c164ecd3763a6d'}
