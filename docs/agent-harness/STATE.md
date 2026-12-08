@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-07T16:51:30+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-08T11:33:46+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- finished: FXL-80
+- decision applied D-20261208-1: refreshed the fix-lens copies from 4f29a8226db2: design sha256 d343a7347b83, 84 hidden test files [commit 0a5490742fa3, 2026-12-08T10:31:56+00:00, signature: by a listed key]
+- decision applied D-20261208-2: loaded 1 ticket(s) from 4f29a8226db2. FXL-81: triage t_8752179f, gate t_8b2b6eb6, triage waits on accept FXL-80 [commit 0a5490742fa3, 2026-12-08T10:31:56+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -105,6 +106,7 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-78** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-79** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-80** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-81** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 
 ## Blocks
 - none
@@ -116,7 +118,6 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 {'ticket': 'FXL-80', 'enabled': True, 'passed': 1094, 'total': 1094, 'regressions': [], 'trusted_main': 'df6139ad5f06e90eac72b6e93a0609bfe7e9e6ed'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-07 17:00 +0100: 4 calls, $5.90 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 - `seven_day`, resets 2026-12-11 19:00 +0100: 4 calls, $3.79 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.75)
 
 ## Profiles
