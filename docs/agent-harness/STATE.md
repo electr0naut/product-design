@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-08T19:37:59+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-08T19:56:35+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261208-11: loaded 1 ticket(s) from 4b45b4ec265a. FXL-84: triage t_8935c7c8, gate t_f1877315, triage waits on accept FXL-83 [commit 183962fb695f, 2026-12-08T18:35:55+00:00, signature: by a listed key]
+- block: FXL-84 · implementer
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -108,10 +108,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-81** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-82** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-83** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-84** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-84** (open): gatekeeper: todo, implementer: blocked, planner: done, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-84 · implementer (`t_3cadabf8`), head `None`: AC12 forbids editing an existing assertion that conflicts with AC10: test/filework.test.js:1008 expects the uncapped count (3,273), but the required count at a limit of 3,000 is 3,001. Please authorize replacing that one assertion with expect(messages).toBe(3001); all 17 new tests passed, and the candidate is preserved in local commit cedce99.
 
 ## Holds
 - none
