@@ -33,3 +33,10 @@ OpenAI's `gpt-6.2-sol` through the `planner` profile on the VM, run by Ubay Gonz
 
 26 entries changed, 5 kept with the reason given. The changed file is the one in ticket FXL-76, and the hidden
 test `acc-i18n.test.js` pins it by its SHA-256.
+
+## The ten new texts of the fix round (2026-12-08)
+
+Request: `public-release/requests/spanish-new-texts.md` (the ten entries FXL-81 adds, with the same rules).
+Run by Ubay Gonzalez on the VM with the planner profile (OpenAI gpt-6.2-sol), session "Review FIX Lens
+Spanish translation #3", 14 s, no tool calls. Answer, whole: "Checked 10 entries, 0 with problems."
+Nothing changed; the hashes in FXL-81 stand.
