@@ -81,9 +81,9 @@ Left open by the round, for the owner to accept or to have fixed:
 The hidden tests that change with each ticket wait in `staged-tests/` and are put in place when that ticket
 is loaded, so the tickets are loaded one at a time. Edits to existing hidden tests: `hidden-test-edits.md`
 (29 lines in 11 files). Edits the tickets permit to existing repository tests: `permitted-test-edits.md`
-(40 lines in 13 files); they need the owner's word.
+(40 lines in 13 files); permitted by Ubay Gonzalez on 2026-12-08.
 
 Open before the gate can pass: the reviews of Qwen and DeepSeek; the check of the one new Spanish text
-(`main.repeatsLeftOut`) by another laboratory; the owner's word on the edits and the new limits; the six
+(`main.repeatsLeftOut`) by another laboratory; the six
 tickets landed; the whole run of hostile logs and two re-checks of each fix on the new release; the scans
 against staging.
