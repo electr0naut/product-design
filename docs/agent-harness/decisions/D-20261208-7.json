@@ -1,0 +1,10 @@
+{
+  "id": "D-20261208-7",
+  "action": "retire_hidden",
+  "repo": "fix-lens",
+  "key": "FXL-82",
+  "tests": [
+    "test/acc-list-pages.test.js > FXL-73 the session notes and rules under the table stay whole on every page of sessions"
+  ],
+  "reason": "FXL-82 changes this rule on purpose (technical design section 81, the change to section 57 agreed by Ubay Gonzalez on 2026-12-08): the notes and pair rules under the table of sessions are those of the shown page of sessions, not of all of them. The copy of acc-list-pages refreshed by D-20261208-3 holds the test under its new name, 'FXL-73 the session notes and rules under the table are those of the shown page of sessions', which passes on the landed tree (7 of 7 in the file, run by the reviewer). The old name no longer exists, so it counted as a regression."
+}

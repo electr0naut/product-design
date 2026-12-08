@@ -1,0 +1,7 @@
+{
+  "id": "D-20261208-6",
+  "action": "refresh_copies",
+  "key": "FXL-82",
+  "commit": "84c027361639b3152c5ddb879975e1a83cd52402",
+  "reason": "After FXL-82: the timing check of validate in acc-findings (TR-005) failed a third time on the host with ten passes. Reproduced on the reviewing machine with every processor busy: one pass takes 600 to 900 ms by the clock while the process itself spends 100 to 125 ms, and the set-up of the test alone passes the 5 s a test has by default. The test now counts the smaller of the clock and the processor time of its own process, with the same limit of half a second, and has 60 s for the whole test; a validate made 50 times slower still fails it (4,575 ms). acc-order-checks and acc-resend are replaced by the copies FXL-83 needs, run with the whole hidden suite on the reference build (84 files, 1,184 tests, none failed). No FIX Lens card runs: the queue holds after FXL-82."
+}
