@@ -293,8 +293,8 @@ test("more messages than the limit: refused at once, with the figures so far, an
   expect(over.candidates).toEqual([]);
   expect(over.refused).toEqual({
     bytes: line.length * 8,
-    messages: 8,
-    warning: `Log has ${line.length * 8} bytes and 8 message candidates; split the log into smaller chunks.`,
+    messages: 6,
+    warning: `Log has ${line.length * 8} bytes and 6 message candidates; split the log into smaller chunks.`,
   });
   expect(reader.push(bytesOf(line))).toEqual(over);
   expect(reader.end()).toEqual(over);

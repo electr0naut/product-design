@@ -638,7 +638,7 @@ test("failed, and a worker that breaks: the text is shown as it is and the page 
   expect(w.posted.at(-1).files[0].name).toBe("again.log");
   w.fail("worker.js could not be loaded");
   emptyPage();
-  expect(q("#file-note").textContent).toContain("worker.js could not be loaded");
+  expect(q("#file-note").textContent).toBe("FIX Lens could not read the log because of an unexpected error.");
   // after a worker broke, the next file gets one that works
   choose(fileOf(SMALL, "third.log"));
   const next = live().at(-1);

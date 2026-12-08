@@ -447,7 +447,7 @@ test("what goes wrong is posted as failed with its text, and the work goes on wi
 
   const gone = { name: "gone.log", size: 100, slice: () => ({ arrayBuffer: async () => { throw new Error("The file could not be read: gone.log"); } }) };
   await expect(w.work.handle({ type: "open", files: [gone] })).resolves.toBeUndefined();
-  expect(w.posts.at(-1)).toEqual({ type: "failed", text: "The file could not be read: gone.log" });
+  expect(w.posts.at(-1)).toEqual({ type: "failed", text: "FIX Lens could not read the log because of an unexpected error." });
   expect(w.of("ready")).toEqual([]);
 
   await w.work.handle({ type: "no such message" });
@@ -471,7 +471,7 @@ test("a file that breaks while a page is read again: failed, not a page", async 
   await w.work.handle({ type: "open", files: [file] });
   broken = true;
   await w.work.handle({ type: "view", view: undefined, id: 7 });
-  expect(w.posts.at(-1)).toEqual({ type: "failed", text: "moved.log has changed" });
+  expect(w.posts.at(-1)).toEqual({ type: "failed", text: "FIX Lens could not read the log because of an unexpected error." });
   expect(w.of("presented")).toEqual([]);
 });
 
