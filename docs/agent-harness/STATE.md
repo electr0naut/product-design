@@ -1,11 +1,12 @@
 # Harness state
 
-Written by the runner at 2026-12-08T11:33:46+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-08T12:18:47+0100. Host-only copy: `state.json`.
 Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 
 ## What changed
-- decision applied D-20261208-1: refreshed the fix-lens copies from 4f29a8226db2: design sha256 d343a7347b83, 84 hidden test files [commit 0a5490742fa3, 2026-12-08T10:31:56+00:00, signature: by a listed key]
-- decision applied D-20261208-2: loaded 1 ticket(s) from 4f29a8226db2. FXL-81: triage t_8752179f, gate t_8b2b6eb6, triage waits on accept FXL-80 [commit 0a5490742fa3, 2026-12-08T10:31:56+00:00, signature: by a listed key]
+- hold: hidden regression after FXL-81
+- finished: FXL-81
+- holds now: accept FXL-81 (hidden regression after FXL-81)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -106,19 +107,19 @@ Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
 - **FXL-78** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-79** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-80** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-81** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-81** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
 
 ## Holds
-- none
+- accept FXL-81 (hidden regression after FXL-81)
 
 ## Last hidden-suite result
-{'ticket': 'FXL-80', 'enabled': True, 'passed': 1094, 'total': 1094, 'regressions': [], 'trusted_main': 'df6139ad5f06e90eac72b6e93a0609bfe7e9e6ed'}
+{'ticket': 'FXL-81', 'enabled': True, 'passed': 1140, 'total': 1184, 'regressions': ['test/acc-findings.test.js > validate over 10,000 messages finishes in under half a second (TR-005)'], 'trusted_main': '682d50436682dbed11385ebef2c164ecd3763a6d'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-11 19:00 +0100: 4 calls, $3.79 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.75)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 5 calls, $5.24 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.78)
 
 ## Profiles
 | profile | default | fallbacks |
