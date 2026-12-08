@@ -750,14 +750,17 @@ other test of `acc-paging` passes. The test now requires the three and allows mo
 test of `acc-i18n-present` no longer calls `pageLabel` with `sessions`, `orders` or `symbols` as a noun (how
 the reference build chose those lines); the lines of those lists stay checked through `present`.
 
-## The fix round of the security gate (FXL-81 to FXL-85, 2026-12-07)
+## The fix round of the security gate (FXL-81 to FXL-86, 2026-12-08)
 
-Five new files, one per ticket: `acc-safe-text` (16 tests), `acc-caps` (13), `acc-duplicates` (9),
-`acc-reading` (13), `acc-headers-meta` (4). On the tree of FXL-80, 47 of the 55 fail and 8 pass (guards,
-marked in the files); on the reference build all pass. `acc-i18n` now expects 263 entries and the hashes of
-the catalogues as FXL-81 leaves them, so its three pins fail until FXL-81 lands. Kept out of this folder
-until their ticket is next: the edited `acc-filework` and `acc-filepage` (FXL-84: an error of reading is
-shown in the catalogue's words) and `acc-filepage` and `acc-page` (FXL-85: the page's own policy), in
-`validation/public-release/staged-tests/`. Put in place earlier they would fail on a tree where they passed
-before and hold the queue. No test measures time. `acc-reading` reads one line of 256 MiB once (about 1 GB
-of memory, 20 to 40 s for the file).
+Seven new files: `acc-safe-text` (FXL-81, 16 tests), `acc-caps` (82, 20), `acc-duplicates` (83, 13),
+`acc-reading` (84, 17), `acc-headers-meta` and `acc-worker-life` (85, 8 and 6), `acc-review-small` (86, 10).
+On the tree of FXL-80, 80 of the 90 fail and 10 pass (guards, marked in the files); on the reference build
+all pass. No test measures time; growth is checked by counting what is reachable from a result at N and 2N.
+`acc-reading` reads one line of 256 MiB once (about 1 GB of memory). `acc-i18n` expects 264 entries and the
+catalogue hashes as FXL-81 leaves them, so its three pins fail until FXL-81 lands.
+
+Eleven existing files change with the tickets (29 lines, listed in
+`validation/public-release/hidden-test-edits.md`). Each edited copy waits in
+`validation/public-release/staged-tests/at-FXL-<n>/` and is copied here when FXL-<n> is loaded, never
+earlier: put in place earlier it fails on a tree where it passed before and holds the queue. So the six
+tickets are loaded one at a time, each after the one before has landed.

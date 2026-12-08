@@ -1,16 +1,19 @@
 +++
 key = "FXL-82"
-title = "What one card and one filter list draw at most"
+title = "What one card, one page of cards, one filter list and the sessions panel draw at most"
 rank = 82
 blocked_by = ["FXL-81"]
 labels = []
 +++
-Technical design section 81. PRD AC-176, AC-177, AC-178, AC-179.
+Technical design section 81. PRD AC-176, AC-177, AC-178, AC-179, AC-188, AC-189, AC-190.
 
 One message with 200,000 fields makes a card of 200,000 rows and blocks the page for seconds; a log with
 200,000 different senders makes filter lists of 200,000 entries each, built again on every draw. This ticket
 sets how much of one message and of one list is drawn, says on the page what is left out, and keeps a filter
-list on the page while its entries stay the same. The texts are in the catalogue since FXL-81; this ticket
+list on the page while its entries stay the same. It also sets how much one page of cards draws in all (200
+messages of 2,000 fields each are 400,000 rows: 16.9 seconds and 6.3 GB in the browser, and the tab does not
+answer the next click), and limits the notes and rules of the sessions panel to the sessions it shows (a
+log of 500,000 sessions draws 500,000 notes and 250,000 rules under a table of 200 rows). The texts are in the catalogue since FXL-81; this ticket
 changes neither catalogue file.
 
 The message is still read, checked and counted in full by `analyse`: every finding counts in the summary,
@@ -30,6 +33,40 @@ drawing, and what is drawn, is limited.
   `tn('present.moreFindings', n, { count })` in the same way (`99 more findings are not shown.`,
   `No se muestran 99 incidencias más.`). A message of N fields can have about 2 N findings, so a card is not
   small without this.
+
+**A page of cards.** The cards that `present` gives for one call (`cards`, one page of at most 200) share
+one budget of **10,000 field rows** and one of **10,000 findings**. The cards are taken in the order they
+are given. Each card gets the first fields of its message as above, but no more than the budget still has:
+`fields.length` is the smallest of 2,000, the number of fields of the message, and what is left of the
+10,000; that number is then taken from the budget. `moreFields` counts every field of the message that is
+not in `fields`, whether the card's limit or the page's budget left it out, with the same texts. A card
+that comes after the budget is used up has `fields` `[]` and `moreFields` naming all its fields
+(`3,014 more fields are not shown.`); everything else of the card (`number`, `title`, `direction`, `seq`,
+`time`, `notes`, `also`, ...) is as before. `findings` and `moreFindings` work the same way with their own
+budget of 10,000.
+
+Examples, for messages of 14 fields and some more: six messages of 3,014 fields give
+`[2000, 2000, 2000, 2000, 2000, 0]` rows, the first five with `1,014 more fields are not shown.` and the
+sixth with `3,014 more fields are not shown.`; eight messages of 1,514 fields give
+`[1514, 1514, 1514, 1514, 1514, 1514, 916, 0]`, the seventh with `598 more fields are not shown.`. A page
+of 200 ordinary messages (2,800 rows) is not cut. Every call of `present` starts with the whole budget, so
+the second page of cards has 10,000 rows of its own. The rows of a delimited text (CSV) are cards like the
+others and share the same budget: 300 rows of 100 cells give 100 whole cards and then cards without a row
+and `100 more fields are not shown.`.
+
+`src/render.js` needs no change for this: it draws what it is given, a card with no field has its head, an
+empty table and the `p.more-fields`.
+
+**The sessions panel.** `present` gives `sessions.rows` for one page of sessions (200) already. From this
+ticket on `sessions.notes` and `sessions.rules` are those of that page:
+
+- `notes` holds the note of each session of `rows` that has one, in the order of `rows` (each note begins
+  with the caption of its session, as today);
+- `rules` holds, in the order they have today, the rules of the pairs of CompIDs that at least one session
+  of `rows` belongs to.
+
+Nothing else of `sessions` changes; the notes and rules of other sessions are seen on their page. What is
+given for one page must not grow with the number of sessions in the log.
 
 `src/render.js` draws, in a card: after the `ul.findings`, a `p` with class `more-findings` holding
 `moreFindings` when it is not `null`; after the `table.fields` (as its next sibling), a `p` with class
@@ -94,6 +131,55 @@ Acceptance criteria
   element as before with the same `option` elements, shows what is chosen (0 after the clearing), and still
   filters when used again. The same on the file path, where each draw comes from a new answer of the worker.
 - AC9: A list whose values change is made anew with the new values.
-- AC10: Every existing test passes unchanged.
+- AC10: `present` gives the rows described under "A page of cards" for six messages of 3,014 fields, eight of
+  1,514, eleven of 999 (the eleventh has ten rows and `989 more fields are not shown.`, in Spanish
+  `No se muestran 989 campos más.`), and for six such messages that are alone on the second page of cards;
+  200 messages of 14 fields are given whole.
+- AC11: After 200 messages of 2,001 fields are pasted the page has 200 cards and 10,000 rows
+  (`#decode .card table.fields tbody tr`): the first five cards have 2,000 rows, every later card has none,
+  and each of the 200 has its `p.more-fields` (`2,001 more fields are not shown.` on the cards without
+  rows).
+- AC12: Eight rows of a delimited text with 3,000 cells each give `[2000, 2000, 2000, 2000, 2000, 0, 0, 0]`
+  field rows with `1,000 more fields are not shown.` on the first and `3,000 more fields are not shown.`
+  on the last; 300 rows of 100 cells give 10,000 field rows on the first page of 200 cards.
+- AC13: Six messages with more than 2,000 findings each give `[2000, 2000, 2000, 2000, 2000, 0]` findings,
+  and `moreFindings` of the sixth counts 2,000 more than that of the first.
+- AC14: In a log of 448 sessions that each have a note, followed by two sessions of one pair of CompIDs
+  that has a rule, `present` gives for the first page of sessions 200 rows, 200 notes (the i-th note begins
+  with the caption of the i-th row and `: `) and no rule; for the third page 50 rows, 50 notes and the one
+  rule. The JSON text of `sessions` for the first page of a log of 4,000 sessions is less than 1.2 times
+  that of the log of 450. The page draws 200 `.session-note` and no `.pair-rule` on the first page of
+  sessions, and 50 and 1 on the last.
+- AC15: Every existing test passes; the only changes to existing tests are the five lines named below.
 
-Files expected to change: `src/present.js`, `src/render.js`, `styles.css`; new tests.
+**Existing tests.** One test of the repository expects every note and rule of the log under every page of
+the sessions table. This ticket changes exactly these five lines of it, and no other line of an existing
+test. This is the owner's written permission for them.
+
+`test/render.test.js`, line 2496 (notes and rules are those of the sessions of the shown page (O1.3): page 1 has sessions 1 to 200 and the pair EARLY, page 7 has sessions 1,201 to 1,250 and the pair LATE):
+
+```
+-  for (const [view, range, count] of [[{}, '1 to 200', 200], [{ sessionPage: 7 }, '1,201 to 1,250', 50]]) {
++  for (const [view, range, count, from, pair] of [[{}, '1 to 200', 200, 0, 0], [{ sessionPage: 7 }, '1,201 to 1,250', 50, 1200, 1]]) {
+```
+
+`test/render.test.js`, line 2501 (notes and rules are those of the sessions of the shown page (O1.3): page 1 has sessions 1 to 200 and the pair EARLY, page 7 has sessions 1,201 to 1,250 and the pair LATE):
+
+```
+-      'pager session-pager', 'session-table', ...expectedNotes.map(() => 'note session-note'), 'pair-rule', 'pair-rule',
++      'pager session-pager', 'session-table', ...Array.from({ length: count }, () => 'note session-note'), 'pair-rule',
+```
+
+`test/render.test.js`, lines 2503 to 2505 (notes and rules are those of the sessions of the shown page (O1.3): page 1 has sessions 1 to 200 and the pair EARLY, page 7 has sessions 1,201 to 1,250 and the pair LATE):
+
+```
+-    expect(texts(sessionNotes())).toEqual(expectedNotes);
+-    expect(texts(all('.pair-rule > .pair-text'))).toEqual(expectedRules);
+-    expect(texts(all('.pair-rule > .pair-switch'))).toEqual(['Read as one session', 'Read as one session']);
++    expect(texts(sessionNotes())).toEqual(expectedNotes.slice(from, from + count));
++    expect(texts(all('.pair-rule > .pair-text'))).toEqual([expectedRules[pair]]);
++    expect(texts(all('.pair-rule > .pair-switch'))).toEqual(['Read as one session']);
+```
+
+Files expected to change: `src/present.js`, `src/render.js`, `styles.css`; `test/render.test.js` (the five
+lines); new tests.

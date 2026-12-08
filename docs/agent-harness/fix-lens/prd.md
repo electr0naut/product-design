@@ -716,8 +716,14 @@ sends data or stores anything. What was found is that a log built for the purpos
 something other than what the log holds (a file name that reads as another name), can make the tab stop
 answering for seconds or run out of memory, and that some failures are told in the engine's English words.
 The findings are G1 to G14 of `validation/public-release/findings.md`. The gate's rule (no medium finding
-left open) is not met until G1 to G5 are closed. The six limits below were proposed by the reviewer and accepted by Ubay Gonzalez on 2026-12-07 (see
-Approvals).
+left open) is not met until G1 to G5 are closed. Ubay Gonzalez decided the six limits below; the numbers are
+his.
+
+An outside review of the fix round (2026-12-08, `validation/public-release/reviews/openai-verified.md`)
+then found that four of the fixes were half done (a page of 200 large cards, requests for different
+ranges, the fills of one order, counting that goes on after the limit), that a GapFill was read wrongly,
+and nine smaller things. AC-188 to AC-205 are for them. One more limit was decided: 10,000 field rows for
+one page of cards.
 
 ### US-032: The page stays readable and honest with a hostile log
 
@@ -752,8 +758,8 @@ in it
 - AC-181: The memory and time taken by reports of one execution grow with their number, not with its
   square.
 - AC-182: Matching resend requests with their answers takes time that grows with the size of the log, not
-  with the number of requests times the number of answers. What is matched does not change. The time is
-  measured by the reviewer after the ticket lands, not by a test.
+  with the number of requests times the number of answers. What is matched does not change, but for
+  AC-192. No test measures time; AC-193 says what is counted.
 - AC-183: The longest line the page reads from a file is 256 MiB (268,435,456 bytes). A file with a longer
   line is refused with a text of the page, in the page's language, soon after the limit is passed. A log
   whose messages follow each other with no line end is one line; up to that size it is read as before.
@@ -766,13 +772,56 @@ in it
 - AC-187: The policy the page carries itself names `object-src 'none'` and `base-uri 'none'`, as the
   response header does.
 
+- AC-188: The cards of one page together show at most 10,000 field rows. The cards are filled in order;
+  a card that comes after the rows are used up shows its head and the line that says how many fields are
+  not shown. Every page of cards has the whole 10,000.
+- AC-189: The same for findings: at most 10,000 on one page of cards. (Added by the reviewer, as AC-177.)
+- AC-190: Under the sessions table the page shows the notes of the sessions of the shown page, and the
+  rules of the pairs those sessions belong to, not those of every session of the log.
+- AC-191: The rows of a delimited text are cards like the others: AC-176, AC-177, AC-188 and AC-189 hold
+  for them.
+- AC-192: A GapFill counts for a resend request for the part of the numbers it fills that lies in the
+  range asked, also when the GapFill's own number is before the range.
+- AC-193: The work and the memory for resend requests with different ranges, and for the fills of one
+  order, grow with the size of the log, not with its square. Tests count it (what the result holds, and
+  steps of work on lists), for a log and for one twice as long; they do not measure time.
+- AC-194: A finding about the totals of an order names at most ten of the messages it was worked out
+  from and counts the rest; no more than those ten numbers are kept with it.
+- AC-195: A log with too many messages is refused as soon as one message more than the limit has been
+  counted; the refusal says the limit and one (500,001 for a file, 10,001 for a pasted log), not the
+  number of messages in the whole log.
+- AC-196: When several gzip files are opened, what is expanded of each before the reading begins counts
+  towards the limit of 1 GiB, and the files are refused when it passes the limit.
+- AC-197: The page starts its worker when it is loaded and keeps it over a change of language, so that a
+  page whose files must be asked for again each time (`must-revalidate`) asks the server for nothing when
+  a file is opened or the language changes.
+- AC-198: `Close file` ends the worker, so that the content of the closed file is released; a new worker
+  is started at once.
+- AC-199: The page says `no-referrer` itself (`<meta name="referrer">`), as the response header does.
+- AC-200: The release holds a written list of files. A file under `src` that is not on the list, or a
+  listed file that is missing, stops the build with an error that names it.
+- AC-201: A message that is not an order message (not 35=8, D, F, G, 9, H) never joins two orders into
+  one; it is shown with the order its first identifier names.
+- AC-202: A report left out as a repeat of an execution does not change the state shown for the order.
+- AC-203: When both CompIDs of a session are equal, the direction of a message is told by the whole
+  sender end (CompID, SubID, LocationID).
+- AC-204: In a delimited text a line end inside a quoted cell does not end the row.
+- AC-205: When a file is left out because it was chosen more than once, the page says so and names it.
+
 G10 (changes to the response headers that the mutation tool reported as not caught) is not a fault: the
 repository's test fails on any changed header value; the tool's report came from how it chooses the tests
 to run. Nothing is changed for it.
 
 Not in this story, by decision: millions of line breaks pasted into the browser's own text box (G11), the
-time a file of 256 MiB to 1 GiB takes to read in the worker (G12), and the advisories in the test tools
-(G14).
+time a file of 256 MiB to 1 GiB takes to read in the worker (G12), the advisories in the test tools
+(G14), a pasted log read again when the language changes (O1.1), two files of the same name told apart
+only by a number (O1.5), and the browser's own limits on a page it has loaded (O1.7, O3.3).
+
+Open, waiting for Ubay Gonzalez: a fill reported after its own cancellation (O3.7). The reviewer asks for
+it to be read in one pass; AC-042 and AC-043 say the corrections are read first, and FL-04 was closed on
+that. Nothing was changed. And a pasted log above the size limit is still split up to 10,001 messages
+before it is refused, because the one text of the refusal names both the bytes and the messages; a
+refusal on bytes alone needs a new text (proposed in the report).
 
 After this story the gate of AC-167 is run again on a new release, with the two re-checks of each fix.
 
@@ -1029,5 +1078,5 @@ The test with real FIX logs and a deployment have not happened. Ubay started pha
 - **PRD v2.0, theme F (US-019, step 3b):** approved by Ubay Gonzalez on 2026-11-29 ("approved fhe readers draft"), in answer to the draft of the same day. He had asked for it the same day: "lets decouple the frontend from the backend from the best of our ability to plug other protocols formats of input and even stuff that isnt FIX so that we can reuse pieces for decoding and summarising orders history files".
 - **PRD v3.0:** approved by Ubay Gonzalez on 2026-12-02 ("approved"), in answer to the request of the same day to approve or correct the draft and its six decisions, each with a recommendation. The phasing (themes A, B and G in phase 3) he had agreed on 2026-11-27; he chose to continue with FIX Lens on 2026-12-02 ("1"). The limit of 500,000 messages in place of 1,000,000 he set the same day ("go with the recommendation"), in answer to the measurements and the three limits offered, 500,000 recommended.
 - **PRD v3.1 (the public page, US-030 and US-031):** asked for by Ubay Gonzalez on 2026-12-05 (quoted in the section); the plan and its five decisions agreed by him on 2026-12-06 ("1. fine. 2 suggest. 3 ok. 4 I think you can handle it. 5 agreed"). AC-169 was added by the reviewer when writing this section and is not in the plan he saw; it waits for his word.
-- **PRD v3.2 (the page with a hostile log, US-032):** the six limits (2,000 fields, 1,000 characters, 500 entries, 20 reports, the list of characters shown as codes, the longest line) were proposed by the reviewer on 2026-12-07 with the findings of the security gate; Ubay Gonzalez answered "go on". Two things were changed by the reviewer afterwards and told to him the same day, and stand unless he objects: the longest line is 256 MiB, not the 16 MiB first proposed, because 16 MiB refuses logs that have no line ends; and AC-177 (2,000 findings shown per card) is new.
+- **PRD v3.2 (the page with a hostile log, US-032):** written from the findings of the security gate. The six limits (2,000 fields, 1,000 characters, 500 entries, 20 reports, the characters shown as codes, the longest line) were proposed by the reviewer on 2026-12-07; Ubay Gonzalez answered "go on". Set by the reviewer afterwards, told to him, and waiting for his word with the list of permitted test edits (`validation/public-release/permitted-test-edits.md`): the longest line is 256 MiB, not the 16 MiB first proposed (16 MiB refuses logs with no line ends); 2,000 findings per card (AC-177); 10,000 field rows and 10,000 findings per page of cards (AC-188, AC-189); and the changes to design sections 57 and 70 (the worker is started with the page and kept over a language change; session notes and pair rules are those of the shown page of sessions). No ticket of this story is loaded before he answers.
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.

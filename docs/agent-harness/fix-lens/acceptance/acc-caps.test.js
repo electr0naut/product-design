@@ -315,3 +315,130 @@ test("on the file path too: what the worker gives again for the same lists makes
   expect(listOf("ACC0000")).toBe(account);
   expect(account.selectedIndex).toBe(8);
 });
+
+// ---------- one page of cards: 10,000 field rows and 10,000 findings at most (AC-188, AC-189) ----------
+
+const sum = (numbers) => numbers.reduce((a, b) => a + b, 0);
+// `count` orders of 14 + `extra` fields each
+const wideLog = (count, extra) => Array.from({ length: count }, (_, i) =>
+  order(i + 1, "CLI", Array.from({ length: extra }, (_, j) => [5000 + j, `v${j}`]))).join("\n");
+
+test("the cards of one page share 10,000 field rows: a card after they are used up has its head and the line", () => {
+  // six messages of 3,014 fields: five are cut at 2,000 by the cap of one card, the sixth gets no row
+  const log = wideLog(6, 3000);
+  const cards = present(analyse(log), {}, log).cards;
+  expect(cards.map((c) => c.fields.length)).toEqual([2000, 2000, 2000, 2000, 2000, 0]);
+  expect(cards.map((c) => c.moreFields)).toEqual([...Array(5).fill("1,014 more fields are not shown."), "3,014 more fields are not shown."]);
+  expect(cards[5].title).toBe(cards[0].title);
+  expect(cards[5].number).toBe("#6");
+  // eight messages of 1,514 fields: six whole, the seventh takes what is left, the eighth nothing
+  const mixed = wideLog(8, 1500);
+  const given = present(analyse(mixed), {}, mixed).cards;
+  expect(given.map((c) => c.fields.length)).toEqual([1514, 1514, 1514, 1514, 1514, 1514, 916, 0]);
+  expect(given.map((c) => c.moreFields)).toEqual([null, null, null, null, null, null, "598 more fields are not shown.", "1,514 more fields are not shown."]);
+  // the rows given are the first fields of the message
+  expect(given[6].fields.at(-1).value).toBe("v902");
+  // eleven messages of 999 fields: ten whole, ten rows are left for the eleventh
+  const tail = wideLog(11, 985);
+  expect(present(analyse(tail), {}, tail).cards[10]).toMatchObject({ moreFields: "989 more fields are not shown." });
+  expect(present(analyse(tail), {}, tail).cards[10].fields).toHaveLength(10);
+  setLanguage("es");
+  expect(present(analyse(tail), {}, tail).cards[10].moreFields).toBe("No se muestran 989 campos más.");
+});
+
+test("a page of ordinary cards is not cut, and each page of cards has the whole budget", () => {
+  // 200 cards of 14 fields are 2,800 rows: nothing is cut
+  const small = wideLog(200, 0);
+  expect(present(analyse(small), {}, small).cards.every((c) => c.fields.length === 14 && c.moreFields === null)).toBe(true);
+  // 206 messages: the six wide ones are alone on the second page
+  const log = `${wideLog(200, 0)}\n${Array.from({ length: 6 }, (_, i) => order(201 + i, "CLI", Array.from({ length: 3000 }, (_, j) => [5000 + j, `v${j}`]))).join("\n")}`;
+  const second = present(analyse(log), { page: 2 }, log).cards;
+  expect(second.map((c) => c.fields.length)).toEqual([2000, 2000, 2000, 2000, 2000, 0]);
+});
+
+test("the page draws 10,000 rows for 200 messages of 2,000 fields, and every card still has its head and its line", async () => {
+  const log = wideLog(200, 1987);
+  const cards = present(analyse(log), {}, log).cards;
+  expect(cards).toHaveLength(200);
+  expect(sum(cards.map((c) => c.fields.length))).toBe(10_000);
+  await boot();
+  paste(log);
+  expect(all("#decode article.card")).toHaveLength(200);
+  expect(rows()).toHaveLength(10_000);
+  const drawn = all("#decode article.card");
+  expect(drawn[4].querySelectorAll("table.fields tbody tr")).toHaveLength(2000);
+  expect(drawn[5].querySelectorAll("table.fields tbody tr")).toHaveLength(0);
+  expect(drawn[5].querySelector(".more-fields").textContent).toBe("2,001 more fields are not shown.");
+  expect(drawn[199].querySelector(".more-fields").textContent).toBe("2,001 more fields are not shown.");
+  expect(all("#decode .more-fields")).toHaveLength(200);
+});
+
+test("rows of a delimited text share the same 10,000", () => {
+  const header = `Symbol,Side,ClOrdID${",".repeat(2997)}`;
+  const row = `A,1,B${",".repeat(2997)}`;
+  const text = [header, ...Array(8).fill(row)].join("\n");
+  const result = analyse(text);
+  expect(result.reader.id).toBe("delimited");
+  const cards = present(result, {}, text).cards;
+  expect(cards.map((c) => c.fields.length)).toEqual([2000, 2000, 2000, 2000, 2000, 0, 0, 0]);
+  expect(cards[0].moreFields).toBe("1,000 more fields are not shown.");
+  expect(cards[7].moreFields).toBe("3,000 more fields are not shown.");
+  // 300 rows of 100 cells: the first 100 rows are whole, the others have no cell
+  const many = [`Symbol,Side,ClOrdID${",".repeat(97)}`, ...Array(300).fill(`A,1,B${",".repeat(97)}`)].join("\n");
+  const given = present(analyse(many), {}, many).cards;
+  expect(given).toHaveLength(200);
+  expect(sum(given.map((c) => c.fields.length))).toBe(10_000);
+  expect(given[99].moreFields).toBeNull();
+  expect(given[100].fields).toHaveLength(0);
+  expect(given[100].moreFields).toBe("100 more fields are not shown.");
+});
+
+test("the cards of one page share 10,000 findings in the same way", () => {
+  // each message carries tag 58 2,600 times: more than 2,000 findings on each
+  const log = Array.from({ length: 6 }, (_, i) => order(i + 1, "CLI", Array.from({ length: 2600 }, (_, j) => [58, `t${j}`]))).join("\n");
+  const cards = present(analyse(log), {}, log).cards;
+  expect(cards.map((c) => c.findings.length)).toEqual([2000, 2000, 2000, 2000, 2000, 0]);
+  const count = (text) => Number(/^([\d,]+) more findings are not shown\.$/.exec(text)[1].replaceAll(",", ""));
+  expect(count(cards[5].moreFindings)).toBe(count(cards[0].moreFindings) + 2000);
+});
+
+// ---------- the notes and rules of the sessions of the shown page (AC-190) ----------
+
+// `count` sessions S0001 ↔ BRK, each a Logon without HeartBtInt (a note for each), and then two sessions of one
+// pair of CompIDs that differ by SubID (a rule for the pair)
+function sessionsLog(count) {
+  const logon = (sender, extra = []) => fixmsg([[35, "A"], [49, sender], [56, "BRK"], [34, 1], [52, "20261207-10:00:00"], [98, 0], ...extra]);
+  const lines = Array.from({ length: count }, (_, i) => logon(`S${pad(i + 1)}`));
+  return [...lines, logon("PAIR", [[50, "D1"]]), logon("PAIR", [[50, "D2"]])].join("\n");
+}
+
+test("present gives the notes and the rules of the sessions of the shown page only", () => {
+  const log = sessionsLog(448);
+  const result = analyse(log);
+  expect(result.sessions).toHaveLength(450);
+  const first = present(result, {}, log).sessions;
+  expect(first.rows).toHaveLength(200);
+  expect(first.notes).toHaveLength(200);
+  first.notes.forEach((note, i) => expect(note.startsWith(`${first.rows[i].caption}: `), note).toBe(true));
+  expect(first.rules).toEqual([]);
+  const last = present(result, { sessionPage: 3 }, log).sessions;
+  expect(last.rows).toHaveLength(50);
+  expect(last.notes).toHaveLength(50);
+  last.notes.forEach((note, i) => expect(note.startsWith(`${last.rows[i].caption}: `), note).toBe(true));
+  expect(last.rules).toHaveLength(1);
+  expect(last.rules[0].text.startsWith("PAIR ↔ BRK: ")).toBe(true);
+  // what is given for one page does not grow with the number of sessions
+  const big = sessionsLog(3998);
+  const size = (r, text) => JSON.stringify(present(r, {}, text).sessions).length;
+  expect(size(analyse(big), big)).toBeLessThan(size(result, log) * 1.2);
+});
+
+test("the page draws them: 200 notes on the first page, the rule on the page of its sessions", async () => {
+  await boot();
+  paste(sessionsLog(448));
+  expect(all("#summary .session-note")).toHaveLength(200);
+  expect(all("#summary .pair-rule")).toHaveLength(0);
+  q("#summary .session-pager .page-last").click();
+  expect(all("#summary .session-note")).toHaveLength(50);
+  expect(all("#summary .pair-rule")).toHaveLength(1);
+});

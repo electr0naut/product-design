@@ -36,20 +36,54 @@ its own `<hash>.<name>.pages.dev` until that deployment is deleted; Web Analytic
 Pass condition (plan, section 4): no critical, high or medium finding open; each low fixed or accepted in
 writing by the owner; two reviewers from different laboratories re-check every fix. **Not met: G1 to G5 are open.**
 
-## The fix round (2026-12-07)
+## The OpenAI review (received 2026-12-08)
 
-PRD v3.2 (US-032, AC-171 on), technical design sections 80 to 86, tickets FXL-81 to FXL-85. Limits: 2,000
-fields and 2,000 findings shown per card, 1,000 characters shown per text, 500 entries per filter list, the
-first 20 of a duplicate list and its count, a line of at most 256 MiB, direction and control characters shown
-as codes. A reference build of the five tickets (not shown to the implementers) closes G1 to G9 and G13 in
-headless Chromium; its numbers are in the design sections. Known after the fixes: one pasted message of
-600,000 fields still takes about 3 s before it is drawn; a page change with 200,000 messages about 4.7 s; a
-gzip expanding to one line of up to 256 MiB is still read (about 13 s in the worker, the tab answers);
-invisible characters outside the list (U+200B, U+00AD, U+2060) are shown as they are; gzip members were tried
-in Chromium only. G6 has no hidden test (none was found that does not measure time); the reviewer measures it
-after FXL-83 lands. The hidden tests that change with FXL-84 and FXL-85 wait in `staged-tests/` and are put
-in place before each of those tickets is loaded.
+22 points in three parts (`reviews/openai.md`), each tried on the reviewed tree and on the first reference
+build (`reviews/openai-verified.md`). One refuted (O1.5). What it adds to the table above:
 
-Open before the gate can pass: the reviews of OpenAI, Qwen and DeepSeek; the check of the ten new Spanish
-texts by another laboratory; the tickets landed; the whole run of hostile logs and two re-checks of each fix
-on the new release; the scans against staging.
+| # | Finding | Severity | Reproduced |
+|---|---|---|---|
+| G6 (raised) | Resend matching with requests of differing ranges: 10,000 pasted messages hold the page 6.3 s; a 3.5 MB file of 40,000 crashes the tab after 157 s (O3.2) | **medium** (was low) | yes |
+| G15 | The sources of average-price findings grow with every fill: a 5.8 MB file of 40,000 fills with a wrong AvgPx crashes the tab in 18 s; with a right AvgPx the time is quadratic (O3.1) | medium | yes |
+| G16 | Session notes and pair rules are drawn for every session: 500,000 notes and 250,000 rules from a 35.8 MB file, about 30 s per draw (O1.3) | medium | yes |
+| G2 (widened) | The limit per card does not bound a page: 200 messages of 2,000 fields draw 400,000 rows; the delimited reader reaches the same drawing (O1.3, O2.3) | medium | yes |
+| G17 | All candidates of a line are made before their number is checked: a 500 MiB line of smallest messages (1.27 MB gzip) crashes the tab after 44 s (O1.2) | medium; low once lines over 256 MiB are refused | yes |
+| G18 | Close file leaves the worker alive with the analysis of the closed file (O1.4) | low | yes |
+| G19 | An over-limit paste is copied and split before it is refused (O2.1) | low | yes |
+| G20 | With several gzip files, 4 MiB of each is kept before the scan: 1,000 files 4.4 GB (O2.2) | low | yes |
+| G21 | The builder publishes any file under `src` (O3.4) | low | yes |
+| G22 | Six wrong answers of the analysis: a quoted line end cuts a delimited record (O2.4); a second file of the same name, size and time is left out silently (O2.5); a GapFill starting before the request gets no credit (O3.5); a message that is not an order message joins two orders (O3.6); the trade summary applies a cancellation to a later fill (O3.7); a repeated ExecID gives the order its shown state (O3.8) | low | yes |
+| G23 | Opening a file and changing the language fetch the worker's modules after the page has loaded; no data in them (O1.6) | note | yes |
+| G24 | Both directions counted as one where both CompIDs are equal (O3.9) | note | yes |
+| G25 | The entry files' integrity values do not cover the other modules; no referrer meta (O1.7, O3.3, O1.8) | note | read and tried |
+
+## The fix round (second version, 2026-12-08)
+
+PRD v3.2 (US-032, AC-171 to AC-205), technical design sections 80 to 87, tickets FXL-81 to FXL-86. A
+reference build of the six tickets (not shown to the implementers) closes, in headless Chromium on its
+release: G1 to G5, G7 to G9, G13, G15 to G18, G20, G21, G24, and of G22 all but O3.7. The three crash files
+no longer crash (cards after 2.6 s and 1.6 s; the 500 MiB line refused after 2.1 s). Limits: 2,000 fields
+and 2,000 findings per card, 10,000 field rows and 10,000 findings per page of cards, 1,000 characters per
+text, 500 entries per filter list, the first 20 of a duplicate list, a line of at most 256 MiB.
+
+Left open by the round, for the owner to accept or to have fixed:
+- **O3.7** (trade summary and order book disagree on a cancellation that comes before its fill): not done;
+  reading in log order contradicts AC-042 and AC-043 and breaks 14 existing tests. Needs its own decision.
+- **G19**: an over-limit paste is no longer copied and is split only up to the limit, but there is no
+  refusal on bytes alone (it needs a new text). The browser's own text box (G11) remains the larger cost.
+- **G6**: many requests each with thousands of separate answered runs still grow as requests times runs.
+- **G23**: no request on opening a file or changing the language; still 30 (the worker's modules, no data)
+  after Close, Cancel, a second file during a read, a language change during a read. The page now starts
+  its worker when it loads (61 requests at load, was 31).
+- Known and unchanged: G11, G12, G14; one pasted message of 600,000 fields takes about 3 s; invisible
+  characters outside the list are shown as they are; gzip members tried in Chromium only.
+
+The hidden tests that change with each ticket wait in `staged-tests/` and are put in place when that ticket
+is loaded, so the tickets are loaded one at a time. Edits to existing hidden tests: `hidden-test-edits.md`
+(29 lines in 11 files). Edits the tickets permit to existing repository tests: `permitted-test-edits.md`
+(40 lines in 13 files); they need the owner's word.
+
+Open before the gate can pass: the reviews of Qwen and DeepSeek; the check of the one new Spanish text
+(`main.repeatsLeftOut`) by another laboratory; the owner's word on the edits and the new limits; the six
+tickets landed; the whole run of hostile logs and two re-checks of each fix on the new release; the scans
+against staging.

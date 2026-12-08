@@ -2294,7 +2294,7 @@ it. Table cells and list items are isolated by the browser already.
 hyphen, U+2060 word joiner, the tag characters) are shown as they are: they do not change direction and the
 decision's list does not name them. Look-alike letters of other scripts are text.
 
-## 81. What a card and a filter list draw at most (AC-176 to AC-179)
+## 81. What a card, a page of cards, a filter list and the sessions panel draw at most (AC-176 to AC-179, AC-188 to AC-191)
 
 The limits are in `src/present.js`, because what `present` gives is what crosses from the worker to the
 page: a message of 600,000 fields gave 108 MB of data for one card.
@@ -2303,10 +2303,28 @@ page: a message of 600,000 fields gave 108 MB of data for one card.
 |---|---|---|
 | Fields of one card | 2,000 | `moreFields`: `514 more fields are not shown.` in `p.more-fields` after the table |
 | Findings of one card | 2,000 | `moreFindings`: `99 more findings are not shown.` in `p.more-findings` after the list |
+| Field rows of all the cards of one page | 10,000 | the same line on the cards that are cut or left without rows |
+| Findings of all the cards of one page | 10,000 | the same line for findings |
 | Values of one filter list (and of the list of files) | 500 | `more`: `The first 500 of 1,204 values are listed.` in `span.filter-more` in the list's label |
 
 `analyse` is not changed: the message is read, checked and counted whole, its findings count in the summary,
 and an order whose terms come after the 2,000th field is still an order.
+
+**A page of cards.** The limit of one card did not bound a page: 200 messages of 2,000 fields are 400,000
+rows (Chromium: drawn after 18.7 s, 6.3 GB, the next click fails). `present` now carries one budget
+through the cards of a call, `{ fields: 10_000, findings: 10_000 }`: each card takes the smallest of its
+own limit, its message's count and what is left. Cards are filled in order, so the first cards of a page
+are whole and the later ones show their head and the line with the count; nothing is spread evenly,
+because a reader starts at the top and the count on each card says what is missing. Every call starts
+with a new budget, so each page of cards has its own. The rows of a delimited text go through the same
+`cardOf` and share it (2,000 columns by 5,000 rows drew 400,000 rows before).
+
+**The sessions panel.** `sessionsOf` gave the notes of every session and the rules of every pair with each
+page of 200 rows: 500,000 notes and 250,000 rules for a log of 500,000 sessions, posted by the worker and
+drawn on every page change (the page stopped for 29 s). Now the notes are those of the sessions of the
+shown page and the rules those of the pairs these sessions belong to. This changes a statement of
+section 70, which said the notes and rules stay whole under the paged table: they are now paged with it.
+A note or rule of another page is seen on that page.
 
 A value that is not among the first 500 cannot be chosen from the list. The search box (section 68) finds
 it.
@@ -2319,7 +2337,7 @@ string comparisons a list. It has to be by content: on the file path every answe
 A kept list holds a reference to the handlers of the latest draw. When the values, the note or the language
 change the list is made anew.
 
-## 82. Lists that grew with the square (AC-180 to AC-182)
+## 82. Lists that grew with the square (AC-180 to AC-182, AC-192 to AC-194)
 
 **Reports of one execution.** `duplicates` in `src/orderbook.js` gave each report the list of the others:
 n lists of n-1 numbers. Now, when an execution is in more than 20 other messages, all its reports get one
@@ -2337,22 +2355,54 @@ times, now 2.0).
 | numbers kept for 6,000 | 35,994,000 | 6,000 |
 
 **Resend requests.** `src/timeline.js` compared each message that can answer (PossDup, GapFill) with every
-open request of its stream. Now an answer is only recorded while the log is read. When the timeline is
-finished, the requests of each stream are sorted by the first number of their range and a segment tree over
-that order holds the furthest range end among the requests asked so far. Requests and answers are then
-walked in log order: a request is switched on in the tree when it is reached; an answer walks the tree and
-visits only the requests whose range holds its number. Requests for the same range that were asked before
-the same answers share one list of them, and the reading of a list (runs resent, gap-filled, not answered)
-is worked out once per list; each event still gets its own `resend` object.
+open request of its stream. The first fix matched through a tree over the requests and gave each request
+the list of its answers; requests with different ranges that all hold the same answers still cost one
+step for each request and answer (40,000 messages of that shape crashed the tab after 157 s). Now an
+answer is only recorded while the log is read, and the answers of a stream are kept once, as two sets of
+merged runs of numbers (resent, gap-filled). When the timeline is finished each stream is walked
+backwards: an answer is added to the runs when it is passed, and a request, when it is reached, reads the
+part of the runs inside its range (a binary search for where its range begins, then the runs up to its
+end). So a request sees exactly the answers that came after it, and the cost is the answers once plus,
+for each request, the runs its reading holds. Each event gets its own `resend` object.
 
-The meaning is unchanged. It was checked by running both versions on 12,000 generated scenarios (about
-125,000 requests, 44,000 of them answered): no difference.
+The meaning is unchanged but for the GapFill rule below. It was checked by running the old and the new
+matching on 12,000 generated scenarios with the GapFill rule made equal: no difference.
 
-What is left: requests with different ranges that all hold the same answers still cost one step for each
-request and answer, because each has to be given the answer. A log made of such requests is bounded by the
-limits of the file (500,000 messages).
+What is left: a request whose reading itself has many runs (thousands of separate numbers answered inside
+its range) keeps that many runs, because the reading names them. A log made of many such requests is
+bounded by the limits of the file (500,000 messages).
 
-## 83. Reading files (AC-183 to AC-186)
+**A GapFill that starts before the range (AC-192).** A GapFill `34=s|36=n` fills `s` to `n - 1`. It
+counted for a request only when `s` was in the range, so `34=3|36=8` after a request for 5 to 7 counted
+for nothing and the request read as not answered, which is wrong: 5 to 7 were filled. It now counts for
+the intersection of `s` to `n - 1` with the range. Two tests pinned the old answer (one in the
+repository, one hidden) and are corrected.
+
+**Fills of one order (AC-193, AC-194).** `src/orderbook.js` built, for every report, the list of the
+reports its totals come from, and a finding kept all of them in `from`: n reports made n lists of up to n
+numbers, and the sentence was made from the whole list although it names ten. 40,000 fills with a wrong
+AvgPx crashed the tab; 160,000 with the right one took 118 s. Now the walk of an order keeps running
+totals, the first ten numbers and a count; the list and the sentence are made only when a finding is
+written, and `from` holds the numbers the sentence names (ten at most). The sentence is the same in every
+case. Four repository tests and one hidden test that expected every number in `from` are changed to the
+ten.
+
+**How growth is tested.** No test measures time. Two counts are compared for a log of N and of 2 N
+messages, each with the bound 2.5: everything reachable from the result of `analyse` (`held`), and steps
+of array work while `analyse` runs (`steps`: values pushed, steps of array iterators, and the length of
+the array for each call of a walking method, counted by replacing the methods of `Array.prototype` for
+the time of the call). `held` sees lists that are kept; `steps` sees lists that are built and thrown
+away, which is what the requests for different ranges did (kept 2.00 times before and after; steps 3.79
+times before, 2.00 after). `steps` does not see work done in indexed loops, so a pass is not proof; the
+ticket says so.
+
+| Shape, N and 2 N | Before: steps, held | After: steps, held |
+|---|---|---|
+| requests for different ranges, 4,000 and 8,000 | 3.79, 2.00 | 2.00, 2.00 |
+| fills with a wrong AvgPx, 2,000 and 4,000 | 3.13, 3.05 | 2.00, 2.01 |
+| fills with the right AvgPx, 4,000 and 8,000 | 3.44, 2.00 | 2.00, 2.00 |
+
+## 83. Reading files (AC-183 to AC-186, AC-195, AC-196)
 
 **The longest line.** `createPieceReader` (`src/pieces.js`) keeps the bytes since the last line end until
 the next one, and joins them into one string. Without a line end it keeps the whole file, and at about
@@ -2394,7 +2444,34 @@ The tests use a stand-in that behaves as the browsers do.
 
 **The note.** `decodePaste` in `src/main.js` always clears the note and the offer to read the other files.
 
-## 84. The page's own policy (AC-187)
+**Counting that stops (AC-195).** The limit on messages was checked after `splitMessages` had made every
+candidate of the text in hand: a piece of 4 MiB of tiny messages on one line, or a paste of 50 MiB, was
+split whole (millions of small strings) and then refused. `splitMessages(text, most)` now stops at `most`
+candidates; the piece reader asks for what the limit still allows and one, the paste for 10,001. The
+refusal therefore says the limit and one, not the number in the log: the number is how far the count
+went, and the text (`{messages} message candidates`) stays true as "at least". Seven pinned counts in
+tests change for it (four in the repository, one hidden pin of two lines). The alternative, counting to
+the end without keeping the candidates, keeps the numbers but costs the time (16.2 s against 9.6 s for
+the reviewer's file) and cannot be told from outside. A gzip file of 500 MiB of tiny messages in one line
+crashed the tab; it is now refused.
+
+For a paste, `checkLimits` no longer makes a UTF-8 copy of the text to count its bytes, and the FIX
+reader splits an accepted text once. A paste above the byte limit is still split up to 10,001 candidates
+before it is refused, because the one text of the refusal (`limits.tooLarge`) names both numbers. A
+refusal on bytes before any splitting needs a text that names only the bytes; that is proposed to the
+owner, not done.
+
+**The starts of many gzip files (AC-196).** To order several files the file work reads the start of each;
+for a gzip file it expands the first 4 MiB and keeps them until the file is read. 1,000 small gzip files
+kept 4 GiB before any limit was looked at. The kept bytes now count towards the byte limit of the log as
+they are made, and the work stops with the refusal of a log that is too large when they pass it (at the
+257th file with the limit of 1 GiB). The count has to sit where a file is first looked at: the engine's
+stream expands all of a small file as soon as it is fed, so opening every file first (to see that none
+is a picture) already held the 4 GiB inside the streams. Each gzip file is therefore expanded to its
+4 MiB and counted before the next file is opened, and the open streams are closed on the refusal. `createFileWork` takes the limits as an option so that a test can
+show this with 20 MiB.
+
+## 84. The page's own policy, the worker, the list of files (AC-187, AC-197 to AC-200)
 
 The `<meta>` policy of `index.html` becomes `default-src 'self'; connect-src 'none'; object-src 'none';
 base-uri 'none'; form-action 'none'`. `default-src 'self'` already limited plugins to the page's own files;
@@ -2407,19 +2484,72 @@ caught because, with coverage per test, it runs a change only against the tests 
 the table is executed once, by the first test that loads the builder. That is how the tool chooses tests,
 not a gap in them.
 
-## 85. Tickets for the fix round
+**No referrer (AC-199).** `index.html` gets `<meta name="referrer" content="no-referrer">` after the
+charset line, for a copy of the page served without the release's headers.
+
+**The life of the worker (AC-197, AC-198).** A module worker is fetched when it is constructed: its file
+and the 29 modules it imports. The page constructed it when the first file was opened and again at every
+change of language with a file shown. With `cache-control: public, max-age=0, must-revalidate`, which is
+what a static host such as GitHub Pages sends, each of those moments is 30 conditional requests to the
+server: the server learns when a file was opened, though nothing of the file. Now the worker is
+constructed when the page is loaded, so its requests are part of the page load; a change of language
+with a file shown sends the same worker a new `open` with the language (the file work already takes the
+language with `open`); and the lazy start stays only as the retry for a worker that could not be started
+at load.
+
+`Close file` kept the worker, and with it the whole file in memory (a closed file of 308 MB stayed
+there). It now ends the worker and starts a new one at once. Cancel, a second file during a read and a
+change of language during a read ended the worker already; they too start the new one at once, not at
+the next open. This changes a statement of section 57 (the worker is kept until Cancel).
+
+What is not contained: after `Close file` or `Cancel` the new worker is fetched at that moment (30
+requests with `must-revalidate`, none with a cache that may be used), so a server can still see that a
+file was closed or a read was cancelled; a second language change during a read likewise. Avoiding that
+would need a worker that can drop its file on request (`Close`) and stop a read without being ended
+(`Cancel`), which is a larger change to `src/filework.js`.
+
+**The list of files (AC-200).** `tools/build-release.mjs` copied every file found under `src`. It now
+exports `SOURCE_FILES`, the 34 paths, publishes exactly those, and throws before writing anything when a
+file under `src` is not on the list (`Not in the list of source files: ...`) or a listed file is missing
+(`Listed source file is missing: ...`). A new source file therefore needs a line in the list; the build
+says so. The hidden `acc-release` compared the release with what it found under `src` and so agreed with
+a stray file; its list is now written too.
+
+## 85. Five small wrong answers (AC-201 to AC-205)
+
+| | What was wrong | Now |
+|---|---|---|
+| AC-201 | Any message with ClOrdID and OrigClOrdID linked them: a BusinessMessageReject or News naming two orders made them one order | `src/facts.js`: only order messages (35=8, D, F, G, 9, H) link; another message keeps the first identifier it has (ClOrdID, then OrigClOrdID, then OrderID) and is shown with that order |
+| AC-202 | A report left out of the totals as a repeat of an ExecID still gave the order its state: `Filled` with 1 of 10 done | `src/orderbook.js`: the state comes from the last report that the walk did not leave out |
+| AC-203 | With equal CompIDs both ways of a session were counted as one, and its clean end was not seen | `src/sessions.js`: when sender and target CompID are equal the direction is told by the whole sender end, also under the rule that reads the pair by CompID |
+| AC-204 | A line end inside a quoted cell of a delimited text ended the row | `src/readers/delimited.js`: lines are joined while a quoted cell is open; a quote never closed joins nothing |
+| AC-205 | A file chosen twice was read once and nothing said so | `src/main.js`: the note names the files left out (`main.repeatsLeftOut`), when no other note is showing |
+
+For AC-204 the delimiter is still taken from the first line, and whether a cell is open is worked out
+with the same reading of quotes as the splitting of a row (a quote opens a cell only at its start, a
+doubled quote is a quote). Joined lines get one line feed between them; empty lines inside a quoted cell
+are dropped, because lines are still found by the existing rule that skips empty ones. If the text ends
+with a cell open, the held lines are read one by one as before, so a stray quote costs one row, not the
+rest of the file.
+
+Not done here: a fill reported after its own cancellation (O3.7). Reading the reports in one pass would
+undo AC-042 and AC-043 ("whether that execution stands before or after it in the log") and section 13
+("Two passes"), and reopen FL-04. It waits for the owner.
+
+## 86. Tickets for the fix round
 
 | Ticket | What | Depends on |
 |---|---|---|
 | FXL-81 | `shownText`: codes for hidden characters, the first 1,000 characters; the second layer; every new text of the round (section 80) | FXL-80 |
-| FXL-82 | 2,000 fields and findings a card, 500 values a filter list, lists kept between draws (section 81) | FXL-81 |
-| FXL-83 | Many reports of one execution kept in linear space, the short sentence; resend requests matched through an index (section 82) | FXL-82 |
-| FXL-84 | The 256 MiB line, catalogue text for unexpected errors, every gzip member, the note of an earlier file (section 83) | FXL-83 |
-| FXL-85 | The page's own policy (section 84) | FXL-84 |
+| FXL-82 | 2,000 fields and findings a card, 10,000 a page of cards, 500 values a filter list, lists kept between draws, notes and rules of the shown sessions (section 81) | FXL-81 |
+| FXL-83 | Many reports of one execution kept in linear space, the short sentence; resend requests read from one set of runs; the GapFill rule; fills of one order (section 82) | FXL-82 |
+| FXL-84 | The 256 MiB line, counting that stops, catalogue text for unexpected errors, every gzip member, the starts of many gzip files, the note of an earlier file (section 83) | FXL-83 |
+| FXL-85 | The page's own policy and referrer, the life of the worker, the list of published files (section 84) | FXL-84 |
+| FXL-86 | Five small wrong answers (section 85) | FXL-85 |
 
-The gate of section 77 is run again on the release made after FXL-85.
+The gate of section 77 is run again on the release made after FXL-86.
 
-## 86. Decisions of the fix round
+## 87. Decisions of the fix round
 
 | # | Question | Decision | Why |
 |---|---|---|---|
@@ -2427,16 +2557,25 @@ The gate of section 77 is run again on the release made after FXL-85.
 | 2 | Cut first or codes first | Cut first | The length shown is the length in the file; codes do not use up the 1,000 |
 | 3 | A line of two values | Cut as one text | What has to be bounded is the text of one element; the note says the length of the whole |
 | 4 | Which module holds `shownText` | `src/i18n/index.js` | Every module may import it already; its text is in the catalogue |
-| 5 | All new texts in the first ticket | Yes | The catalogue files and their pinned hashes change once (as in FXL-76) |
+| 5 | All new texts in the first ticket, also the one FXL-86 uses | Yes | The catalogue files and their pinned hashes change once (as in FXL-76) |
 | 6 | Where the limits of a card and a list are applied | In `present` | It is what the worker posts; 108 MB for one card before |
 | 7 | A limit on the findings of a card | 2,000, with a line | Not in the owner's decisions; without it a card of 600,000 fields still lists 1,199,999 findings. Waits for his word |
 | 8 | How lists are compared between draws | By content | The worker's answers are copies; identity would never match |
 | 9 | Shape of `also` for many reports | The reference: one shared list of all, own number included, above 20 others. The ticket leaves the shape free and bounds the growth | No copy per report; existing tests of small groups unchanged; a build with the first ones and a count is as good |
-| 10 | When requests are matched | After the log is read, through a sorted order and a tree | Each answer visits only the requests that hold it; same results (12,000 scenarios compared) |
+| 10 | When requests are matched | After the log is read, walking each stream backwards over one set of merged runs | The answers are kept once; a request reads its part; same results (12,000 scenarios compared) |
 | 11 | What a line is | Bytes between LF or CR | It is what the reader keeps in memory; simple to state |
 | 12 | Pasted text and the line limit | Not limited | It is already one string; the paste limit of 10 MB is far below 256 MiB |
 | 13 | How the next gzip member is found | Writes cut at `1F 8B`, restart on a failure there if the size before it matches | The stream gives no position; the size check keeps a cut member from passing |
 | 14 | What an unexpected error says | One sentence of the catalogue | The decision; the engine's text stays in the console |
 | 15 | The header tests and the mutation tool (G10) | Nothing changed | The existing test fails on any changed value; the tool's report came from per-test coverage of a table that is executed once |
 | 16 | The size of the line limit | 256 MiB | 16 MiB refused logs with no line ends; 256 MiB keeps the longest string at about half of the shortest engine limit |
-| 17 | A test of the time of resend matching | None; the reviewer measures after landing | Only a file at the limit of 500,000 messages shows it, and such a test takes 37 minutes on a build without the fix |
+| 17 | A test of the time of resend matching | None on time; steps of array work are counted for N and 2 N | Time depends on the machine; the count separates the old build (3.79) from the new (2.00) |
+| 18 | How a page of cards is bounded | One budget, spent in order | The first cards are whole; each cut card says its count; no card is hidden |
+| 19 | Notes and rules of sessions | Those of the shown page | They are about the rows shown; the whole list was 750,000 lines for 500,000 sessions |
+| 20 | Count to the end or stop | Stop one past the limit | Counting on costs the time and is not visible; the number in the refusal becomes the limit and one |
+| 21 | When the worker is started | With the page; kept over a change of language; ended and started again on Close and Cancel | The worker's requests fall into the page load; a closed file is released |
+| 22 | Which files are published | A written list in the builder | A stray file under `src` stops the build |
+| 23 | Which messages link identifiers | 35=8, D, F, G, 9, H | The messages whose identifiers describe one order; others only refer to one |
+| 24 | A quote never closed in a delimited text | Joins nothing | A stray quote must not swallow the rest of the file |
+| 25 | A fill after its own cancellation (O3.7) | Not changed | AC-042, AC-043 and FL-04 say the opposite; the owner decides |
+| 26 | A paste above the byte limit | Refused after at most 10,001 candidates, with the existing text | A refusal on bytes alone needs a new text; proposed |

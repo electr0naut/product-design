@@ -13,8 +13,9 @@ seconds to lay one out. From this ticket on, every text that comes from the inpu
 it is put on the page. The function shows the characters below as visible codes and shows only the first
 1,000 characters of a longer text, followed by its length.
 
-This ticket also adds every catalogue entry the tickets FXL-82 to FXL-84 need, so that the two catalogue
-files change once (as FXL-76 did). Those tickets change neither file.
+This ticket also adds every catalogue entry the tickets FXL-82 to FXL-86 need, so that the two catalogue
+files change once (as FXL-76 did). Those tickets change neither file. One of the entries,
+`main.repeatsLeftOut`, is used only from FXL-86 on.
 
 **The function.** `src/i18n/index.js` gets one more export:
 
@@ -69,9 +70,11 @@ After the line of `'main.rulesCleared'`:
 
 ```
   'main.unexpected': 'FIX Lens could not read the log because of an unexpected error.',
+  'main.repeatsLeftOut': 'Left out because the same file was chosen more than once: {names}',
 ```
 ```
   'main.unexpected': 'FIX Lens no ha podido leer el log por un error inesperado.',
+  'main.repeatsLeftOut': 'No se han leído por haberse elegido el mismo archivo más de una vez: {names}',
 ```
 
 After the line of `'filework.badOrder'`:
@@ -123,27 +126,27 @@ the empty line that was after `'present.noMatch'` now follows `'shown.cut'`:
   'shown.cut': '{start}… ({count} caracteres en total)',
 ```
 
-The character after `{start}` is the ellipsis U+2026. Each file then has 263 entries.
+The character after `{start}` is the ellipsis U+2026. Each file then has 264 entries.
 
 **Existing tests.** Two tests of the repository pin the catalogue by hash. This ticket changes exactly these
 four lines, and no other line of an existing test. This is the owner's written permission for them.
 
-In `test/i18n.test.js`:
-
-```
--    ['en', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
--    ['es', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
-+    ['en', '99f3f88e7dcc7ae3512b25321b9a0840a52f67e4c7c294054b169fc3aa231db8'],
-+    ['es', '876d544dc77196c9a8ee1100afed1b0cfbd0d1585e6c2e31e18c804711a01615'],
-```
-
-In `test/i18n-catalog-bytes.check.js`:
+`test/i18n-catalog-bytes.check.js`, lines 9 to 10 (hashes of the two catalogue files with the eleven new entries):
 
 ```
 -    ['en.js', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
 -    ['es.js', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
-+    ['en.js', '25a81bf9f64f9da1994913ee1991941b295e34cc684efa256f8be9b642d0ac7e'],
-+    ['es.js', '89c1313bc83e00be1083f3f8c15743c7669b212e5f070b65b7cb9e26c5a565f8'],
++    ['en.js', 'fea3086968934f88ce413f6277e85048aa124143bb46b58b3d6c1ef5e58fdbb3'],
++    ['es.js', '789e8dc2b94ce955a869ff43d9c5d5d579d6285df5f345e418893e611d48f672'],
+```
+
+`test/i18n.test.js`, lines 98 to 99 (hashes of the two catalogues with the eleven new entries):
+
+```
+-    ['en', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
+-    ['es', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
++    ['en', 'bb69766efd6f47945e1d6e7959eb7c74d4eab0084497437d54e57d1420926c79'],
++    ['es', '8e43fee36157a1d3ec5682ebff1aea809105c41e7202b64c753ee0ab466af1f6'],
 ```
 
 If a hash does not match after the edit, the catalogue file is not exactly as given above: correct the file,
@@ -171,7 +174,7 @@ Acceptance criteria
   no raw character, and its `file` is the name as given. A file name of 5,004 characters is shown in
   `#file-label` as its first 1,000 characters and `… (5,004 characters in all)`.
 - AC7: `styles.css` has `unicode-bidi: isolate` for the nine selectors above.
-- AC8: The two catalogue files hold the ten new entries exactly as given, with the same places in both
+- AC8: The two catalogue files hold the eleven new entries exactly as given, with the same places in both
   languages; `t` and `tn` give the texts above.
 - AC9: Every existing test passes; the only changes to existing tests are the four hash lines above.
 

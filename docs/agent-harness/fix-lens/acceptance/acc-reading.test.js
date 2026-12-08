@@ -108,12 +108,12 @@ afterEach(() => {
   location.hash = "";
 });
 // the file work as a page's worker loads it, with the stand-in in place when asked for
-async function fileWork(oneMember = false) {
+async function fileWork(oneMember = false, options = undefined) {
   if (oneMember) globalThis.DecompressionStream = OneMemberGzip;
   vi.resetModules();
   const { createFileWork } = await import("../src/filework.js");
   const answers = [];
-  const work = createFileWork((answer) => answers.push(answer));
+  const work = createFileWork((answer) => answers.push(answer), options);
   return { answers, open: async (file, language) => {
     await work.handle({ type: "open", files: [file], ...(language ? { language } : {}) });
     return answers.at(-1);
@@ -267,13 +267,13 @@ for (const target of [document, document.documentElement, window]) {
     add(type, listener, options);
   };
 }
-async function boot(hash = "") {
+async function boot(hash = "", startFails = false) {
   for (const off of hung) off();
   hung = [];
   document.documentElement.innerHTML = HTML.replace(/^[\s\S]*?<html[^>]*>/i, "").replace(/<\/html>[\s\S]*$/i, "");
   workers = [];
   failPosts = false;
-  failStart = false;
+  failStart = startFails;
   globalThis.Worker = FakeWorker;
   window.Worker = FakeWorker;
   window.matchMedia = () => ({ matches: false, media: "", onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent() { return false; } });
@@ -310,8 +310,9 @@ test("the page tells an error of handing the files to the worker in its own word
     choose(aFile());
     expect(note()).toBe(text);
     expect(document.body.textContent).not.toContain("engine text");
-    await boot(hash);
-    failStart = true;
+    // the worker cannot be started, neither with the page nor when a file is opened
+    await boot(hash, true);
+    expect(note()).toBeNull();
     choose(aFile());
     expect(note()).toBe(text);
     expect(document.body.textContent).not.toContain("engine text");
@@ -405,4 +406,114 @@ test("and the note about a file that failed", async () => {
   expect(note()).toBe(UNEXPECTED);
   paste(hb(2));
   expect(q("#file-note").hidden).toBe(true);
+});
+
+// ---------- counting stops one past the limit (AC-195) ----------
+
+const TOO_LARGE = (bytes, messages) => `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.`;
+
+test("a file of 900,000 messages: the count in the refusal stops at 500,001", async () => {
+  const line = utf8("8=FIX.4.4|9=5|35=0|\n");
+  const block = new Uint8Array(line.length * 4096);
+  for (let at = 0; at < block.length; at += line.length) block.set(line, at);
+  const bytesAt = (start, end) => {
+    const bytes = new Uint8Array(end - start);
+    for (let at = 0; at < bytes.length;) {
+      const from = (start + at) % block.length;
+      const part = block.subarray(from, Math.min(block.length, from + bytes.length - at));
+      bytes.set(part, at);
+      at += part.length;
+    }
+    return bytes;
+  };
+  const file = virtualFile(900_000 * line.length, bytesAt, "many.log");
+  const { open } = await fileWork();
+  const answer = await open(file);
+  expect(answer.type).toBe("refused");
+  expect(answer.messages).toBe(500_001);
+  expect(answer.reason).toBe(TOO_LARGE(answer.bytes, 500_001));
+  expect(answer.bytes).toBeLessThan(file.size);
+});
+
+test("one line of 600,000 messages: the same, at the end of the file", async () => {
+  const one = utf8("8=FIX.4.4|9=5|35=0|10=000|");
+  const block = new Uint8Array(one.length * 4096);
+  for (let at = 0; at < block.length; at += one.length) block.set(one, at);
+  const size = 600_000 * one.length;
+  const file = virtualFile(size, (start, end) => {
+    const bytes = new Uint8Array(end - start);
+    for (let at = 0; at < bytes.length;) {
+      const from = (start + at) % block.length;
+      const part = block.subarray(from, Math.min(block.length, from + bytes.length - at));
+      bytes.set(part, at);
+      at += part.length;
+    }
+    return bytes;
+  }, "oneline.log");
+  const { open } = await fileWork();
+  const answer = await open(file);
+  expect(answer).toMatchObject({ type: "refused", bytes: size, messages: 500_001, reason: TOO_LARGE(size, 500_001) });
+});
+
+test("the piece reader and a pasted log stop counting in the same way", async () => {
+  vi.resetModules();
+  const { createPieceReader } = await import("../src/pieces.js");
+  const { checkLimits } = await import("../src/limits.js");
+  const { analyse } = await import("../src/analyse.js");
+  const line = `${hb(1)}\n`;
+  const reader = createPieceReader({ bytes: 1_000_000, messages: 5 });
+  expect(reader.push(utf8(line.repeat(3))).refused).toBeNull();
+  // two are left: the push of ten is counted up to the third of them
+  expect(reader.push(utf8(line.repeat(10))).refused).toEqual({ bytes: line.length * 13, messages: 6, warning: TOO_LARGE(line.length * 13, 6) });
+  const exact = createPieceReader({ bytes: 1_000_000, messages: 5 });
+  expect(exact.push(utf8(line.repeat(5))).candidates).toHaveLength(5);
+  expect(exact.end().refused).toBeNull();
+  // a pasted log: 10,000 are read, 10,001 and more are refused as 10,001
+  const tiny = "8=FIX.4.4|9=5|35=0|10=000|\n";
+  for (const count of [10_001, 25_000]) {
+    const text = tiny.repeat(count);
+    expect(checkLimits(text)).toEqual({ ok: false, bytes: text.length, messages: 10_001, warning: TOO_LARGE(text.length, 10_001) });
+    expect(analyse(text).limit).toEqual({ ok: false, bytes: text.length, messages: 10_001, warning: TOO_LARGE(text.length, 10_001) });
+  }
+  const fits = tiny.repeat(10_000);
+  expect(checkLimits(fits)).toEqual({ ok: true, bytes: fits.length, messages: 10_000, warning: null });
+  expect(analyse(fits).decoded.length + analyse(fits).errors.length).toBe(10_000);
+});
+
+// ---------- many gzip files: what is expanded before the read counts towards the byte limit (AC-196) ----------
+
+test("eight gzip files and a limit of 20 MiB: refused as soon as the starts expanded pass the limit", async () => {
+  // text that does not compress well, so that the start of a file is more than its first 65,536 bytes
+  let state = 0x9e3779b9;
+  const hex = "0123456789abcdef";
+  const chars = [];
+  for (let i = 0; i < 4_500_000; i++) {
+    state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0;
+    chars.push(i % 81 === 80 ? "\n" : hex[state & 15]);
+  }
+  const packed = new Uint8Array(zlib.gzipSync(Buffer.from(chars.join("")), { level: 1 }));
+  expect(packed.length).toBeGreaterThan(1_000_000);
+  const eight = () => Array.from({ length: 8 }, (_, i) => virtualFile(packed.length, (start, end) => packed.slice(start, end), `part${i}.log.gz`));
+  const limits = { bytes: 20 * MIB, messages: 500_000 };
+  const files = eight();
+  const { answers, handle } = await fileWork(false, { limits });
+  await handle({ type: "open", files });
+  // 4,194,304 bytes of each file are expanded to put the files in order: the sixth takes the total past 20 MiB
+  const expanded = 6 * 4 * MIB;
+  expect(answers.at(-1)).toEqual({ type: "refused", file: "8 files", bytes: expanded, messages: 0, reason: TOO_LARGE(expanded, 0) });
+  // (the count says where the work stopped: a build that expands the start of all eight says 33,554,432)
+  // in the language of the page
+  const es = await fileWork(false, { limits });
+  await es.handle({ type: "open", files: eight(), language: "es" });
+  expect(es.answers.at(-1).reason).toBe(`El log tiene ${expanded} bytes y 0 posibles mensajes; div\u00eddalo en partes m\u00e1s peque\u00f1as.`);
+  expect(es.answers.at(-1).file).toBe("8 archivos");
+  // with the limit of the page the same files are read: 36,000,000 bytes are far below 1 GiB
+  const whole = await fileWork();
+  await whole.handle({ type: "open", files: eight() });
+  expect(whole.answers.at(-1)).toMatchObject({ type: "ready", bytes: 8 * packed.length });
+  // files that are not gzip do not count: nothing of them is kept
+  const plain = Array.from({ length: 8 }, (_, i) => virtualFile(4_500_000, (start, end) => new Uint8Array(end - start).fill(65), `plain${i}.log`));
+  const open = await fileWork(false, { limits: { bytes: 40 * MIB, messages: 500_000 } });
+  await open.handle({ type: "open", files: plain });
+  expect(open.answers.at(-1)).toMatchObject({ type: "ready", bytes: 8 * 4_500_000 });
 });

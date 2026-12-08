@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // FXL-83: many reports of one execution, and many resend requests (design section 82; AC-180 to AC-182).
-// `analyse`, `present`, and the page of `index.html` run by `src/main.js`. Nothing here measures time: that the
-// matching of resend requests no longer compares every answer with every request is measured by the reviewer.
+// `analyse`, `present`, and the page of `index.html` run by `src/main.js`. Nothing here measures time: what grows
+// too fast is counted, as what can be reached from the result (`held`) and as steps of array work (`steps`).
 // Runs from the repo root.
 import { test, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
@@ -167,9 +167,9 @@ const again = (seq) => m("0", "BRK", "CLI", seq, DUP);
 const gapFill = (seq, next) => m("4", "BRK", "CLI", seq, [[123, "Y"], [36, String(next)], ...DUP]);
 const ask = (seq, from, to) => m("2", "CLI", "BRK", seq, [[7, String(from)], [16, String(to)]]);
 const requests = (r) => r.timeline.filter((e) => e.name === "ResendRequest");
+const only = (r) => { const list = requests(r); expect(list).toHaveLength(1); return list[0]; };
 const run = (...lines) => { const r = analyse(lines.join("\n")); expect(r.errors).toEqual([]); return r; };
 
-// regression guard: passes before FXL-83 too
 test("300 requests for ranges that overlap: each gets the answers in its own range", () => {
   const r = run(b(1), b(400), ...range(1, 300).map((i) => ask(i, i, i + 2)), ...range(1, 150).map(again), gapFill(151, 201), ...range(201, 302).map(again));
   const list = requests(r);
@@ -178,12 +178,11 @@ test("300 requests for ranges that overlap: each gets the answers in its own ran
     const i = at + 1;
     const resent = [];
     const filled = [];
-    const unanswered = [];
     const push = (runs, n) => { if (runs.length && runs.at(-1)[1] === n - 1) runs.at(-1)[1] = n; else runs.push([n, n]); };
-    // the GapFill counts for a request whose range holds its own number, 151
-    const holdsFill = i <= 151 && 151 <= i + 2;
-    for (const n of [i, i + 1, i + 2]) push(n <= 150 || n >= 201 ? resent : holdsFill ? filled : unanswered, n);
-    expect(e.resend, `request ${i}`).toEqual({ begin: i, end: i + 2, to: i + 2, resent, gapFilled: filled, unanswered });
+    // the GapFill covers 151 to 200: each request has the part of that inside its own range, also a request
+    // whose range starts after 151
+    for (const n of [i, i + 1, i + 2]) push(n <= 150 || n >= 201 ? resent : filled, n);
+    expect(e.resend, `request ${i}`).toEqual({ begin: i, end: i + 2, to: i + 2, resent, gapFilled: filled, unanswered: [] });
   });
 });
 
@@ -198,4 +197,100 @@ test("requests for the same range, and what was sent before a request does not a
   expect(first.detail).toBe("asked 3 to 5; resent 3-4; not answered 5");
   // each request has a reading of its own to change
   expect(same[0].resend).not.toBe(same[1].resend);
+});
+
+// ---------- a GapFill that starts before the range (AC-192) ----------
+
+test("a GapFill that starts before the range asked counts for the part inside it", () => {
+  const h = (type, from, to, seq, extra = [], sec = seq) => fixmsg([[35, type], [49, from], [56, to], [34, seq], [52, `20261207-10:00:${String(sec).padStart(2, "0")}`], ...extra]);
+  const log = (fillSeq) => [
+    h("A", "C", "E", 1, [[98, 0], [108, 30]]), h("A", "E", "C", 1, [[98, 0], [108, 30]]),
+    h("0", "E", "C", 2), h("0", "E", "C", 8),
+    h("2", "C", "E", 2, [[7, 5], [16, 7]]),
+    h("4", "E", "C", fillSeq, [[43, "Y"], [122, "20261207-10:00:00"], [123, "Y"], [36, 8]], 9),
+  ].join("\n");
+  for (const fillSeq of [3, 5]) {
+    const [request] = requests(analyse(log(fillSeq)));
+    expect(request.resend, `GapFill ${fillSeq}`).toEqual({ begin: 5, end: 7, to: 7, resent: [], gapFilled: [[5, 7]], unanswered: [] });
+    expect(request.detail).toBe("asked 5 to 7; gap-filled 5-7");
+  }
+  // cut at both ends, and what was resent still counts as resent
+  const both = only(run(b(1), b(30), ask(1, 10, 20), gapFill(2, 13), again(11), gapFill(18, 40)));
+  expect(both.resend).toEqual({ begin: 10, end: 20, to: 20, resent: [[11, 11]], gapFilled: [[10, 10], [12, 12], [18, 20]], unanswered: [[13, 17]] });
+  // a GapFill that ends before the range, or starts after it, does not count
+  const outside = only(run(b(1), b(30), ask(1, 10, 20), gapFill(2, 10), gapFill(21, 25)));
+  expect(outside.resend).toEqual({ begin: 10, end: 20, to: 20, resent: [], gapFilled: [], unanswered: [[10, 20]] });
+});
+
+// ---------- many requests for different ranges, many fills (AC-193, AC-194) ----------
+
+// The steps of array work while `fn` runs: values pushed onto arrays, steps of array iterators (`for … of`
+// over an array), and the length of the array for each call of a method that walks it.
+function steps(fn) {
+  let count = 0;
+  const undo = [];
+  const patch = (target, name, weight) => {
+    const original = target[name];
+    target[name] = function patched(...args) { count += weight(this, args); return original.apply(this, args); };
+    undo.push(() => { target[name] = original; });
+  };
+  patch(Array.prototype, "push", (_, args) => args.length);
+  for (const name of ["slice", "splice", "concat", "filter", "map", "some", "every", "find", "findIndex", "findLast", "indexOf",
+    "includes", "forEach", "reduce", "join", "sort", "flatMap", "unshift", "shift"]) patch(Array.prototype, name, (array) => (array.length >>> 0) + 1);
+  patch(Object.getPrototypeOf([][Symbol.iterator]()), "next", () => 1);
+  try { fn(); } finally { for (const off of undo) off(); }
+  return count;
+}
+const head = (type, from, to, seq, extra = []) => fixmsg([[35, type], [49, from], [56, to], [34, seq], [52, "20261207-10:00:00"], ...extra]);
+// n / 2 requests from 1 to a different end each, then n / 2 messages sent again
+const differentRanges = (n) => [
+  ...range(1, n / 2).map((i) => head("2", "C", "E", i, [[7, 1], [16, 999999 + i]])),
+  ...range(1, n / 2).map((i) => head("0", "E", "C", i, [[43, "Y"], [122, "20261207-10:00:00"]])),
+].join("\n");
+// one order and n - 1 fills of 1 at 1; every fill says AvgPx `avg`
+const fills = (n, avg) => [
+  head("D", "C", "E", 1, [[11, "A"], [21, 1], [55, "ABC"], [54, 1], [60, "20261207-10:00:00"], [38, n], [40, 2], [44, 1]]),
+  ...range(1, n - 1).map((i) => head("8", "E", "C", i, [[37, "O1"], [11, "A"], [17, `F${i}`], [150, "F"], [39, 1], [55, "ABC"], [54, 1], [32, 1], [31, 1], [14, i], [151, n - i], [6, avg]])),
+].join("\n");
+function grows(make, n) {
+  const small = make(n);
+  const large = make(2 * n);
+  let half;
+  let whole;
+  const work = [steps(() => { half = analyse(small); }), steps(() => { whole = analyse(large); })];
+  expect(half.errors).toEqual([]);
+  expect(whole.errors).toEqual([]);
+  return { half, whole, work: work[1] / work[0], kept: held(whole) / held(half) };
+}
+
+test("4,000 requests for different ranges: twice the log is about twice the work, and each request is answered", () => {
+  const { whole, work, kept } = grows(differentRanges, 4000);
+  expect(work).toBeLessThanOrEqual(2.5);
+  expect(kept).toBeLessThanOrEqual(2.5);
+  const list = requests(whole);
+  expect(list).toHaveLength(4000);
+  list.forEach((e, at) => expect(e.resend, `request ${at + 1}`).toEqual({
+    begin: 1, end: 1000000 + at, to: 1000000 + at, resent: [[1, 4000]], gapFilled: [], unanswered: [[4001, 1000000 + at]],
+  }));
+  expect(list[0].detail).toBe("asked 1 to 1000000; resent 1-4000; not answered 4001-1000000");
+});
+
+test("fills that say a wrong AvgPx: each finding names ten fills and counts the rest; twice the log is about twice the result", () => {
+  const { whole, work, kept } = grows((n) => fills(n, 2), 2000);
+  expect(kept).toBeLessThanOrEqual(2.5);
+  expect(work).toBeLessThanOrEqual(2.5);
+  const found = whole.decoded.map((d) => (d.findings ?? []).filter((f) => f.rule === "avg_px")).filter((list) => list.length);
+  expect(found.length).toBeGreaterThan(3900);
+  expect(found.at(-1)).toEqual([{ rule: "avg_px", tag: null, index: null,
+    text: "AvgPx is 2; the fills give 1 (#2, #3, #4, #5, #6, #7, #8, #9, #10, #11 and 3989 more).", from: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }]);
+  // up to ten fills, the list is whole
+  const few = analyse(fills(8, 2)).decoded.at(-1).findings.filter((f) => f.rule === "avg_px");
+  expect(few).toEqual([{ rule: "avg_px", tag: null, index: null, text: "AvgPx is 2; the fills give 1 (#2, #3, #4, #5, #6, #7, #8).", from: [2, 3, 4, 5, 6, 7, 8] }]);
+});
+
+test("fills that say the right AvgPx: no finding, and twice the log is about twice the work", () => {
+  const { whole, work, kept } = grows((n) => fills(n, 1), 4000);
+  expect(work).toBeLessThanOrEqual(2.5);
+  expect(kept).toBeLessThanOrEqual(2.5);
+  expect(whole.decoded.some((d) => (d.findings ?? []).some((f) => f.rule === "avg_px"))).toBe(false);
 });
