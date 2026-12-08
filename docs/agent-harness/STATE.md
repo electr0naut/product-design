@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-08T14:51:35+0100. Host-only copy: `state.json`.
-Kit: `b73c4365c03fc073060d7321e44b10fd8d9cd1ef`
+Written by the runner at 2026-12-08T19:32:15+0100. Host-only copy: `state.json`.
+Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- finished: FXL-83
+- decision applied D-20261208-10: refreshed the fix-lens copies from 4b45b4ec265a: design sha256 d343a7347b83, 84 hidden test files [commit 1d5b8ab6b48c, 2026-12-08T18:31:27+00:00, signature: by a listed key]
+- kit commit is now 043a7b31052d44b4c4af2a412c4387db6b2b5617
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
