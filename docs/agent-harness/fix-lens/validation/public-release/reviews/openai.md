@@ -3,7 +3,7 @@
 Run by Ubay Gonzalez on the VM on 2026-12-07/08 from `requests/openai-1-page.md`, `openai-2-input.md`,
 `openai-3-analysis.md`; static review, nothing run. Condensed by the reviewing session from the answers he
 pasted (titles, places, reproductions, severities and fixes kept; the full answers are in `/tmp/gate/*.out`
-on the VM). Part 3 arrived cut off inside its finding 8.
+on the VM). 
 
 It found no markup sink, no storage call and no write of log data to the address in the parts it was given.
 
@@ -63,7 +63,7 @@ It found no markup sink, no storage call and no write of log data to the address
 - Questions: the limits of `src/pieces.js`; whether delimited files are read anywhere (the worker always
   takes the FIX reader); whether digit length is capped before BigInt work.
 
-## Part 3: analysis, texts, build tool (12 files; cut off in finding 8)
+## Part 3: analysis, texts, build tool (12 files, 9 findings)
 - **O3.1 (medium) Order analysis keeps quadratic amounts of data.** `src/orderbook.js:21-38, 87-95, 161-185`.
   Reports sharing executor, OrderID and ExecID each get an array of the others; and three fills in one order
   with LastQty=1, LastPx=1, AvgPx=2 give average-price findings whose source lists grow: one, two, three.
@@ -86,7 +86,18 @@ It found no markup sink, no storage call and no write of log data to the address
   21-32, 54-67, 85-91; src/orderbook.js:111-125, 245-252`. A trade cancel naming ExecID F1, then fill F1:
   the summary counts no fill and no unmatched cancel; the order book cannot resolve the same reference at
   that point. Fix: one replay rule for both.
-- **O3.8 (severity not received) A duplicate execution can change the shown state of an order without
-  changing its totals.** `src/orderbook.js:238-244, 280-287, 315-339`. Two reports sharing executor, OrderID
-  and ExecID, the first a fill with state partiallyFilled, the second with state filled: the second is left
-  out of the execution walk but still gives the shown state. (The answer was cut off here.)
+- **O3.8 (medium) A duplicate execution can change the shown state of an order without changing its
+  totals.** `src/orderbook.js:238-244, 280-287, 315-339`. Two reports sharing executor, OrderID and ExecID,
+  the first a one-unit fill with state partiallyFilled, the second with state filled: the second is left
+  out of the execution walk but still gives the shown state. Fix: settle duplicate ExecIDs before choosing
+  the source of the state; flag duplicates that disagree.
+- **O3.9 (low) Shared CompIDs can fold both directions into one.** `src/sessions.js:71-76, 101-118, 132-134;
+  src/timeline.js:208-228`. Two Logout messages with 49=X and 56=X, one with 50=A, 57=B and the other with
+  50=B, 57=A, under the CompID-only rule: both are given direction `ab` and `cleanEnd` stays false. Fix:
+  keep the direction where the other fields tell it; otherwise say it is ambiguous.
+- Questions: whether every renderer uses text sinks in both languages; the bounds on decompressed bytes,
+  counts, digit length and analysis work; whether the headers are on the served page, worker files and
+  error responses; who controls the Pages account and project name.
+- Its closing note: the language selector accepts only `#lang=en` and `#lang=es`; both catalogues are plain
+  text; the headers give framing, referrer and connection restrictions if served as written.
+  "Reviewed 12 files, 9 findings."
