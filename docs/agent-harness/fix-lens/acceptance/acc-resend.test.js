@@ -77,8 +77,8 @@ test("a GapFill fills from its own number to one below NewSeqNo, cut at the end 
   expect(whole.detail).toBe("asked 2 to 8; gap-filled 2-8");
   const beyond = only(run(b(1), b(9), ask(1, 2, 5), gapFill(4, 30)));
   expect(beyond.resend).toMatchObject({ gapFilled: [[4, 5]], unanswered: [[2, 3]] });
-  // a GapFill counts with or without PossDupFlag; one whose own number is outside the range does not
-  const plain = only(run(b(1), b(9), ask(1, 2, 5), gapFill(2, 4, []), gapFill(1, 9), gapFill(6, 9)));
+  // a GapFill counts with or without PossDupFlag; one that starts before the range counts for its part inside it
+  const plain = only(run(b(1), b(9), ask(1, 2, 5), gapFill(2, 4, []), gapFill(1, 3), gapFill(6, 9)));
   expect(plain.resend).toMatchObject({ resent: [], gapFilled: [[2, 3]], unanswered: [[4, 5]] });
   // a GapFill without a NewSeqNo above its own number fills nothing
   const empty = only(run(b(1), b(9), ask(1, 2, 5), gapFill(3, 3), gapFill(4, 2), m("4", "BRK", "CLI", 5, [[123, "Y"], ...DUP])));

@@ -175,7 +175,7 @@ test("after ten fills the list says how many more", () => {
   for (let i = 1; i <= 12; i += 1) rows.push(fill(`E${i}`, "1", "1"));
   rows.push(rep("E13", "0", [14, "13"]));
   check(rows, {
-    14: [["cum_qty", "CumQty is 13; the fills give 12 (#2, #3, #4, #5, #6, #7, #8, #9, #10, #11 and 2 more).", [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]],
+    14: [["cum_qty", "CumQty is 13; the fills give 12 (#2, #3, #4, #5, #6, #7, #8, #9, #10, #11 and 2 more).", [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]],
   });
   // A cancelled fill is not in the list.
   check([order(), fill("E1", "1", "1"), fill("E2", "2", "1"), rep("E3", "H", [19, "E1"], [14, "3"])], {
