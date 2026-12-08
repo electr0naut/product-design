@@ -238,7 +238,7 @@ test("FXL-73 AC5 200 rows or fewer: no session or trade pager; one row more: a p
   expect(info(tradePager())).toBe("Symbols 1 to 200 of 201");
 });
 
-test("FXL-73 the session notes and rules under the table stay whole on every page of sessions", async () => {
+test("FXL-73 the session notes and rules under the table are those of the shown page of sessions", async () => {
   // two sessions that share CompIDs and differ by SubID: the analysis offers a rule for the pair
   const sub = (subId, n, i) => fixmsg([[35, "0"], [49, "CLI"], [50, subId], [56, "DESK"], [34, String(n)], [52, timeOf(i)]]);
   const text = sessionsLog(449, [sub("D1", 1, 500), sub("D2", 1, 501), sub("D1", 2, 502), sub("D2", 2, 503)]);
@@ -248,12 +248,13 @@ test("FXL-73 the session notes and rules under the table stay whole on every pag
   await decoded(text);
   const rules = texts("#summary .pair-rule");
   const notes = texts("#summary .session-note");
-  expect(rules.length).toBeGreaterThan(0);
+  expect(rules).toEqual([]);
   expect(info(sessionPager())).toBe(`Sessions 1 to 200 of ${total}`);
   press(button(sessionPager(), "page-last"));
   expect(info(sessionPager())).toBe(`Sessions 401 to ${total} of ${total}`);
-  expect(texts("#summary .pair-rule")).toEqual(rules);
-  expect(texts("#summary .session-note")).toEqual(notes);
+  expect(texts("#summary .pair-rule").length).toBeGreaterThan(0);
+  expect(notes).toHaveLength(200);
+  expect(texts("#summary .session-note")).toHaveLength(total - 400);
   // they stay under the table
   const table = q("#summary table.session-table");
   for (const node of all("#summary .pair-rule, #summary .session-note")) expect(follows(table, node)).toBe(true);
