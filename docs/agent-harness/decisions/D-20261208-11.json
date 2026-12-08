@@ -1,0 +1,10 @@
+{
+  "id": "D-20261208-11",
+  "action": "load_tickets",
+  "key": "FXL-84",
+  "tickets": [
+    "FXL-84"
+  ],
+  "commit": "4b45b4ec265aae7006674272154ae7b0eb35676f",
+  "reason": "Fourth ticket of the fix round of the security gate (technical design section 83, PRD v3.2), blocked by FXL-83, which is finished. Limits and permitted test edits agreed by Ubay Gonzalez on 2026-12-08. Loaded alone; copies refreshed from this commit by D-20261208-10. Nothing is held. The reviewer checks the kit named in the state file after this load and runs the hidden suite on the landed code independently, because acc-reading was counted as passing by the earlier kit while its worker was killed."
+}
