@@ -1,0 +1,8 @@
+{
+  "id": "D-20261209-2",
+  "action": "unblock_once",
+  "repo": "fix-lens",
+  "key": "FXL-84",
+  "card": "t_3cadabf8",
+  "reason": "FXL-84-block-t_3cadabf8-1: the implementer asked for leave to replace the assertion of test/filework.test.js line 1008 with expect(messages).toBe(3001). The amended ticket (ad4de67, in ticket.md by D-20261209-1) permits exactly that line. Let the implementer card run once more. If it blocks again, report and stop."
+}
