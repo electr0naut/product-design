@@ -95,6 +95,11 @@
   - { type: 'failed', text: 'camera storage disconnected' },
   + { type: 'failed', text: 'FIX Lens could not read the log because of an unexpected error.' },
   ```
+- `filework.test.js:1008` — the reader stops counting one past the limit (O1.2); the limit of the test is 3,000. Not on the first list: the reference build left this path uncounted. Found by the implementer of FXL-84, permitted by Ubay Gonzalez on 2026-12-09
+  ```
+  - expect(messages).toBe(2 + Math.floor((bytes - plain.size - timed(2, t1).length - 1) / line.length));
+  + expect(messages).toBe(3001);
+  ```
 - `pieces.test.js:191` — the reader stops counting one past the limit (O1.2): the limit of the test is 5
   ```
   - const rejected = refusal(row.length * 8, 8);

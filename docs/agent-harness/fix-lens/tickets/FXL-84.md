@@ -147,8 +147,8 @@ showing. So the note about a file that was refused, that failed, or whose worker
 pasted log.
 
 **Existing tests.** Three existing tests expect an error's own message where the page's text is now shown,
-and four expect the count of every candidate of the last piece where the count now stops. This ticket
-changes exactly these eight lines, and no other line of an existing test. This is the owner's written
+and five expect the count of every candidate of the last piece where the count now stops. This ticket
+changes exactly these nine lines, and no other line of an existing test. This is the owner's written
 permission for them.
 
 `test/filepage.test.js`, line 449 (an unexpected error is told in the page's words (G9)):
@@ -186,6 +186,14 @@ permission for them.
 ```
 -    { type: 'failed', text: 'camera storage disconnected' },
 +    { type: 'failed', text: 'FIX Lens could not read the log because of an unexpected error.' },
+```
+
+`test/filework.test.js`, line 1008 (the reader stops counting one past the limit (O1.2): the limit of the test
+is 3,000; added on 2026-12-09 with the owner's permission, after the implementer found the conflict and asked):
+
+```
+-  expect(messages).toBe(2 + Math.floor((bytes - plain.size - timed(2, t1).length - 1) / line.length));
++  expect(messages).toBe(3001);
 ```
 
 `test/pieces.test.js`, line 191 (the reader stops counting one past the limit (O1.2): the limit of the test is 5):
@@ -235,8 +243,8 @@ Acceptance criteria
   `messages` 0, `file` `8 files`, and in Spanish after `language: 'es'` (`8 archivos`, the Spanish text);
   read with the default limits (`ready`, `bytes` the stored sizes together); eight files of 4,500,000
   bytes that are not gzip are read with limits of 40 MiB.
-- AC12: Every existing test passes; the only changes to existing tests are the eight lines above.
+- AC12: Every existing test passes; the only changes to existing tests are the nine lines above.
 
 Files expected to change: `src/framing.js`, `src/pieces.js`, `src/limits.js`, `src/readers/fix.js`,
-`src/filework.js`, `src/main.js`; `test/filepage.test.js` (one line), `test/filework.test.js` (five
+`src/filework.js`, `src/main.js`; `test/filepage.test.js` (one line), `test/filework.test.js` (six
 lines), `test/pieces.test.js` (two lines); new tests.

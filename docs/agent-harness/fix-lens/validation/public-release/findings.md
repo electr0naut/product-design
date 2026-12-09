@@ -81,9 +81,17 @@ Left open by the round, for the owner to accept or to have fixed:
 The hidden tests that change with each ticket wait in `staged-tests/` and are put in place when that ticket
 is loaded, so the tickets are loaded one at a time. Edits to existing hidden tests: `hidden-test-edits.md`
 (29 lines in 11 files). Edits the tickets permit to existing repository tests: `permitted-test-edits.md`
-(40 lines in 13 files); permitted by Ubay Gonzalez on 2026-12-08.
+(40 lines in 13 files); permitted by Ubay Gonzalez on 2026-12-08. One more line, `test/filework.test.js:1008` in FXL-84,
+was found by the implementer and permitted by him on 2026-12-09 (41 lines).
 
 Open before the gate can pass: the reviews of Qwen and DeepSeek; the check of the one new Spanish text
 (`main.repeatsLeftOut`) by another laboratory; the six
 tickets landed; the whole run of hostile logs and two re-checks of each fix on the new release; the scans
 against staging.
+
+## The owner's answers of 2026-12-09
+
+- The four findings left open by the fix round (O3.7, G19, the rest of G6, the rest of G23) are to be fixed
+  before the release, not accepted. They need tickets after FXL-86; O3.7 reopens AC-042, AC-043 and design
+  section 13, so its design change goes to him first.
+- Staging goes behind Cloudflare Access: he will enter a payment method for the free Zero Trust plan.
