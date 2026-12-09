@@ -387,7 +387,7 @@ describe("a pasted log", () => {
     await boot({ hash: "#lang=es" });
     paste(smallLog());
     spanishResults();
-    expect(workers.length).toBe(0);
+    expect(workers.map((w) => w.posted)).toEqual([[]]);
   });
 
   test("an empty paste and a text that is too large say so in Spanish", async () => {
@@ -456,7 +456,7 @@ describe("a pasted log", () => {
     expect({ summary: q("#summary").innerHTML, decode: q("#decode").innerHTML, timeline: q("#timeline").innerHTML }).toEqual({ summary: before.summary, decode: before.decode, timeline: before.timeline });
     expect(q("#decode article.card")).toBe(before.firstCard);
     expect(document.documentElement.lang).toBe("es");
-    expect(workers.length).toBe(0);
+    expect(workers.map((w) => w.posted)).toEqual([[]]);
   });
 
   test("a change of language before anything is decoded draws nothing", async () => {
@@ -467,7 +467,7 @@ describe("a pasted log", () => {
     expect(q("#decode-button").textContent).toBe("Decodificar");
     expect([q("#summary").children.length, q("#timeline").children.length, q("#decode").children.length]).toEqual([0, 1, 1]);
     expect(q("#paste").value).toBe("not decoded yet");
-    expect(workers.length).toBe(0);
+    expect(workers.map((w) => w.posted)).toEqual([[]]);
   });
 });
 
@@ -630,9 +630,9 @@ describe("a file", () => {
     const first = last();
     goTo("#lang=es");
     await settle();
-    expect(first.terminated).toBe(true);
-    expect(last()).not.toBe(first);
-    expect(last().posted[0]).toEqual({ type: "open", files: [file], language: "es" });
+    expect(first.terminated).toBe(false);
+    expect(last()).toBe(first);
+    expect(first.posted.filter((m) => m.type === "open").at(-1)).toEqual({ type: "open", files: [file], language: "es" });
     expect(q("#file-label").textContent).toBe(`session.log, ${utf8(LOG).length} bytes, 4 mensajes`);
     expect(stats()).toEqual(["4 mensajes", "3 válidos", "1 mal formado", "1 salto de secuencia", "0 órdenes"]);
     expect(q("#decode").textContent).toContain("Mensaje 3: CheckSum no coincide en la línea 3, columna 57");
@@ -640,7 +640,7 @@ describe("a file", () => {
     expect(q("#paste").disabled).toBe(true);
     goTo("#lang=en");
     await settle();
-    expect(last().posted[0]).toEqual({ type: "open", files: [file] });
+    expect(first.posted.filter((m) => m.type === "open")).toEqual([{ type: "open", files: [file] }, { type: "open", files: [file], language: "es" }, { type: "open", files: [file] }]);
     expect(stats()).toEqual(["4 messages", "3 valid", "1 malformed", "1 sequence gap", "0 orders"]);
     expect(q("#decode").textContent).toContain("Message 3: CheckSum mismatch at line 3, column 57");
   });

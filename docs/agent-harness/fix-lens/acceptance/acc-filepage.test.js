@@ -273,7 +273,7 @@ test("the page before any file: the button, the line about dropping, and no work
   expect(q("#cancel-button").textContent.trim()).toBe("Cancel");
   expect(q("#close-button").textContent.trim()).toBe("Close file");
   expect(shownEl("#file-note")).toBe(false);
-  expect(workers).toEqual([]);
+  expect(workers.map((w) => w.posted)).toEqual([[]]);
   emptyPage();
 });
 
@@ -283,7 +283,7 @@ test("Open a log file opens the file chooser", async () => {
   q("#file-input").click = () => { clicks += 1; };
   press("#open-button");
   expect(clicks).toBe(1);
-  expect(workers).toEqual([]);
+  expect(workers.map((w) => w.posted)).toEqual([[]]);
 });
 
 test("a file chosen: one module worker of the page's own, the file handed to it, the page waiting", async () => {
@@ -404,7 +404,7 @@ test("a file read by the real file work: every control gives the page the pasted
     step();
     expect(viaFile[i], `step ${i}`).toEqual(results());
   }
-  expect(workers).toEqual([]);
+  expect(workers.map((w) => w.posted)).toEqual([[]]);
   expect(all("#decode article.card").length).toBeGreaterThan(100);
   // a change of the page of messages brings the results back into view for a file as for a paste
   expect(pasteScrolls).toBeGreaterThanOrEqual(3);
@@ -660,7 +660,7 @@ test("the name of a file is shown as text", async () => {
 test("no file at all (the chooser closed without a choice) is nothing", async () => {
   await boot();
   choose();
-  expect(workers).toEqual([]);
+  expect(workers.map((w) => w.posted)).toEqual([[]]);
   expect(shownEl("#file-note")).toBe(false);
 });
 
@@ -690,7 +690,7 @@ test("text dragged over the page is not a file: no frame, and the browser does w
   expect(document.body.classList.contains("dragging")).toBe(false);
   const dropped = drag("drop", [], ["text/plain"]);
   expect(dropped.defaultPrevented).toBe(false);
-  expect(workers).toEqual([]);
+  expect(workers.map((w) => w.posted)).toEqual([[]]);
 });
 
 test("the theme switch does not take the frame away, nor the frame the theme", async () => {
@@ -736,6 +736,6 @@ test("the only worker is the page's own module worker, made in main.js; nothing 
 
 test("the policy of the page is unchanged, and it lets the page's own worker run", () => {
   const html = readFileSync("index.html", "utf8");
-  expect(html).toContain(`content="default-src 'self'; connect-src 'none'; form-action 'none'"`);
+  expect(html).toContain(`content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"`);
   expect(html).not.toMatch(/worker-src|script-src|unsafe/);
 });

@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const CSP = "default-src 'self'; connect-src 'none'; form-action 'none'";
+const CSP = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const html = () => readFileSync("index.html", "utf8");
 // Removes comments before scanning. Repeated until stable so nested fragments such as "<!<!---->--" cannot
 // leave a comment opener behind (CodeQL js/incomplete-multi-character-sanitization).

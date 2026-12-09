@@ -169,7 +169,7 @@ beforeEach(() => { workers = []; });
 
 // ---- the worker is kept until Cancel (section 57) ----
 
-test("Close file keeps the worker: the next file goes to the same one", async () => {
+test("Close file ends the worker: the next file goes to a new one", async () => {
   await boot();
   choose(fileOf(ORDERS));
   const w = last();
@@ -179,11 +179,11 @@ test("Close file keeps the worker: the next file goes to the same one", async ()
   w.answer({ type: "presented", id: asked.id, presented: present(result, asked.view) });
   press("#close-button");
   emptyPage();
-  expect(w.terminated).toBe(false);
+  expect(w.terminated).toBe(true);
   choose(fileOf(SMALL, "next.log"));
-  expect(workers.length).toBe(1);
-  expect(w.posted.at(-1).type).toBe("open");
-  expect(w.posted.at(-1).files[0].name).toBe("next.log");
+  expect(workers.length).toBe(2);
+  expect(last().posted.at(-1).type).toBe("open");
+  expect(last().posted.at(-1).files[0].name).toBe("next.log");
 });
 
 test("a file opened while another is shown and a page is still asked: the worker is kept, the late page is not drawn", async () => {

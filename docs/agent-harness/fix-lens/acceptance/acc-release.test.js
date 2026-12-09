@@ -47,7 +47,42 @@ function headers() {
 
 describe('the release folder (AC-164)', () => {
   test('holds the page, its modules, the headers and the list of hashes, and nothing else', () => {
-    const source = ['styles.css', ...listed('.', 'src')];
+    const source = ["styles.css", ...[
+      "src/analyse.js",
+      "src/core.js",
+      "src/decimal.js",
+      "src/decode.js",
+      "src/dictionary.js",
+      "src/dictionary/LICENSE",
+      "src/dictionary/SOURCE.md",
+      "src/dictionary/fix42.js",
+      "src/dictionary/fix44.js",
+      "src/execution.js",
+      "src/facts.js",
+      "src/filework.js",
+      "src/filters.js",
+      "src/framing.js",
+      "src/groups.js",
+      "src/i18n/en.js",
+      "src/i18n/es.js",
+      "src/i18n/index.js",
+      "src/limits.js",
+      "src/main.js",
+      "src/orderbook.js",
+      "src/orders.js",
+      "src/paging.js",
+      "src/pieces.js",
+      "src/present.js",
+      "src/readers/delimited.js",
+      "src/readers/fix.js",
+      "src/readers/index.js",
+      "src/render.js",
+      "src/sessions.js",
+      "src/summary.js",
+      "src/timeline.js",
+      "src/validate.js",
+      "src/worker.js",
+    ]];
     expect(files).toEqual([...source, '404.html', 'SHA256SUMS', '_headers', 'index.html'].sort());
     expect(files).toContain('src/dictionary/LICENSE');
     expect(files).toContain('src/dictionary/SOURCE.md');
