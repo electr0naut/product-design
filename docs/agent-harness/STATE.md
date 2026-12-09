@@ -1,12 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-09T23:34:55+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-10T00:11:57+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261209-4: refreshed the fix-lens copies from 5cc4ec19ebfe: design sha256 d343a7347b83, 84 hidden test files [commit 33fb835c1083, 2026-12-09T22:33:16+00:00, signature: by a listed key]
-- decision applied D-20261209-5: retired 1 hidden test(s) from the fix-lens history [commit 33fb835c1083, 2026-12-09T22:33:16+00:00, signature: by a listed key]
-- decision applied D-20261209-6: loaded 1 ticket(s) from 5cc4ec19ebfe. FXL-85: triage t_cb575c66, gate t_6eabed03, triage waits on accept FXL-84 [commit 33fb835c1083, 2026-12-09T22:33:16+00:00, signature: by a listed key]
+- finished: FXL-85
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -112,7 +110,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-83** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-84** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
-- **FXL-85** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-85** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -121,10 +119,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-84', 'enabled': True, 'passed': 1164, 'total': 1184, 'regressions': [], 'trusted_main': '8cdf74a28ca5a6308c01055d382080fc9c2503c0'}
+{'ticket': 'FXL-85', 'enabled': True, 'passed': 1175, 'total': 1184, 'regressions': [], 'trusted_main': 'cff6c41bf7fb30eddce4e01d72d9a654ba1fb413'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-11 19:00 +0100: 9 calls, $10.71 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.9)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 11 calls, $14.06 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.91)
 
 ## Profiles
 | profile | default | fallbacks |
