@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-09T21:24:42+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-09T22:42:31+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261209-1: ticket.md written for FXL-84; card text replaced on: implementer, gatekeeper, reviewer, scribe [commit e0aaec1b1c7e, 2026-12-09T20:22:59+00:00, signature: by a listed key]
-- decision applied D-20261209-2: unblocked t_3cadabf8 (FXL-84 · implementer) [commit e0aaec1b1c7e, 2026-12-09T20:22:59+00:00, signature: by a listed key]
+- block: FXL-84 · reviewer (fix 1)
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -109,10 +108,11 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-81** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-82** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-83** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-84** (open): gatekeeper: todo, implementer: ready, planner: done, reviewer: todo, scribe: todo, triage: done
+- **FXL-84** (open): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): blocked, scribe: todo, triage: done
+  - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
 
 ## Blocks
-- none
+- FXL-84 · reviewer (fix 1) (`t_fad3b3ca`), head `8cdf74a28ca5a6308c01055d382080fc9c2503c0`: reviewer runner: this card was already attempted once and did not finish; not reviewing it again automatically
 
 ## Holds
 - none
