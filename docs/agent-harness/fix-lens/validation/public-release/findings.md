@@ -95,3 +95,8 @@ against staging.
   before the release, not accepted. They need tickets after FXL-86; O3.7 reopens AC-042, AC-043 and design
   section 13, so its design change goes to him first.
 - Staging goes behind Cloudflare Access: he will enter a payment method for the free Zero Trust plan.
+- **G6, measured again on the reference build of FXL-86 (2026-12-09), is medium, not low.** N / 2
+  ResendRequests for 1 to N + 10, then N / 2 PossDup Heartbeats of the other side numbered 2, 4, 6, ...
+  (every answer a run of its own), in Node: N = 4,000 takes 2.1 s and 0.7 GB; N = 10,000 (868 KB, inside
+  the paste limit) takes 34 s and 4.0 GB; N = 20,000 (1.7 MB) ends out of memory with a 4 GB heap. Every
+  request lists every run, so the answer itself grows as requests times runs. It blocks the gate until fixed.
