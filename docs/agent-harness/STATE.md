@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-09T22:42:31+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-09T22:58:22+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- block: FXL-84 · reviewer (fix 1)
+- decision applied D-20261209-3: unblocked t_fad3b3ca (FXL-84 · reviewer (fix 1)) [commit 298e63702f4c, 2026-12-09T21:43:35+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -108,11 +108,11 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-81** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-82** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-83** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-84** (open): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): blocked, scribe: todo, triage: done
+- **FXL-84** (open): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: ready, triage: done
   - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
 
 ## Blocks
-- FXL-84 · reviewer (fix 1) (`t_fad3b3ca`), head `8cdf74a28ca5a6308c01055d382080fc9c2503c0`: reviewer runner: this card was already attempted once and did not finish; not reviewing it again automatically
+- none
 
 ## Holds
 - none
@@ -121,7 +121,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 {'ticket': 'FXL-83', 'enabled': True, 'passed': 1164, 'total': 1184, 'regressions': [], 'trusted_main': '667bfe622edb0f9760a6c1ed85bed17908f594b4'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-11 19:00 +0100: 7 calls, $9.96 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.79)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 9 calls, $10.71 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.9)
 
 ## Profiles
 | profile | default | fallbacks |
