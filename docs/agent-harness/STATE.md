@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-10T00:11:57+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-10T00:19:10+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- finished: FXL-85
+- decision applied D-20261209-7: loaded 1 ticket(s) from acff894c0300. FXL-86: triage t_627f3aaa, gate t_2f215509, triage waits on accept FXL-85 [commit f3883cc9a4ce, 2026-12-09T23:17:52+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -111,6 +111,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-84** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
 - **FXL-85** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-86** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
 
 ## Blocks
 - none
