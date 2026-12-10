@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-10T00:19:10+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-10T01:19:53+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261209-7: loaded 1 ticket(s) from acff894c0300. FXL-86: triage t_627f3aaa, gate t_2f215509, triage waits on accept FXL-85 [commit f3883cc9a4ce, 2026-12-09T23:17:52+00:00, signature: by a listed key]
+- finished: FXL-86
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -111,7 +111,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-84** (finished): gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
   - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
 - **FXL-85** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-86** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-86** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -120,10 +120,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-85', 'enabled': True, 'passed': 1175, 'total': 1184, 'regressions': [], 'trusted_main': 'cff6c41bf7fb30eddce4e01d72d9a654ba1fb413'}
+{'ticket': 'FXL-86', 'enabled': True, 'passed': 1184, 'total': 1184, 'regressions': [], 'trusted_main': '22449382540df7f00c7e3648bc2f837fa9eaa2ea'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-11 19:00 +0100: 11 calls, $14.06 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.91)
+- `seven_day`, resets 2026-12-11 19:00 +0100: 13 calls, $16.65 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.91)
 
 ## Profiles
 | profile | default | fallbacks |
