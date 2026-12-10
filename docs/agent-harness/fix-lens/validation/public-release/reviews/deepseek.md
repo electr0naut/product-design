@@ -22,3 +22,21 @@ Two of the three reviews by other laboratories that looked at input (OpenAI and 
 missing on a count that the byte limit does not bound. After D1, D2, D3 and DQ2 the counts with a limit are:
 bytes, messages, line length, fields of a card, findings, rows of a page, filter entries; without one:
 cells, fields of a message, fields of a log, gzip members, digits of a number.
+
+## Fields against time and heap, headless Chromium, the release of FXL-86 (2026-12-10)
+
+`createFileWork` run in the page (not in a worker), heap by `performance.memory`. Fields are `1=a`.
+
+| Fields | In messages of | File | Ready | First view | Heap kept |
+|---|---|---|---|---|---|
+| 100,000 | one message | 0.4 MB | 0.4 s | 0.5 s | 57 MB |
+| 500,000 | one message | 2 MB | 1.2 s | 1.9 s | 283 MB |
+| 2,500,000 | one message | 10 MB | 6.1 s | 9.2 s | 551 MB |
+| 2,500,000 | 30 fields | 15 MB | 7.1 s | 7.4 s | 367 MB |
+| 5,000,000 | 30 fields | 30 MB | 13.4 s | 13.6 s | 769 MB |
+| 10,000,000 | 30 fields | 60 MB | 26.1 s | 26.6 s | 1,669 MB |
+
+About 170 bytes and 2.7 microseconds a field. A log at today's limit of 500,000 messages with 40 fields each
+is 20,000,000 fields: about 3.3 GB, near what one worker can hold. Limits proposed to the owner: 100,000
+fields in one message; 10,000,000 fields in a file and 500,000 in a pasted text; 1,000,000 cells in a
+delimited text; 10,000 gzip members; 64 characters in a value read as a number.
