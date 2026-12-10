@@ -133,3 +133,10 @@ For the report:
   dropped there too. AC-042 and AC-043 stay as approved ("agreed on the first two").
 - G23: the page asks the worker to drop the file and ends it only if it has not answered within 1 second.
 
+- The Qwen and DeepSeek reviews are in (`reviews/qwen.md`, `reviews/deepseek.md`): all five model reviews
+  are done. They add Q4 and Q6 (low), D1 and D2 (medium), D3 and DQ2 (low) to what is fixed before release.
+- The owner agreed on 2026-12-10 ("yes", to the question naming them, with 10,000,000 as the recommended
+  file limit) to six new limits: 100,000 fields in one message (above it the message is shown as malformed
+  and the rest is read); 10,000,000 fields in a file and 500,000 in a pasted text (refused, the limit
+  named); 1,000,000 cells in a delimited text; 10,000 gzip members in a file; 64 characters in a value
+  read as a number (longer is not a number).
