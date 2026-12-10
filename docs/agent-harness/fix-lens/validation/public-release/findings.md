@@ -127,3 +127,9 @@ For the report:
 - Still open before the gate can pass: G6 (medium), O3.7, G19, G23; the reviews of Qwen and DeepSeek; the
   Spanish check; the hostile logs and the two re-checks of each fix on the new release; staging and its scans.
 
+## The owner's answers of 2026-12-10
+
+- O3.7: the order list follows the trade summary; a fill whose cancellation stands earlier in the log is
+  dropped there too. AC-042 and AC-043 stay as approved ("agreed on the first two").
+- G23: the page asks the worker to drop the file and ends it only if it has not answered within 1 second.
+
