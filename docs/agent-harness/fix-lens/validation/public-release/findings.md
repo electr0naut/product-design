@@ -140,3 +140,34 @@ For the report:
   and the rest is read); 10,000,000 fields in a file and 500,000 in a pasted text (refused, the limit
   named); 1,000,000 cells in a delimited text; 10,000 gzip members in a file; 64 characters in a value
   read as a number (longer is not a number).
+
+## The second fix round drafted (2026-12-10)
+
+Six tickets, FXL-87 to FXL-92, are drafted with a reference change for each. None is filed, approved or
+loaded. The drafts: `drafts/fix-round-2-draft.md` (PRD v3.3 and design sections 88 to 90),
+`drafts/fix-round-2/` (the tickets), `validation/public-release/permitted-test-edits-2.md` (76 lines of
+existing tests), `requests/spanish-new-texts-3.md` (eleven Spanish texts for the outside check).
+
+- What was run by the reviewer on the six reference changes in a row (on the landed code of FXL-86):
+  the whole suite of the repository on the last one, 1,330 of 1,331 tests, the one failure a test of the
+  FXL-87 reference that FXL-92 made untrue (it expected the old splitting function to be called for an
+  accepted paste). That expectation was taken out of the FXL-87 draft and its reference test; the
+  changed files then pass (88 of 88). The catalogue check and the source audit pass. The whole suite was
+  not run again after that two-line removal. The first four changes, before the last two were put on
+  top: 1,249 of 1,254, the five failures being the dictionary tests that need the vendor files.
+- The earlier measurements quoted in the tickets (requests at the server, times of Cancel, the resend
+  log, the limits) were made by the drafting runs and are not repeated here.
+- Q4, new evidence: the three vendor files were taken from github.com/FIXTradingCommunity/orchestrations
+  at commit `ed111f1bd84bb4e7209e52f939aefe83b86cbc7f` (the commit `src/dictionary/SOURCE.md` names) and
+  the dictionary was rebuilt from them with the landed builder: `fix42.js`, `fix44.js`, `LICENSE` and
+  `SOURCE.md` come out byte for byte as committed. Their SHA-256 are in the FXL-91 draft. Whether the
+  vendor files in the product repository are the same bytes is what FXL-91's check will show when it is
+  built there.
+- Q6, decided by the reviewer: `upgrade-insecure-requests` is left out of the page's own policy. Tried in
+  headless Chromium on a release folder served without headers: with the directive in the `<meta>` the
+  page starts on `http://127.0.0.1` and does not start on a plain-HTTP host name (it asks for its own
+  files over HTTPS); without it the page starts on both, reads a paste and a file, and an inline script,
+  a frame of the own origin, an image of another origin and a `fetch` are blocked. PRD line 39 allows
+  plain HTTP. The response header keeps the directive.
+- The audit keeps its policy text written out and a test compares it with the builder's; the first draft
+  had the audit import it from the builder.
