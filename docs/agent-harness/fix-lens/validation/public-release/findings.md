@@ -100,3 +100,30 @@ against staging.
   (every answer a run of its own), in Node: N = 4,000 takes 2.1 s and 0.7 GB; N = 10,000 (868 KB, inside
   the paste limit) takes 34 s and 4.0 GB; N = 20,000 (1.7 MB) ends out of memory with a 4 GB heap. Every
   request lists every run, so the answer itself grows as requests times runs. It blocks the gate until fixed.
+
+## The six tickets landed (2026-12-10)
+
+FXL-81 to FXL-86 are on the trusted main (`2244938254`). The runner's hidden suite gives 1,184 of 1,184; the
+reviewer's own run of the repository's tests and the whole hidden suite on the landed code gives 2,294 of
+2,299, the 5 failures being the dictionary tests that fail in the reviewer's container only. Each ticket's
+changed lines in existing tests are lines the owner permitted.
+
+For the report:
+- Mutation: FXL-82 18 survivors of 141; FXL-83 18 survivors and 4 timeouts; FXL-84 not measured (the tool
+  hit its 900 s cap before it wrote a report); FXL-85 8 survivors of 76; FXL-86 14 survivors and 10 timeouts
+  of 146.
+- FXL-84's review card stopped once (its first attempt did not finish; cause not seen from here) and was
+  unblocked once by D-20261209-3. Its implementer card was unblocked once by D-20261209-2 after the owner
+  permitted one more test line.
+- Review notes not acted on: FXL-84 F1 (the four-byte window of a gzip member's size; read by the reviewer
+  of this gate and found correct: the window rolls over pieces shorter than four bytes); FXL-85 F1 (the
+  builder's two refusal texts differ from the examples of design section 84; it refuses all the same);
+  FXL-86 F1 (equal CompIDs are told apart by the whole sender end for the direction only, not in
+  `sequenceBreaks`; the same holds for the reference build; to be looked at with the re-checks).
+- Under Node 22.23.5 the landed gzip reader leaves unhandled rejections (`AbortError`, raised inside Node's
+  own `DecompressionStream` when a member is stopped): 29 in a whole run, none in the reference build. Every
+  test passes and a browser has no such path, but `vitest run` ends with an error status in the reviewer's
+  container. Not confirmed on the runner's machine, whose gates passed.
+- Still open before the gate can pass: G6 (medium), O3.7, G19, G23; the reviews of Qwen and DeepSeek; the
+  Spanish check; the hostile logs and the two re-checks of each fix on the new release; staging and its scans.
+
