@@ -208,3 +208,32 @@
   + "src/worker.js",
   + ]];
   ```
+
+## Second fix round (staged 2026-12-10, not in `acceptance/` yet)
+
+Each folder `staged-tests/at-FXL-NN/` holds the hidden files to put into `acceptance/` when FXL-NN is
+loaded: edited copies of existing files (each built on the copy the ticket before left) and new files.
+No test is renamed or removed, so nothing is retired.
+
+| Ticket | Existing hidden tests whose expectation changes | New hidden files (tests) |
+|---|---|---|
+| FXL-87 | `acc-i18n` (3: entry count and two hashes), `acc-i18n-logic` (1), `acc-i18n-page` (1), `acc-i18n-present` (1): the refusal of a paste over the byte limit | `acc-paste-bytes` (11) |
+| FXL-88 | `acc-filepage` (2), `acc-filespage` (1), `acc-keep` (2), `acc-worker-life` (2): Close file and Cancel ask the worker to close; a test that would leave a close unanswered answers it | `acc-close-work` (16), `acc-close-page` (30) |
+| FXL-89 | `acc-i18n` (3) | `acc-resend-runs` (32) |
+| FXL-90 | `acc-i18n` (3) | `acc-cancel-ahead` (50) |
+| FXL-91 | `acc-headers-meta` (3), `acc-page` (1), `acc-filepage` (1): the page's policy | `acc-policy-meta` (12), `acc-vendor-hashes` (13) |
+| FXL-92 | `acc-i18n` (3), `acc-caps` (1: the widest decoded message has 100,000 fields) | `acc-limit-fields` (18), `acc-limit-cells` (11), `acc-limit-members` (8), `acc-limit-numbers` (15) |
+
+Checked on the reference changes, one on top of the other, on the landed code of FXL-86:
+
+- The present hidden suite (1,184 tests) at each step: 6, 13, 13, 13, 18 and 19 tests fail, and they are
+  exactly the tests edited above; no other hidden test changes.
+- With the staged files of each step and the steps before it in place, the staged files pass at every
+  step (114, 205, 237, 287, 325 and 397 tests).
+- The whole hidden suite with every staged file, on the last step: 1,400 of 1,400 in 95 files.
+- The eleven new files on the landed code: 157 of 216 tests fail, in every one of the eleven files. The
+  59 that pass there hold behaviour that must stay.
+
+The new files were made from the reference tests of each ticket, with the two shared helpers written
+into them so that they lean on no helper of the repository. `acc-vendor-hashes` reads
+`vendor/orchestra/`, which exists in the product repository.
