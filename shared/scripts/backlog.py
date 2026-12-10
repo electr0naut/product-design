@@ -531,9 +531,7 @@ def check_backlog(
         check.errors.append(f"{sid}: listed more than once in the PRD story map.")
     for sid in story_map.unassigned:
         check.warnings.append(f"{sid}: in the PRD story map but not under an epic heading.")
-    for sid in story_map.stories:
-        if sid not in check.stories:
-            check.warnings.append(f"{sid}: in the PRD story map but has no story file yet.")
+    check.warnings.extend(_missing_story_warnings(story_map, check.stories))
     for req in story_map.non_goals:
         if req not in requirements:
             check.warnings.append(f"PRD Non-Goals mention {req}, which is not in the BRD.")
@@ -558,6 +556,42 @@ def check_backlog(
     if cycle:
         check.errors.append(f"Dependency cycle: {' -> '.join(cycle)}.")
     return check
+
+
+def _missing_story_warnings(story_map: StoryMap, stories: dict[str, Story]) -> list[str]:
+    """One warning per epic listing its PRD stories that have no story file yet.
+
+    One line per story drowned real warnings after a single-epic run, so the
+    IDs are grouped by epic and collapsed into ranges.
+    """
+    missing: dict[str, list[str]] = {}
+    for sid, ref in story_map.stories.items():
+        if sid not in stories:
+            missing.setdefault(ref.epic, []).append(sid)
+
+    warnings = []
+    for epic, ids in missing.items():
+        where = epic or "Stories outside an epic"
+        if len(ids) == 1:
+            warnings.append(f"{where}: {ids[0]} has no story file yet.")
+        else:
+            warnings.append(f"{where}: {len(ids)} stories have no story file yet ({_id_ranges(ids)}).")
+    return warnings
+
+
+def _id_ranges(ids: list[str]) -> str:
+    """Collapse runs of consecutive story IDs: US-007 to US-013, US-020."""
+    numbered = sorted(ids, key=lambda sid: int(sid.split("-")[1]))
+    runs: list[list[str]] = []
+    for sid in numbered:
+        if runs and int(sid.split("-")[1]) == int(runs[-1][-1].split("-")[1]) + 1:
+            runs[-1].append(sid)
+        else:
+            runs.append([sid])
+    return ", ".join(
+        run[0] if len(run) == 1 else f"{run[0]}, {run[1]}" if len(run) == 2 else f"{run[0]} to {run[-1]}"
+        for run in runs
+    )
 
 
 def _build_order(stories: dict[str, Story]) -> tuple[list[Story], list[str]]:

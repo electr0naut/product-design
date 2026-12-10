@@ -346,8 +346,19 @@ class CheckTests(unittest.TestCase):
         self.write("US-001-sign-up.md", story_text("US-001", "Sign up", "E01", "BR-001"))
         result = self.check()
         self.assertEqual(result.errors, [])  # BR-002 is planned by US-003
-        self.assertIn("US-003: in the PRD story map but has no story file yet.", result.warnings)
+        self.assertIn("E02: US-003 has no story file yet.", result.warnings)
         self.assertEqual(result.planned["BR-002"], ["US-003"])
+
+    def test_missing_story_files_are_grouped_per_epic(self):
+        rows = "\n".join(
+            f"| US-{n:03d} | Story {n} | Client | BR-002 | Should |" for n in range(10, 17)
+        ) + "\n| US-020 | Story 20 | Client | BR-002 | Could |"
+        prd = PRD + "\n### E03: Reports\n\n| ID | Story | Persona | Traces to | Priority |\n|---|---|---|---|---|\n" + rows + "\n"
+        self.write_clean_backlog()
+        self.story_map = parse_story_map(prd)
+        result = self.check()
+        missing = [w for w in result.warnings if "no story file yet" in w]
+        self.assertEqual(missing, ["E03: 8 stories have no story file yet (US-010 to US-016, US-020)."])
 
     def test_story_quality_warnings(self):
         self.write_clean_backlog()
