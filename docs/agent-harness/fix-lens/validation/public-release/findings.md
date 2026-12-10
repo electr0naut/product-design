@@ -171,3 +171,13 @@ existing tests), `requests/spanish-new-texts-3.md` (eleven Spanish texts for the
   plain HTTP. The response header keeps the directive.
 - The audit keeps its policy text written out and a test compares it with the builder's; the first draft
   had the audit import it from the builder.
+
+## The outside check of the eleven Spanish texts (2026-12-10)
+
+Run by the owner on the VM with the Qwen profile (`requests/spanish-new-texts-3.md`): "Checked 11 entries,
+1 with problems." The ten new texts of FXL-87 to FXL-92 have no remark. The one remark is on
+`main.repeatsLeftOut` (landed with the first fix round): "el mismo archivo" is singular while `{names}` can
+be several; proposed `No se han leído por haberse elegido más de una vez: {names}`. Not taken: the
+Spanish follows the English ("the same file was chosen more than once: {names}"), which has the same
+shape, and it is not a mistake of grammar or meaning. Changing it would move the catalogue pins once more
+for a preference. The owner can overrule this.
