@@ -261,6 +261,18 @@ class ParsingTests(unittest.TestCase):
         fenced = "```markdown\r\n" + RESPONSES["E02"].replace("\n", "\r\n") + "```\r\n"
         self.assertEqual(split_stories(fenced), split_stories(RESPONSES["E02"]))
 
+    def test_split_stories_rejects_markers_split_across_lines(self):
+        for newline in ("\n", "\r\n"):
+            body = newline.join(["", "---", "id: US-001", "---", "Body", ""])
+            for marker in (
+                f"<!-- story:{newline}US-001 -->",
+                f"<!--{newline}story: US-001 -->",
+                f"<!-- story: US-001{newline}-->",
+            ):
+                with self.subTest(marker=repr(marker)):
+                    with self.assertRaises(ValueError):
+                        split_stories(marker + body)
+
 
 class CheckTests(unittest.TestCase):
     def setUp(self):

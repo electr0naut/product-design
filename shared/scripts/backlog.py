@@ -23,7 +23,7 @@ EPIC_HEADING = re.compile(
 HEADING = re.compile(r"^(#{1,6})\s")
 CELL_SEPARATOR = re.compile(r"(?<!\\)(?:\\\\)*\|")
 STORY_MARKER = re.compile(
-    r"^[ \t]*<!--\s*story:\s*(US-\d+)\s*-->[ \t]*$", re.IGNORECASE | re.MULTILINE
+    r"^[ \t]*<!--[ \t]*story:[ \t]*(US-\d+)[ \t]*-->[ \t]*$", re.IGNORECASE | re.MULTILINE
 )
 STORY_MARKER_LIKE = re.compile(r"<!--\s*story\s*:", re.IGNORECASE)
 GIVEN_WHEN_THEN = re.compile(r"\bgiven\b.*\bwhen\b.*\bthen\b", re.IGNORECASE)
