@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-11T20:02:58+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-11T20:52:54+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261211-3: refreshed the fix-lens copies from 2b3afc0fc2e9: design sha256 d8c1a719d75f, 87 hidden test files [commit 73a49b9b089c, 2026-12-11T19:01:33+00:00, signature: by a listed key]
-- decision applied D-20261211-4: loaded 1 ticket(s) from 2b3afc0fc2e9. FXL-88: triage t_2b0ca2c6, gate t_47d03a7c, triage waits on accept FXL-87 [commit 73a49b9b089c, 2026-12-11T19:01:33+00:00, signature: by a listed key]
+- finished: FXL-88
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -114,7 +113,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-85** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-86** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-87** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-88** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-88** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -123,10 +122,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-87', 'enabled': True, 'passed': 1195, 'total': 1195, 'regressions': [], 'trusted_main': 'bf90578c99048cfb0b39af6f1e1317f8607ded03'}
+{'ticket': 'FXL-88', 'enabled': True, 'passed': 1241, 'total': 1241, 'regressions': [], 'trusted_main': '655888278c62f2cfbe79933bb49d51c248bbc649'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-11 23:30 +0100: 1 calls, $1.25 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-11 23:30 +0100: 2 calls, $2.19 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
