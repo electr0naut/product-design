@@ -575,7 +575,9 @@ def _missing_story_warnings(story_map: StoryMap, stories: dict[str, Story]) -> l
         if len(ids) == 1:
             warnings.append(f"{where}: {ids[0]} has no story file yet.")
         else:
-            warnings.append(f"{where}: {len(ids)} stories have no story file yet ({_id_ranges(ids)}).")
+            warnings.append(
+                f"{where}: {len(ids)} stories have no story file yet ({_id_ranges(ids)})."
+            )
     return warnings
 
 
@@ -589,7 +591,11 @@ def _id_ranges(ids: list[str]) -> str:
         else:
             runs.append([sid])
     return ", ".join(
-        run[0] if len(run) == 1 else f"{run[0]}, {run[1]}" if len(run) == 2 else f"{run[0]} to {run[-1]}"
+        run[0]
+        if len(run) == 1
+        else f"{run[0]}, {run[1]}"
+        if len(run) == 2
+        else f"{run[0]} to {run[-1]}"
         for run in runs
     )
 
