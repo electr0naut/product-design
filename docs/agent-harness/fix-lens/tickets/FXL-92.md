@@ -330,6 +330,29 @@ below, and no other line of an existing test. The owner permitted these lines on
 +    expect(entries).toHaveLength(274);
 ```
 
+**Added on 2026-12-11, after FXL-87 landed.** FXL-87 added tests that pin the same values, so this
+ticket also changes the four lines more below, and no other line of them. The owner permitted these lines on
+2026-12-11. The old values are those the file holds before this ticket.
+
+`test/fxl87-catalog.test.js`, lines 10, 12 and 17 (a test FXL-87 added; it holds the same two hashes as
+`test/i18n.test.js` and the number of entries):
+
+```
+-      '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
+-      'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
+-    expect(keys).toHaveLength(269);
++      'f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850'],
++      '199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72'],
++    expect(keys).toHaveLength(274);
+```
+
+`test/fxl87-paste-page.test.js`, line 67 is removed (a test FXL-87 added; it counts the calls of
+`splitMessages`, which the paste no longer calls once `framePaste` frames through `frameLog`):
+
+```
+-  expect(splitMessages).toHaveBeenCalledTimes(1);
+```
+
 Files expected to change: `src/framing.js`, `src/pieces.js`, `src/limits.js`, `src/readers/delimited.js`,
 `src/filework.js`, `src/decimal.js`, `src/present.js`, `src/timeline.js`, `src/sessions.js`,
 `src/groups.js`, `src/i18n/en.js`, `src/i18n/es.js`; the eight existing test files named above (the

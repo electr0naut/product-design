@@ -318,3 +318,46 @@ lines. A line number is that of the file before the ticket. Lines with only `+` 
   - expect(rows[0].buy.filledQty).toBe(`2${'0'.repeat(308)}`);
   + expect(rows[0].buy.filledQty).toBe(`2${'0'.repeat(63)}`);
   ```
+
+## Added on 2026-12-11, after FXL-87 landed
+
+Permitted by Ubay Gonzalez on 2026-12-11 ("Yes, permit"), after FXL-89 blocked: tests FXL-87 added pin the
+catalogue size and hashes, and one counts `splitMessages` calls. Checked on the reference changes of FXL-89,
+FXL-90 and FXL-92 with the landed FXL-87 and FXL-88 tests.
+
+### FXL-89 (added)
+- `fxl87-catalog.test.js:10,12,17` — the two catalogue hashes and the number of entries
+  ```
+  - 'd2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6'],
+  - '15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7'],
+  - expect(keys).toHaveLength(265);
+  + '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
+  + 'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
+  + expect(keys).toHaveLength(267);
+  ```
+
+### FXL-90 (added)
+- `fxl87-catalog.test.js:10,12,17` — the two catalogue hashes and the number of entries
+  ```
+  - '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
+  - 'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
+  - expect(keys).toHaveLength(267);
+  + '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
+  + 'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
+  + expect(keys).toHaveLength(269);
+  ```
+
+### FXL-92 (added)
+- `fxl87-catalog.test.js:10,12,17` — the two catalogue hashes and the number of entries
+  ```
+  - '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
+  - 'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
+  - expect(keys).toHaveLength(269);
+  + 'f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850'],
+  + '199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72'],
+  + expect(keys).toHaveLength(274);
+  ```
+- `fxl87-paste-page.test.js:67` — removed; the paste no longer calls `splitMessages`
+  ```
+  - expect(splitMessages).toHaveBeenCalledTimes(1);
+  ```

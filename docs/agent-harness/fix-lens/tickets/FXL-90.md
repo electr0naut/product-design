@@ -291,5 +291,21 @@ whose ExecID an earlier report of another kind already bears. Reports between an
 fill are still compared with the fills as they stand, so a log that is out of order there can still have
 `cum_qty` findings on them.
 
+**Added on 2026-12-11, after FXL-87 landed.** FXL-87 added tests that pin the same values, so this
+ticket also changes the three lines more below, and no other line of them. The owner permitted these lines on
+2026-12-11. The old values are those the file holds before this ticket.
+
+`test/fxl87-catalog.test.js`, lines 10, 12 and 17 (a test FXL-87 added; it holds the same two hashes as
+`test/i18n.test.js` and the number of entries):
+
+```
+-      '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
+-      'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
+-    expect(keys).toHaveLength(267);
++      '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
++      'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
++    expect(keys).toHaveLength(269);
+```
+
 Files expected to change: `src/summary.js`, `src/orderbook.js`, `src/i18n/en.js`, `src/i18n/es.js`; the
-nine pinned lines above; new tests in `test/cancel-before-fill.test.js`.
+nine pinned lines above and the three of `test/fxl87-catalog.test.js`; new tests in `test/cancel-before-fill.test.js`.

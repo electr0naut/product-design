@@ -190,7 +190,7 @@ Acceptance criteria
   `asked 1 to <N + 10>; answered in <N / 2> separate runs, too many to list; some numbers were not
   answered` and has `runs` N / 2 and `allAnswered: false`.
 - AC11: `node --test test/i18n-catalog-bytes.check.js` passes and `node tools/audit-source.mjs` exits 0.
-- AC12: Every existing test passes; the only changes to existing tests are the nine lines named below.
+- AC12: Every existing test passes; the only changes to existing tests are the twelve lines named below.
 
 **What this changed in the documents** (written into PRD v3.3 and design section 88 on 2026-12-11; not work of the implementer).
 
@@ -287,6 +287,22 @@ the files end as they do today.
 Out of scope: a request answered in 20 runs or fewer; what counts as an answer; the sessions panel; any
 new text on the page besides the `detail` of the event.
 
+**Added on 2026-12-11, after FXL-87 landed.** FXL-87 added tests that pin the same values, so this
+ticket also changes the three lines more below, and no other line of them. The owner permitted these lines on
+2026-12-11. The old values are those the file holds before this ticket.
+
+`test/fxl87-catalog.test.js`, lines 10, 12 and 17 (a test FXL-87 added; it holds the same two hashes as
+`test/i18n.test.js` and the number of entries):
+
+```
+-      'd2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6'],
+-      '15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7'],
+-    expect(keys).toHaveLength(265);
++      '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
++      'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
++    expect(keys).toHaveLength(267);
+```
+
 Files expected to change: `src/i18n/en.js`, `src/i18n/es.js`, `src/timeline.js`; `test/i18n.test.js`,
 `test/i18n-catalog-bytes.check.js`, `test/shown-text-contract.test.js`, `test/shown-text.test.js` (the
-nine lines); new tests.
+nine lines), `test/fxl87-catalog.test.js` (three lines); new tests.
