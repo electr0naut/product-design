@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-11T20:57:07+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-11T21:02:56+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261211-5: refreshed the fix-lens copies from 5c81ddda3110: design sha256 d8c1a719d75f, 88 hidden test files [commit acc8b5f49f92, 2026-12-11T19:56:07+00:00, signature: by a listed key]
-- decision applied D-20261211-6: loaded 1 ticket(s) from 5c81ddda3110. FXL-89: triage t_26abc0e4, gate t_20a285fd, triage waits on accept FXL-88 [commit acc8b5f49f92, 2026-12-11T19:56:07+00:00, signature: by a listed key]
+- block: FXL-89 · planner
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -115,10 +114,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-86** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-87** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-88** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-89** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: ready
+- **FXL-89** (open): gatekeeper: todo, implementer: todo, planner: blocked, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-89 · planner (`t_4fc7d580`), head `None`: AC12’s nine-line limit conflicts with the required catalogue additions: the unchanged FXL-87 catalogue test fails (265 expected, 267 actual) and also pins both old ordered hashes. Please authorize updating lines 10, 12, and 17 of test/fxl87-catalog.test.js in addition to the nine listed lines.
 
 ## Holds
 - none
