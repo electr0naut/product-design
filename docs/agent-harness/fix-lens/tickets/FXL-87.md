@@ -5,6 +5,8 @@ rank = 87
 blocked_by = ["FXL-86"]
 labels = []
 +++
+PRD v3.3, AC-206. Technical design section 88.1. Approved by the owner on 2026-12-11.
+
 Finding G19 (O2.1), left open by the fix round. Technical design section 83, last paragraph of "Counting
 that stops", and decision 26 of section 87 ("A refusal on bytes alone needs a new text; proposed").
 PRD AC-016, which this ticket changes for one case (see "What this changes in the documents").
@@ -126,7 +128,7 @@ Acceptance criteria
   `node --test test/i18n-catalog-bytes.check.js` passes.
 - AC13: Every existing test passes; the only changes to existing tests are the thirteen lines named below.
 
-**What this changes in the documents** (for the owner; not work of the implementer).
+**What this changed in the documents** (written into PRD v3.3 and design section 88 on 2026-12-11; not work of the implementer).
 
 - PRD AC-016 (line 124) says: "If the pasted text is larger than 10,485,760 bytes (UTF-8) or contains
   more than 10,000 messages, the tool shows a warning with the measured size and message count." From
@@ -152,8 +154,7 @@ Acceptance criteria
 
 **Existing tests.** Two tests of the repository expect the old text and `messages: 0` for a text that is
 over the byte limit only, and four hold the hashes of the catalogue files or the number of their
-entries. This ticket changes exactly these thirteen lines, and no other line of an existing test. This
-needs the owner's written permission, which this draft does not have yet.
+entries. This ticket changes exactly these thirteen lines, and no other line of an existing test. The owner permitted these lines on 2026-12-11.
 
 `test/limits.test.js`, lines 30 to 31 (one byte over the limit is refused for its bytes, with the new text; nothing was counted):
 
@@ -216,7 +217,7 @@ needs the owner's written permission, which this draft does not have yet.
 +    expect(entries).toHaveLength(265);
 ```
 
-The eight hashes and the number 265 are those of the reference build of this draft, made on the code
+The eight hashes and the number 265 are those of the reference build of this ticket, made on the code
 after FXL-86. They hold only if the two lines are written exactly as above, at the place named, and the
 files end as they do today.
 

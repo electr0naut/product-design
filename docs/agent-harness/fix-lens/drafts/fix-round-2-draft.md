@@ -1,9 +1,10 @@
-# FIX Lens: second fix round of the security gate (draft of 2026-12-10, not approved)
+# FIX Lens: second fix round of the security gate (draft of 2026-12-10; approved on 2026-12-11)
 
-For Ubay Gonzalez to approve or correct. It holds the additions to the PRD (v3.3) and to the technical
+Approved by Ubay Gonzalez on 2026-12-11 and written into `prd.md` (v3.3) and `technical-design.md`
+(sections 88 to 90); the tickets are in `tickets/`. Kept as the record of what was asked. It holds the additions to the PRD (v3.3) and to the technical
 design (sections 88 to 90) for six tickets, FXL-87 to FXL-92. Nothing here is in `prd.md` or
 `technical-design.md` yet, and no ticket is filed. The ticket drafts, with every measurement and every
-changed test line, are in `drafts/fix-round-2/`.
+changed test line, were in `drafts/fix-round-2/` and are now in `tickets/`.
 
 Where it comes from: after the first fix round (FXL-81 to FXL-86) four low findings were open, and the
 last two model reviews (Qwen on the build and the headers, DeepSeek on the parsers) added two medium and

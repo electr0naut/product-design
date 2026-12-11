@@ -5,6 +5,8 @@ rank = 92
 blocked_by = ["FXL-91"]
 labels = []
 +++
+PRD v3.3, AC-212 to AC-216. Technical design section 88.6. Approved by the owner on 2026-12-11.
+
 Findings D1, D2, D3 and DQ2 of `validation/public-release/reviews/deepseek.md`. Technical design section 3
 (framing), section 4 (limits), section 18 and section 43 (decimals), section 83 (reading files). PRD
 AC-016 to AC-018, AC-066, AC-068, AC-108, AC-185, which this ticket changes or adds a case to (listed at
@@ -199,7 +201,7 @@ Acceptance criteria
   274 entries each.
 - AC13: Every existing test passes; the only changes to existing tests are the lines named below.
 
-**What this changes in the documents.**
+**What this changed in the documents** (written into PRD v3.3 and design section 88 on 2026-12-11; not work of the implementer).
 
 - PRD line 36 ("**Max log size:** for a paste, 10,485,760 bytes (UTF-8) or 10,000 messages; for files
   (v3.0), 1,073,741,824 bytes of log text or 500,000 messages over all the files opened together.") and
@@ -229,8 +231,7 @@ Acceptance criteria
 **Existing tests.** Three tests of the repository use a message of 200,014 fields, which is now a
 malformed message, and two use decimals of 309 and 310 digits, which are no longer numbers; four hold
 the hashes of the catalogue files or the number of their entries. This ticket changes exactly the lines
-below, and no other line of an existing test. This needs the owner's written permission, which this
-draft does not have yet. (The old hashes are those FXL-90 leaves; FXL-91 changes no catalogue.)
+below, and no other line of an existing test. The owner permitted these lines on 2026-12-11. (The old hashes are those FXL-90 leaves; FXL-91 changes no catalogue.)
 
 `test/present-display-limits.test.js`, lines 35 to 36 and line 39 (the widest message that is still decoded has 100,000 fields, so 98,000 are not shown):
 

@@ -5,6 +5,8 @@ rank = 91
 blocked_by = ["FXL-90"]
 labels = []
 +++
+PRD v3.3, AC-210 and AC-211. Technical design section 88.5. Approved by the owner on 2026-12-11.
+
 Findings Q6 and Q4 of `validation/public-release/reviews/qwen.md`. Technical design section 84 (the
 page's own policy), section 76 (the response headers), section 5 (the dictionary). PRD AC-020, AC-187,
 AC-023 and TR-001, of which AC-020 and AC-187 are changed by this ticket (listed at the end). No
@@ -153,7 +155,7 @@ Acceptance criteria
   unchanged (the rebuilt dictionary is the committed one).
 - AC9: Every existing test passes; the only changes to existing tests are the four lines named below.
 
-**What this changes in the documents.**
+**What this changed in the documents** (written into PRD v3.3 and design section 88 on 2026-12-11; not work of the implementer).
 
 - PRD AC-020 (line 137: "Its Content-Security-Policy is `default-src 'self'; connect-src 'none';
   form-action 'none'`") and AC-187 (lines 772 to 773: "The policy the page carries itself names
@@ -175,8 +177,7 @@ Acceptance criteria
   Line 198 ("with a `SOURCE.md` naming the pinned commit"): and the three hashes.
 
 **Existing tests.** Four tests of the repository hold the text of the page's policy. This ticket
-changes exactly these four lines, and no other line of an existing test. This needs the owner's written
-permission, which this draft does not have yet.
+changes exactly these four lines, and no other line of an existing test. The owner permitted these lines on 2026-12-11.
 
 `test/page.test.js`, line 14 (the policy of the page):
 

@@ -1,6 +1,6 @@
-# Existing test lines the second fix round changes (proposed 2026-12-10)
+# Existing test lines the second fix round changes (permitted 2026-12-11)
 
-Not permitted until the owner says so. Made from the reference changes; each ticket draft names the same
+Permitted by Ubay Gonzalez on 2026-12-11 ("Yes, permit"). Made from the reference changes; each ticket draft names the same
 lines. A line number is that of the file before the ticket. Lines with only `+` are added.
 
 ### FXL-87

@@ -5,6 +5,8 @@ rank = 90
 blocked_by = ["FXL-89"]
 labels = []
 +++
+PRD v3.3, AC-209. Technical design section 88.4. Approved by the owner on 2026-12-11.
+
 PRD AC-042, AC-043 (both stay as approved), AC-089, AC-091, AC-093, AC-094. Technical design sections 13,
 47 and 51. Owner's decision of 2026-12-10: the order list follows the summary.
 
@@ -223,8 +225,7 @@ Acceptance criteria
 - AC16: Every existing test passes; the only changes to existing tests are the lines named below.
 
 **Existing tests.** The two catalogue files are pinned, so this ticket changes exactly the nine lines
-below, and no other line of an existing test. This needs the owner's written permission, which this
-draft does not have yet. The old values are those FXL-89 leaves.
+below, and no other line of an existing test. The owner permitted these lines on 2026-12-11. The old values are those FXL-89 leaves.
 
 `test/i18n.test.js`, lines 98 to 99 (the hashes of the entries of each catalogue, in order, with the two new entries):
 
@@ -273,7 +274,7 @@ The first hashes are those of the file as `git` holds it (it ends with one line 
 of `JSON.stringify` of the catalogue object. They hold only if the four new lines are byte for byte the
 texts given under "Texts", in the place given there.
 
-**What this changes in the documents** (for the owner). Decision 5 of technical design section 87 (line
+**What this changed in the documents** (written into PRD v3.3 and design section 88 on 2026-12-11; not work of the implementer). Decision 5 of technical design section 87 (line
 2560: "All new texts in the first ticket, also the one FXL-86 uses | Yes | The catalogue files and their
 pinned hashes change once (as in FXL-76)") does not hold for this round: FXL-87, FXL-89 and this ticket
 each add texts and move the pinned hashes.

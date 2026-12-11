@@ -5,6 +5,8 @@ rank = 89
 blocked_by = ["FXL-88"]
 labels = []
 +++
+PRD v3.3, AC-208. Technical design section 88.3. Approved by the owner on 2026-12-11.
+
 Finding G6, left open by the fix round. Technical design section 28 and section 82 ("What is left: a
 request whose reading itself has many runs ..."). PRD AC-081, which this ticket changes for one case, and
 AC-182 and AC-193, which it makes true for one more kind of log (see "What this changes in the
@@ -190,7 +192,7 @@ Acceptance criteria
 - AC11: `node --test test/i18n-catalog-bytes.check.js` passes and `node tools/audit-source.mjs` exits 0.
 - AC12: Every existing test passes; the only changes to existing tests are the nine lines named below.
 
-**What this changes in the documents** (for the owner; not work of the implementer).
+**What this changed in the documents** (written into PRD v3.3 and design section 88 on 2026-12-11; not work of the implementer).
 
 - PRD AC-081 (lines 323 to 326) says: "The event shows the range asked, which numbers were resent,
   which were gap-filled, and which were never answered in the log." From this ticket on a request
@@ -232,7 +234,7 @@ Acceptance criteria
 
 **Existing tests.** Four tests of the repository hold the hashes of the catalogue files or the number
 of their entries. This ticket changes exactly these nine lines, and no other line of an existing test.
-This needs the owner's written permission, which this draft does not have yet.
+The owner permitted these lines on 2026-12-11.
 
 `test/i18n.test.js`, lines 98 to 99 (the hashes of the entries of each catalogue, in order, with the two new entries):
 
@@ -279,7 +281,7 @@ This needs the owner's written permission, which this draft does not have yet.
 
 The old hashes and the number 265 are those the files hold after FXL-87 (FXL-88 changes no catalogue
 and none of these four files). The eight new hashes and the number 267 are those of the reference build
-of this draft. They hold only if the four lines are written exactly as above, at the place named, and
+of this ticket. They hold only if the four lines are written exactly as above, at the place named, and
 the files end as they do today.
 
 Out of scope: a request answered in 20 runs or fewer; what counts as an answer; the sessions panel; any

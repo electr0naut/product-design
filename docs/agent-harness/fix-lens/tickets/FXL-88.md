@@ -5,6 +5,8 @@ rank = 88
 blocked_by = ["FXL-87"]
 labels = []
 +++
+PRD v3.3, AC-207. Technical design section 88.2. Approved by the owner on 2026-12-11.
+
 Finding G23 (O1.6), the part the fix round left open. Technical design section 84 ("What is not
 contained") and section 57; decision 21 of section 87. PRD AC-197 and AC-198; this ticket changes AC-198
 (see "What this changes in the documents"). The design is the owner's decision of 2026-12-10, as revised
@@ -268,7 +270,7 @@ Acceptance criteria
   file of 6 KB opened right after `Cancel` in any step of a large file is shown as fast as with FXL-86.
 - AC22: Every existing test passes; the only changes to existing tests are the lines named below.
 
-**What this changes in the documents** (for the owner; not work of the implementer).
+**What this changed in the documents** (written into PRD v3.3 and design section 88 on 2026-12-11; not work of the implementer).
 
 - PRD AC-198 (lines 798 to 799) says: "`Close file` ends the worker, so that the content of the closed
   file is released; a new worker is started at once." From this ticket on `Close file` asks the worker
@@ -319,8 +321,7 @@ read pass unchanged. So that no test leaves a real wait of a second running afte
 get a clock the test moves (`setTimeout` and `clearTimeout` only; in `test/filepage.test.js` only for
 the stand-in that is answered by hand, because the real file work may take a turn). This ticket changes
 exactly the lines below (12 lines changed, 7 lines added), and no other line of an existing test. Two
-tests are renamed, because their names said `immediately`. This needs the owner's written permission,
-which this draft does not have yet.
+tests are renamed, because their names said `immediately`. The owner permitted these lines on 2026-12-11.
 
 `test/filepage.test.js`, after line 23 (one line more, in `afterEach`: the real clock is put back):
 

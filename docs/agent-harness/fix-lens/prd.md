@@ -5,6 +5,8 @@
 **Status:** v3.0 was approved by Ubay Gonzalez on 2026-12-02 ("approved"), with the six decisions of its draft taken as recommended. v2.0 is built (tickets FXL-1 to FXL-60); v3.0 is built step by step (see the delivery plan), and until a step's tickets land the page behaves as v2.0 for it. v2.0 was approved by Ubay Gonzalez on 2026-11-28 ("v2.0 approved, start phase 2"), with the six decisions of its draft taken as recommended. v1.4 was approved by Ubay Gonzalez on 2026-11-27 ("v1.4 approved"); its scope, seven findings of the validation, he had approved the same day ("as recommended"). v1.3 was approved by Ubay Gonzalez on 2026-11-27. v1.2 was approved at Gate 3 on 2026-11-26.
 **BRD Status:** Approved by Risk Committee (2026-11-24). Refreshed on 2026-11-27 for the phased plan and the limits of v1.3; that refresh was approved by Ubay Gonzalez.
 
+> **Added on 2026-12-11 (v3.3, the second fix round of the security gate):** eleven criteria, AC-206 to AC-216, close the findings left after the first fix round and those of the last two model reviews: a paste over the byte limit refused for its bytes, Close and Cancel that ask the worker first, a count where a resend request has too many runs, an order list that follows the trading summary, one policy for the page and the header, vendor files checked by hash, and limits on fields, cells, gzip members and the length of a number. The sentences of earlier criteria that change are listed after AC-216. Approved by Ubay Gonzalez on 2026-12-11 ("Yes, approve", in answer to the question whether he approves the PRD v3.3 additions and design sections 88 to 90 as drafted for tickets FXL-87 to FXL-92).
+>
 > **Added on 2026-12-07 (v3.1, the public page):** the page is shown in English or Spanish (US-030) and is put on the internet as a static site, only after an independent security assessment by every model and laboratory available and Ubay Gonzalez's written approval of the release (US-031). Asked for by Ubay Gonzalez on 2026-12-05 and agreed on 2026-12-06 with the five decisions of the plan (`drafts/public-page-draft.md`). It is delivered between steps 3 and 4 of phase 3. Until then the BRD's internal deployment is unchanged. TR-004 and TR-006 change.
 >
 > **Changes in v3.0 (phase 3):** the page opens log files as well as a paste: one file or several, plain or gzip, up to 500,000 messages or 1,073,741,824 bytes, with rotated files read as one log, search and paged lists (US-020 to US-022). More input forms are read: data fields by their length, lines with a logging prefix, FIX messages wrapped in JSON, and network captures (US-023 to US-026). Every time says which clock it comes from, and latency figures are given only where the clocks allow (US-027 to US-029). Three checks are added to the validation (AC-154 to AC-156). TR-002, TR-004, TR-005 and TR-006 change. The page still runs entirely in the browser and sends, stores and logs nothing.
@@ -808,6 +810,60 @@ in it
 - AC-204: In a delimited text a line end inside a quoted cell does not end the row.
 - AC-205: When a file is left out because it was chosen more than once, the page says so and names it.
 
+**v3.3, the second fix round (2026-12-11).** After the first fix round four low findings were open, and
+the reviews of Qwen and DeepSeek added two medium and four low ones (`validation/public-release/findings.md`,
+`reviews/qwen.md`, `reviews/deepseek.md`). AC-206 to AC-216 are for them. The six limits of AC-212 to
+AC-216 are the owner's of 2026-12-10.
+
+- AC-206 (G19): A pasted text of more than 10,485,760 bytes is refused for its bytes alone, before it is
+  split or its kind is looked for. The warning names its size and the limit, and no message count.
+- AC-207 (G23): `Close file` and `Cancel` ask the worker to let go of the file. A worker that answers
+  within 1 second is kept, and nothing is asked of the server. One that does not is ended and a new one
+  started. A file that is opened never waits for that answer: it ends a busy or unanswered worker at
+  once, as today.
+- AC-208 (G6): A resend request answered in more than 20 separate runs shows the range asked, the number
+  of runs and whether any number was never answered, and not the lists of numbers. The time and memory
+  for such requests grow with the size of the log, not with its square.
+- AC-209 (O3.7): When a trade cancel or correction stands in the log before the fill it names, the order
+  list drops or corrects that fill as the trading summary does (AC-042, AC-043), and the fill's card says
+  which message did it. The trading summary does not change.
+- AC-210 (Q6): The policy the page carries itself names the same sources as the policy of the response
+  header. It differs from it only by `frame-ancestors`, which a page cannot set for itself, and
+  `upgrade-insecure-requests`, which would stop the page on a plain-HTTP host. The release cannot be
+  built from a page with any other policy.
+- AC-211 (Q4): The dictionary is built only from vendor files whose SHA-256 is the one recorded next to
+  the pinned commit. A file that differs, or has no record, stops the build before anything is written.
+- AC-212 (D2): A message of more than 100,000 fields is not decoded. It is shown as a malformed message
+  that says so, and the rest of the log is read.
+- AC-213 (D2): A log of more than 10,000,000 fields in its files, or more than 500,000 fields in a paste,
+  is refused, and the refusal names the limit.
+- AC-214 (D1): A delimited text of more than 1,000,000 cells is refused, and the refusal names the limit.
+- AC-215 (D3): A gzip file of more than 10,000 members is refused. The refusal names the file and the
+  limit, and it is not reported as damage.
+- AC-216 (DQ2): A value of more than 64 characters is not read as a number, wherever the page reads one
+  (quantities, prices, sequence numbers, group counts, BodyLength). Sums the page makes itself may be
+  longer and are still shown.
+
+From v3.3 on these sentences of earlier criteria read as the last column says; where it differs from
+the text of the criterion above, the table holds.
+
+| Where | Today | Becomes |
+|---|---|---|
+| Line 36 and AC-108 | the limits are bytes and messages | the field, cell and member limits are added |
+| AC-016 | the warning shows "the measured size and message count" | a text over the byte limit is told its size and the limit; a log over a field or cell limit is told the limit; no count is taken in either case |
+| AC-018 | a log over either limit is not decoded at all | still so for every limit of a log; a single message over 100,000 fields is the exception (AC-212) |
+| AC-020 and AC-187 | the page's policy is `default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'` | `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'` |
+| AC-066 | Qty, Price and the like: digits with an optional point and minus | the same, of at most 64 characters |
+| AC-081 | the event shows which numbers were resent, gap-filled and never answered | not for a request answered in more than 20 runs (AC-208) |
+| AC-185 | every member of a gzip file is read | up to 10,000 members (AC-215) |
+| AC-197 | nothing is asked of the server when a file is opened or the language changes | one case is added: a file opened while the worker still has a `close` to answer starts a new worker (30 requests) |
+| AC-198 | `Close file` ends the worker; a new one is started at once | `Close file` asks the worker to release the file; it is ended only as AC-207 says |
+| TR-002 | the rules that make a message malformed | one more, checked first: more than 100,000 fields |
+| AC-089, AC-093, AC-094 | the order's state and checks follow its reports in log order | a fill settled by an earlier cancel or correction gives no state and is not checked for CumQty and AvgPx (AC-209) |
+
+AC-042 and AC-043 stay as approved. PRD line 39 ("served over HTTP or HTTPS") stays as approved; it is
+the reason `upgrade-insecure-requests` is left out of the page's own policy.
+
 G10 (changes to the response headers that the mutation tool reported as not caught) is not a fault: the
 repository's test fails on any changed header value; the tool's report came from how it chooses the tests
 to run. Nothing is changed for it.
@@ -1079,4 +1135,5 @@ The test with real FIX logs and a deployment have not happened. Ubay started pha
 - **PRD v3.0:** approved by Ubay Gonzalez on 2026-12-02 ("approved"), in answer to the request of the same day to approve or correct the draft and its six decisions, each with a recommendation. The phasing (themes A, B and G in phase 3) he had agreed on 2026-11-27; he chose to continue with FIX Lens on 2026-12-02 ("1"). The limit of 500,000 messages in place of 1,000,000 he set the same day ("go with the recommendation"), in answer to the measurements and the three limits offered, 500,000 recommended.
 - **PRD v3.1 (the public page, US-030 and US-031):** asked for by Ubay Gonzalez on 2026-12-05 (quoted in the section); the plan and its five decisions agreed by him on 2026-12-06 ("1. fine. 2 suggest. 3 ok. 4 I think you can handle it. 5 agreed"). AC-169 was added by the reviewer when writing this section and is not in the plan he saw; it waits for his word.
 - **PRD v3.2 (the page with a hostile log, US-032):** written from the findings of the security gate. The six limits (2,000 fields, 1,000 characters, 500 entries, 20 reports, the characters shown as codes, the longest line) were proposed by the reviewer on 2026-12-07; Ubay Gonzalez answered "go on". Set by the reviewer afterwards and agreed by him on 2026-12-08 ("yes", "to both"), together with the list of permitted test edits (`validation/public-release/permitted-test-edits.md`): the longest line is 256 MiB, not the 16 MiB first proposed (16 MiB refuses logs with no line ends); 2,000 findings per card (AC-177); 10,000 field rows and 10,000 findings per page of cards (AC-188, AC-189); and the changes to design sections 57 and 70 (the worker is started with the page and kept over a language change; session notes and pair rules are those of the shown page of sessions).
+- **PRD v3.3 (the second fix round, AC-206 to AC-216):** drafted by the reviewer on 2026-12-10 from the open findings of the security gate. The owner had decided on 2026-12-09 that all open low findings are fixed, on 2026-12-10 the two designs (the order list follows the summary; Close asks the worker and ends it after a second) and the six limits. Approved by Ubay Gonzalez on 2026-12-11 ("Yes, approve", in answer to the question whether he approves the PRD v3.3 additions and design sections 88 to 90 as drafted for tickets FXL-87 to FXL-92). He permitted the 76 existing test lines of `validation/public-release/permitted-test-edits-2.md` in the same answer ("Yes, permit").
 - **Implementation:** v1.2 is built: tickets 1 to 18 are on the trusted main (2026-11-27), with 173 of 173 acceptance tests passing. It has not yet been tested with real logs or deployed. v1.3 is pending.

@@ -181,3 +181,11 @@ be several; proposed `No se han leído por haberse elegido más de una vez: {nam
 Spanish follows the English ("the same file was chosen more than once: {names}"), which has the same
 shape, and it is not a mistake of grammar or meaning. Changing it would move the catalogue pins once more
 for a preference. The owner can overrule this.
+
+## The second fix round approved and filed (2026-12-11)
+
+Ubay Gonzalez approved the PRD v3.3 additions and design sections 88 to 90 ("Yes, approve") and permitted
+the 76 existing test lines ("Yes, permit"), in answer to the two questions of that day. The additions are
+in `prd.md` and `technical-design.md`; the six tickets are in `tickets/` (FXL-87 to FXL-92). None is
+loaded yet: loading waits for the weekly Claude allowance, at 91% until 2026-12-11 19:00 CET, so that a
+review is not cut off. The hidden files of each ticket are put into `acceptance/` when it is loaded.
