@@ -255,6 +255,24 @@ class ParsingTests(unittest.TestCase):
         whole = "```markdown\n" + RESPONSES["E02"] + "```"
         self.assertNotIn("```", split_stories(whole)[0][1])
 
+    def test_split_stories_accepts_windows_line_endings(self):
+        lf = split_stories(RESPONSES["E01"])
+        self.assertEqual(split_stories(RESPONSES["E01"].replace("\n", "\r\n")), lf)
+        fenced = "```markdown\r\n" + RESPONSES["E02"].replace("\n", "\r\n") + "```\r\n"
+        self.assertEqual(split_stories(fenced), split_stories(RESPONSES["E02"]))
+
+    def test_split_stories_rejects_markers_split_across_lines(self):
+        for newline in ("\n", "\r\n"):
+            body = newline.join(["", "---", "id: US-001", "---", "Body", ""])
+            for marker in (
+                f"<!-- story:{newline}US-001 -->",
+                f"<!--{newline}story: US-001 -->",
+                f"<!-- story: US-001{newline}-->",
+            ):
+                with self.subTest(marker=repr(marker)):
+                    with self.assertRaises(ValueError):
+                        split_stories(marker + body)
+
 
 class CheckTests(unittest.TestCase):
     def setUp(self):
@@ -495,6 +513,15 @@ class ScriptTests(unittest.TestCase):
         )
         self.assertEqual(failed.returncode, 1)
         self.assertTrue((self.backlog / "prompts" / "E02-billing.response.md").exists())
+
+    def test_response_saved_with_windows_line_endings_imports(self):
+        response = self.dir / "e01-crlf.md"
+        response.write_bytes(RESPONSES["E01"].replace("\n", "\r\n").encode("utf-8"))
+        imported = run_script(
+            "generate_stories.py", *self.stories_args("--epic", "E01", "--response", str(response))
+        )
+        self.assertEqual(imported.returncode, 0, imported.stdout + imported.stderr)
+        self.assertEqual(len(list((self.backlog / "E01-accounts").glob("US-*.md"))), 2)
 
     def test_invalid_response_preserves_saved_diagnostic_without_force(self):
         saved = self.backlog / "prompts" / "E01-accounts.response.md"
