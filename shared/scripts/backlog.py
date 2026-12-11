@@ -23,7 +23,7 @@ EPIC_HEADING = re.compile(
 HEADING = re.compile(r"^(#{1,6})\s")
 CELL_SEPARATOR = re.compile(r"(?<!\\)(?:\\\\)*\|")
 STORY_MARKER = re.compile(
-    r"^[ \t]*<!--\s*story:\s*(US-\d+)\s*-->[ \t]*$", re.IGNORECASE | re.MULTILINE
+    r"^[ \t]*<!--[ \t]*story:[ \t]*(US-\d+)[ \t]*-->[ \t]*$", re.IGNORECASE | re.MULTILINE
 )
 STORY_MARKER_LIKE = re.compile(r"<!--\s*story\s*:", re.IGNORECASE)
 GIVEN_WHEN_THEN = re.compile(r"\bgiven\b.*\bwhen\b.*\bthen\b", re.IGNORECASE)
@@ -409,8 +409,11 @@ def split_stories(response: str) -> list[tuple[str, str]]:
     """Split a model response on `<!-- story: US-001 -->` markers.
 
     Text before the first marker (a preamble) is dropped, and code fences
-    around a story are removed.
+    around a story are removed. Windows line endings are converted first:
+    responses are read as raw bytes, and a file saved on Windows keeps
+    `\\r\\n`, which the line-anchored marker pattern would otherwise reject.
     """
+    response = response.replace("\r\n", "\n")
     markers = list(STORY_MARKER.finditer(response))
     if len(markers) != len(STORY_MARKER_LIKE.findall(response)):
         raise ValueError("Malformed story marker; expected <!-- story: US-001 --> on its own line.")
