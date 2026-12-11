@@ -1,0 +1,1124 @@
+From 655888278c62f2cfbe79933bb49d51c248bbc649 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Fri, 11 Dec 2026 20:18:56 +0100
+Subject: [PATCH] FXL-88: Ask the file worker to close before replacing it
+
+---
+ src/filework.js                     | 111 +++++++--
+ src/main.js                         |  40 +++-
+ test/filepage.test.js               |   8 +-
+ test/fxl85-worker-lifecycle.test.js |  19 +-
+ test/fxl88-filework-close.test.js   | 196 ++++++++++++++++
+ test/fxl88-page-close.test.js       | 351 ++++++++++++++++++++++++++++
+ test/page-i18n.test.js              |   4 +-
+ 7 files changed, 690 insertions(+), 39 deletions(-)
+ create mode 100644 test/fxl88-filework-close.test.js
+ create mode 100644 test/fxl88-page-close.test.js
+
+diff --git a/src/filework.js b/src/filework.js
+index 592c7d5..3f3cb9a 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -30,7 +30,7 @@ class DamagedGzip extends Error {
+   }
+ }
+ 
+-function gzipInput(file, prefix) {
++function gzipInput(file, prefix, checkActive) {
+   let storedRead = prefix.length;
+   let carry;
+   let finished = false;
+@@ -56,7 +56,9 @@ function gzipInput(file, prefix) {
+       }
+       if (storedRead === file.size) return;
+       const end = Math.min(file.size, (Math.floor(storedRead / PIECE_BYTES) + 1) * PIECE_BYTES);
++      checkActive();
+       input = await readBytes(file, storedRead, end);
++      checkActive();
+       storedRead = end;
+       if (hold) {
+         const joined = new Uint8Array(input.length + 1);
+@@ -97,6 +99,7 @@ function gzipInput(file, prefix) {
+       for (;;) {
+         pending ??= reader.read().then(result => ({ result }), error => ({ error }));
+         const next = closing ? await pending : await Promise.race([pending, written]);
++        checkActive();
+         if (next === null) return;
+         if ('error' in next) throw next.error;
+         pending = null;
+@@ -117,6 +120,7 @@ function gzipInput(file, prefix) {
+     try {
+       startMember();
+       for await (const piece of storedPieces()) {
++        checkActive();
+         const before = produced;
+         try {
+           yield* drain(writer.write(piece));
+@@ -127,6 +131,7 @@ function gzipInput(file, prefix) {
+           if (!invalidGzip(error) || fed < 8 || piece[0] !== 0x1f || piece[1] !== 0x8b ||
+               trailer !== produced || before !== produced) checkDamage(error);
+           await stopMember();
++          checkActive();
+           startMember();
+           try { yield* drain(writer.write(piece)); }
+           catch (retryError) { checkDamage(retryError); }
+@@ -134,6 +139,7 @@ function gzipInput(file, prefix) {
+         fed += piece.length;
+         for (const byte of piece.subarray(-4)) trailer = ((trailer >>> 8) | (byte << 24)) >>> 0;
+       }
++      checkActive();
+       try { yield* drain(writer.close(), true); }
+       catch (error) { checkDamage(error); }
+     } finally {
+@@ -166,7 +172,7 @@ function gzipInput(file, prefix) {
+ }
+ 
+ // Keep only the bounded logical prefix for sniffing/sorting. Replay its pieces into the shared reader.
+-async function probeGzip(source, size) {
++async function probeGzip(source, size, checkActive) {
+   const { gzip, probe } = source;
+   const prefix = new Uint8Array(size);
+   let length = 0;
+@@ -176,6 +182,7 @@ async function probeGzip(source, size) {
+   }
+   while (length < size) {
+     const piece = await gzip.take(size - length);
++    checkActive();
+     if (!piece) break;
+     probe.push(piece);
+     prefix.set(piece, length);
+@@ -279,11 +286,11 @@ function sourceIndex(sources, offset) {
+   return low;
+ }
+ 
+-async function readRecord(sources, offset, length) {
++async function readRecord(sources, offset, length, read) {
+   const index = sourceIndex(sources, offset);
+   const first = sources[index];
+   const end = offset + length;
+-  if (end <= first.end) return readBytes(first.blob ?? first.file, offset - first.start, end - first.start);
++  if (end <= first.end) return read(first.blob ?? first.file, offset - first.start, end - first.start);
+ 
+   const bytes = new Uint8Array(length);
+   for (let i = index; i < sources.length && sources[i].start < end; i++) {
+@@ -291,7 +298,7 @@ async function readRecord(sources, offset, length) {
+     const from = Math.max(offset, source.start);
+     const to = Math.min(end, source.end);
+     if (from < to) {
+-      bytes.set(await readBytes(source.blob ?? source.file, from - source.start, to - source.start), from - offset);
++      bytes.set(await read(source.blob ?? source.file, from - source.start, to - source.start), from - offset);
+     }
+   }
+   return bytes;
+@@ -307,11 +314,41 @@ function isPermutation(order, count) {
+   return true;
+ }
+ 
+-export function createFileWork(post, { now = () => performance.now(), limits = FILE_LIMITS } = {}) {
++export function createFileWork(post, { now = () => performance.now(), limits = FILE_LIMITS, turn = 50 } = {}) {
++  let scope = fileScope(post, Promise.resolve(), now, limits, turn);
++  function handle(message) {
++    if (message?.type !== 'close') return scope.handle(message);
++    // Acknowledge now, but keep the next FIFO behind any read and its cleanup.
++    const drain = scope.stop();
++    scope = fileScope(post, drain, now, limits, turn);
++    post({ type: 'closed' });
++    return drain;
++  }
++  return { handle };
++}
++
++class ClosedWork extends Error {}
++
++function fileScope(emit, queue, now, limits, turn) {
+   let current = null;
+   let openLanguage;
+-  let queue = Promise.resolve();
+   let viewBatch;
++  let closed = false;
++
++  function checkActive() {
++    if (closed) throw new ClosedWork();
++  }
++  function post(answer) {
++    checkActive();
++    emit(answer);
++    checkActive();
++  }
++  async function read(file, start, end) {
++    checkActive();
++    const bytes = await readBytes(file, start, end);
++    checkActive();
++    return bytes;
++  }
+ 
+   function progress(set, step, messages, bytesRead = set.bytes) {
+     post({ type: 'progress', step, bytesRead, bytesTotal: set.bytes, messages });
+@@ -336,14 +373,16 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+     const multi = files.length > 1;
+     try {
+       for (const file of files) {
+-        let prefix = await readBytes(file, 0, Math.min(SNIFF_BYTES, file.size));
++        let prefix = await read(file, 0, Math.min(SNIFF_BYTES, file.size));
++        checkActive();
+         const source = { file };
+         inputs.push(source);
+         if (prefix[0] === 0x1f && prefix[1] === 0x8b) {
+           source.probeStarted = now();
+-          source.gzip = gzipInput(file, prefix);
++          source.gzip = gzipInput(file, prefix, checkActive);
+           source.probe = [];
+-          prefix = await probeGzip(source, SNIFF_BYTES);
++          prefix = await probeGzip(source, SNIFF_BYTES, checkActive);
++          checkActive();
+         }
+         const reason = binaryReason(prefix, file.name);
+         if (reason) {
+@@ -352,7 +391,8 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+         }
+         if (multi) {
+           if (source.gzip) {
+-            prefix = await probeGzip(source, PIECE_BYTES);
++            prefix = await probeGzip(source, PIECE_BYTES, checkActive);
++            checkActive();
+             keptBytes += prefix.length;
+             if (keptBytes > limits.bytes) {
+               const bytes = keptBytes;
+@@ -361,7 +401,8 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+                 file: t('filework.files', { count: files.length }), bytes, messages });
+               return;
+             }
+-          } else prefix = await readBytes(file, 0, Math.min(PIECE_BYTES, file.size));
++          } else prefix = await read(file, 0, Math.min(PIECE_BYTES, file.size));
++          checkActive();
+           source.instant = firstInstant(prefix);
+         }
+       }
+@@ -391,7 +432,8 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+     const locations = multi ? new Map() : null;
+     const count = () => records.length + errors.length;
+     let owner = 0;
+-    function collect({ candidates, refused }) {
++    let lastTurn = turn === Infinity ? 0 : now();
++    async function collect({ candidates, refused }) {
+       if (refused) {
+         const { warning, bytes, messages } = refused;
+         post({ type: 'refused', reason: warning, file: set.name, bytes, messages });
+@@ -412,6 +454,11 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+             source.stats.last = time;
+           }
+         }
++        if (turn !== Infinity && count() % 256 === 0 && now() - lastTurn >= turn) {
++          await new Promise(resolve => setTimeout(resolve, 0));
++          checkActive();
++          lastTurn = now();
++        }
+       }
+       return true;
+     }
+@@ -431,11 +478,13 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+       progress(set, reading(file), count(), storedBase);
+       source.start = source.end = logicalEnd;
+       source.lineBase = breaks;
+-      function accept(piece) {
++      async function accept(piece) {
++        checkActive();
+         // A leading LF paired with the previous file's CR is still a local line break.
+         if (source.end === source.start && afterCR && piece[0] === 10) source.lineBase--;
+         source.end = logicalEnd += piece.length;
+-        if (!collect(reader.push(piece))) return false;
++        if (!await collect(reader.push(piece))) return false;
++        checkActive();
+         // Save the global line origin for the next source.
+         if (i < sources.length - 1) {
+           for (let j = 0; j < piece.length; j++) {
+@@ -458,28 +507,34 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+       if (gzip) {
+         // The probe may already have read several stored slices before sorting.
+         for (const piece of probe) {
+-          if (!accept(piece)) return;
++          if (!await accept(piece)) return;
++          checkActive();
+           parts.push(new Blob([piece]));
+         }
+         probe.length = 0;
+         report(gzip.storedRead);
+         for (let piece; (piece = await gzip.take());) {
+-          if (!accept(piece)) return;
++          if (!await accept(piece)) return;
++          checkActive();
+           parts.push(new Blob([piece]));
+           report(gzip.storedRead);
+         }
++        checkActive();
+         source.blob = new Blob(parts);
+       } else {
+         const data = blob ?? file;
+         for (let start = 0; start < data.size; start += PIECE_BYTES) {
+           const end = Math.min(data.size, start + PIECE_BYTES);
+-          if (!accept(await readBytes(data, start, end))) return;
++          if (!await accept(await read(data, start, end))) return;
++          checkActive();
+           if (!blob) report(end);
+         }
+       }
+       storedBase += file.size;
+     }
+-    if (!collect(reader.end())) return;
++    checkActive();
++    if (!await collect(reader.end())) return;
++    checkActive();
+     const messages = count();
+     progress(set, reading(sources.at(-1).file), messages);
+     const result = analyseRecords(records, errors, {}, step => progress(set, step, messages));
+@@ -504,7 +559,7 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+       for (let offset = start; offset < end; offset += PIECE_BYTES) {
+         if (stopped()) return;
+         const next = Math.min(end, offset + PIECE_BYTES);
+-        const bytes = await readBytes(blob ?? file, offset - start, next - start);
++        const bytes = await read(blob ?? file, offset - start, next - start);
+         if (stopped()) return;
+         while (index < records.length && records[index].offset < next) {
+           const { number, offset: from, length } = records[index];
+@@ -533,13 +588,13 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+   async function presentFile(request) {
+     const { message, batch, query } = request;
+     const { result, set } = current;
+-    const superseded = () => batch.coalescing && batch.latest !== request;
++    const superseded = () => closed || (batch.coalescing && batch.latest !== request);
+     if (superseded()) return;
+     if (query) batch.coalescing = true;
+     if (!query) delete set.search;
+     else if (!sameQuery(query, set.search?.query)) {
+       delete set.search;
+-      const stopped = () => superseded() && !sameQuery(query, batch.latest.query);
++      const stopped = () => closed || (superseded() && !sameQuery(query, batch.latest.query));
+       if (stopped()) return;
+       const numbers = await search(set, result.messages, query, stopped);
+       if (numbers === undefined || stopped()) return;
+@@ -550,7 +605,7 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+       undefined, set.search?.numbers);
+     const details = new Map();
+     for (const { number, offset, length } of page.records) {
+-      const bytes = await readRecord(set.sources, offset, length);
++      const bytes = await readRecord(set.sources, offset, length, read);
+       if (superseded()) return;
+       details.set(number, readRecordCard(bytes));
+     }
+@@ -588,10 +643,12 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+       viewBatch.latest = request;
+     } else viewBatch = undefined;
+     queue = queue.then(async () => {
++      if (closed) return;
+       try {
+         setLanguage(openLanguage);
+         await work(message, request);
+       } catch (error) {
++        if (closed) return;
+         if (request?.batch.coalescing && request.batch.latest !== request) return;
+         const tagged = request?.query || request?.batch.coalescing;
+         setLanguage(openLanguage);
+@@ -607,5 +664,11 @@ export function createFileWork(post, { now = () => performance.now(), limits = F
+     return queue;
+   }
+ 
+-  return { handle };
++  function stop() {
++    closed = true;
++    current = null;
++    viewBatch = undefined;
++    return queue;
++  }
++  return { handle, stop };
+ }
+diff --git a/src/main.js b/src/main.js
+index 31b8ae2..46f7ae8 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -86,6 +86,7 @@ let generation = 0;
+ // File work runs in post order. Keep retired requests until their replies arrive
+ // so an untagged failure can still be attributed to the right file.
+ const pending = [];
++let closeTimer;
+ const isBusy = () => phase === 'reading' || phase === 'rules';
+ const handlers = {
+   showOrderTools(hasOrders) {
+@@ -333,7 +334,13 @@ function moveFile(index, other) {
+   showProgress();
+   send({ type: 'order', order });
+ }
++function clearCloseWait() {
++  if (closeTimer === undefined) return;
++  clearTimeout(closeTimer);
++  closeTimer = undefined;
++}
+ function endWorker() {
++  clearCloseWait();
+   const previous = worker;
+   worker = undefined;
+   pending.length = 0;
+@@ -351,6 +358,11 @@ function send(message) {
+   }
+ }
+ function onAnswer(answer) {
++  if (answer.type === 'closed') {
++    clearCloseWait();
++    return;
++  }
++  if (closeTimer !== undefined) return;
+   // View replies are correlated by ID. An absent earlier view reply was
+   // superseded; lifecycle replies still belong to the FIFO head.
+   const tagged = answer.type === 'presented' || (answer.type === 'failed' && answer.id !== undefined);
+@@ -425,6 +437,10 @@ function startWorker() {
+   });
+   current.addEventListener('error', () => {
+     if (current !== worker) return;
++    if (closeTimer !== undefined) {
++      replaceWorker();
++      return;
++    }
+     endWorker();
+     emptyPage();
+     note(t('main.unexpected'));
+@@ -438,10 +454,14 @@ function startIdleWorker() {
+     // Pasting still works; opening a file will retry and report any failure.
+   }
+ }
++function replaceWorker() {
++  endWorker();
++  startIdleWorker();
++}
+ function openFiles(files) {
+   if (!files?.length) return;
+   const selected = Array.from(files);
+-  if (isBusy()) endWorker();
++  if (isBusy() || closeTimer !== undefined) endWorker();
+   emptyPage();
+   openedFiles = selected;
+   phase = 'reading';
+@@ -465,9 +485,23 @@ document.querySelector('#open-button').addEventListener('click', () => chooser.c
+ chooser.addEventListener('change', () => openFiles(chooser.files));
+ retryButton.addEventListener('click', () => openFiles(retryFiles));
+ function discardFile() {
+-  endWorker();
+   emptyPage();
+-  startIdleWorker();
++  pending.length = 0;
++  const current = worker;
++  if (!current) {
++    replaceWorker();
++    return;
++  }
++  // Arm before posting: the acknowledgement may arrive immediately.
++  const timer = setTimeout(() => {
++    if (current === worker && closeTimer === timer) replaceWorker();
++  }, 1_000);
++  closeTimer = timer;
++  try {
++    current.postMessage({ type: 'close' });
++  } catch {
++    if (current === worker) replaceWorker();
++  }
+ }
+ cancelButton.addEventListener('click', () => {
+   if (isBusy()) discardFile();
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index 452665f..4f4ba4c 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -21,9 +21,11 @@ afterEach(() => {
+   for (const [type, listener] of listeners ?? []) document.removeEventListener(type, listener);
+   vi.restoreAllMocks();
+   vi.unstubAllGlobals();
++  vi.useRealTimers();
+ });
+ 
+ async function start(real = false) {
++  if (real) vi.useRealTimers(); else vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+   workers.length = 0;
+   vi.resetModules();
+   document.documentElement.className = '';
+@@ -354,7 +356,7 @@ test('test_filepage_cancel_during_read_or_rules_ends_worker_and_allows_restart',
+     }
+     busy();
+     press('#cancel-button');
+-    expect(worker.terminate).toHaveBeenCalledOnce();
++    expect(worker.posts.at(-1)).toEqual({ type: 'close' });
+     emptyPage();
+     worker.emit({ type: 'ready', file: 'stale', bytes: 1, messages: 1 });
+     worker.error('stale');
+@@ -484,7 +486,7 @@ test('test_filepage_close_with_pending_page_keeps_worker_for_reopen', async () =
+   const pending = worker.posts.at(-1);
+   press('#close-button');
+   emptyPage();
+-  expect(worker.terminate).toHaveBeenCalledOnce();
++  expect(worker.posts.at(-1)).toEqual({ type: 'close' });
+   const next = file('second.log');
+   const reopened = choose(next);
+   expect(reopened).not.toBe(worker);
+@@ -652,7 +654,7 @@ test('test_filepage_cancel_during_reorder_empties_page', async () => {
+   const request = ready(worker, { files: threeFiles.slice(0, 2) });
+   press('#files li:first-child button');
+   press('#cancel-button');
+-  expect(worker.terminate).toHaveBeenCalledOnce();
++  expect(worker.posts.at(-1)).toEqual({ type: 'close' });
+   answer(worker, request);
+   worker.emit({ type: 'ready', file: 'stale', bytes: 1, messages: 0 });
+   emptyPage();
+diff --git a/test/fxl85-worker-lifecycle.test.js b/test/fxl85-worker-lifecycle.test.js
+index 5a849ff..2003460 100644
+--- a/test/fxl85-worker-lifecycle.test.js
++++ b/test/fxl85-worker-lifecycle.test.js
+@@ -16,6 +16,7 @@ let unavailable;
+ 
+ async function boot({ fails = false } = {}) {
+   vi.resetModules();
++  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+   workers.length = events.length = 0;
+   unavailable = fails;
+   document.documentElement.innerHTML = new DOMParser().parseFromString(html, 'text/html').documentElement.innerHTML;
+@@ -58,6 +59,7 @@ async function boot({ fails = false } = {}) {
+ afterEach(() => {
+   for (const [target, type, listener] of listeners.splice(0)) target.removeEventListener(type, listener);
+   vi.unstubAllGlobals();
++  vi.useRealTimers();
+ });
+ 
+ function select(file) {
+@@ -147,18 +149,19 @@ test('test_worker_ready_file_language_change_reuses_worker', async () => {
+   expect(worker.posts.filter(post => post.type === 'open')).toEqual([open(selected), open(selected, 'es'), open(selected)]);
+ });
+ 
+-test('test_worker_close_file_replaces_worker_immediately', async () => {
++test('test_worker_close_file_asks_worker_to_close_and_next_file_replaces_it', async () => {
+   await boot();
+   const old = select(file());
+   await answerView(old, answerOpen(old), log('FILE TO CLOSE'));
+   expect(card()?.textContent).toContain('FILE TO CLOSE');
+   get('#close-button').click();
+-  const next = expectReplacement(old);
+-  expect(next.posts).toEqual([]);
++  expect(old.posts.at(-1)).toEqual({ type: 'close' });
++  expect(events).toEqual(['construct']);
+   expect(card()).toBeNull();
+   expect(get('#file-line').hidden).toBe(true);
+   const selected = file('next.log');
+-  expect(select(selected)).toBe(next);
++  const next = select(selected);
++  expect(expectReplacement(old)).toBe(next);
+   expect(next.posts).toEqual([open(selected)]);
+   const before = get('main').innerHTML;
+   old.emit(ready);
+@@ -166,19 +169,19 @@ test('test_worker_close_file_replaces_worker_immediately', async () => {
+   expect(next.posts).toEqual([open(selected)]);
+ });
+ 
+-test('test_worker_cancel_during_read_replaces_worker_immediately', async () => {
++test('test_worker_cancel_during_read_asks_worker_to_close_and_next_file_replaces_it', async () => {
+   await boot();
+   const old = select(file());
+   expect(get('#progress').hidden).toBe(false);
+   get('#cancel-button').click();
+-  const next = expectReplacement(old);
+-  expect(next.posts).toEqual([]);
++  expect(old.posts.at(-1)).toEqual({ type: 'close' });
++  expect(events).toEqual(['construct']);
+   old.emit(ready);
+   expect(get('#progress').hidden).toBe(true);
+   expect(get('#file-line').hidden).toBe(true);
+   expect(get('#paste').disabled).toBe(false);
+   expect(card()).toBeNull();
+-  expect(next.posts).toEqual([]);
++  expect(select(file('next.log'))).toBe(expectReplacement(old));
+ });
+ 
+ test('test_worker_file_chosen_during_read_reaches_replacement', async () => {
+diff --git a/test/fxl88-filework-close.test.js b/test/fxl88-filework-close.test.js
+new file mode 100644
+index 0000000..8a156d9
+--- /dev/null
++++ b/test/fxl88-filework-close.test.js
+@@ -0,0 +1,196 @@
++import { afterEach, expect, test, vi } from 'vitest';
++import { createFileWork } from '../src/filework.js';
++import { buildMessage } from './helpers/fix.js';
++
++const piece = 4_194_304;
++const close = { type: 'close' };
++const closed = { type: 'closed' };
++const notReady = { type: 'failed', text: 'No file is ready.' };
++const frame = buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1], [58, 'marker']]) + '\n';
++const file = (name = 'small.log', count = 1) => ranges(name, Buffer.from(frame.repeat(count)));
++function large(size) {
++  const data = Buffer.alloc(size, 10);
++  data.write(frame);
++  return ranges('large.log', data);
++}
++function ranges(name, bytes) {
++  const reads = [];
++  const file = { name, size: bytes.length, reads, slice(start, end) {
++    reads.push([start, end]);
++    return { async arrayBuffer() {
++      await file.beforeRead?.(reads.length);
++      return Uint8Array.from(bytes.subarray(start, end)).buffer;
++    } };
++  } };
++  return file;
++}
++function hold(file, at) {
++  let entered, release;
++  const started = new Promise(resolve => { entered = resolve; });
++  const gate = new Promise(resolve => { release = resolve; });
++  file.beforeRead = count => {
++    if (count === at) { entered(); return gate; }
++  };
++  return { started, release };
++}
++function setup(options = {}) {
++  const answers = [];
++  const { handle } = createFileWork(answer => answers.push(answer), { now: () => 0, ...options });
++  return { answers, handle, open: file => handle({ type: 'open', files: [file] }) };
++}
++const answersOf = (work, type) => work.answers.filter(answer => answer.type === type);
++const types = work => work.answers.map(answer => answer.type);
++const turn = callback => new Promise(resolve => setTimeout(() => resolve(callback()), 0));
++afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
++
++test('test_filework_close_after_ready_clears_file_synchronously', async () => {
++  const work = setup();
++  await work.open(file());
++  const before = work.answers.length;
++  const drain = work.handle(close);
++  expect(work.answers.slice(before)).toEqual([closed]);
++  await drain;
++  for (const type of ['view', 'rules', 'order']) {
++    await work.handle({ type });
++    expect(work.answers.at(-1)).toEqual(notReady);
++  }
++});
++
++test('test_filework_two_idle_closes_acknowledge_each', async () => {
++  const work = setup();
++  const drains = [work.handle(close), work.handle(close)];
++  expect(work.answers).toEqual([closed, closed]);
++  await Promise.all(drains);
++  await work.open(file());
++  expect(work.answers.at(-1)).toMatchObject({ type: 'ready', file: 'small.log' });
++});
++
++test('test_filework_close_during_second_piece_stops_range_reads', async () => {
++  let time = 0;
++  const work = setup({ now: () => time += 100, turn: Infinity });
++  const old = large(3 * piece + 17);
++  const gate = hold(old, 3);
++  const opening = work.open(old);
++  await gate.started;
++  const drain = work.handle(close);
++  gate.release();
++  await Promise.all([drain, opening]);
++  expect(types(work)).toEqual(['progress', 'progress', 'closed']);
++  expect(old.reads).toEqual([[0, 65_536], [0, piece], [piece, 2 * piece]]);
++  await work.open(file());
++  expect(answersOf(work, 'ready').map(answer => answer.file)).toEqual(['small.log']);
++});
++
++test('test_filework_close_during_fixed_clock_read_silences_old_work', async () => {
++  const work = setup({ turn: Infinity });
++  const old = large(piece + 17);
++  const gate = hold(old, 2);
++  const opening = work.open(old);
++  await gate.started;
++  const drain = work.handle(close);
++  gate.release();
++  await Promise.all([drain, opening]);
++  expect(types(work)).toEqual(['progress', 'closed']);
++  expect(answersOf(work, 'progress').map(answer => answer.step)).toEqual(['Reading']);
++});
++
++test('test_filework_close_before_queued_open_skips_first_file', async () => {
++  const work = setup();
++  const first = file('first.log');
++  const second = file('second.log', 2);
++  await Promise.all([work.open(first), work.handle(close), work.open(second)]);
++  expect(work.answers[0]).toEqual(closed);
++  expect(first.reads).toEqual([]);
++  expect(answersOf(work, 'ready').map(answer => answer.file)).toEqual(['second.log']);
++  expect(new Set(answersOf(work, 'progress').map(answer => answer.bytesTotal))).toEqual(new Set([second.size]));
++});
++
++test('test_filework_close_with_held_first_piece_defers_next_open', async () => {
++  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
++  const work = setup({ turn: Infinity });
++  const old = large(3 * piece + 17);
++  const gate = hold(old, 2);
++  const opening = work.open(old);
++  await gate.started;
++  setTimeout(gate.release, 20);
++  let drained = false;
++  const drain = work.handle(close).then(() => { drained = true; });
++  const next = file();
++  const reopening = work.open(next);
++  await vi.advanceTimersByTimeAsync(19);
++  expect(next.reads).toEqual([]);
++  expect(drained).toBe(false);
++  const before = work.answers.slice();
++  await vi.advanceTimersByTimeAsync(1);
++  await Promise.all([opening, drain, reopening]);
++  expect(before).toEqual([{ type: 'progress', step: 'Reading', bytesRead: 0, bytesTotal: old.size, messages: 0 }, closed]);
++  expect(old.reads).toEqual([[0, 65_536], [0, piece]]);
++  expect(answersOf(work, 'ready').map(answer => answer.file)).toEqual([next.name]);
++  expect(work.answers.slice(2).every(answer => answer.type !== 'progress' || answer.bytesTotal === next.size)).toBe(true);
++});
++
++test('test_filework_close_during_search_suppresses_result_and_resets_language', async () => {
++  const work = setup();
++  const old = file();
++  await work.open(old);
++  const gate = hold(old, old.reads.length + 1);
++  const searching = work.handle({ type: 'view', view: { search: 'marker' }, id: 5 });
++  await gate.started;
++  const drain = work.handle(close);
++  gate.release();
++  await Promise.all([drain, searching]);
++  expect(work.answers.at(-1)).toEqual(closed);
++  expect(answersOf(work, 'presented')).toEqual([]);
++  expect(answersOf(work, 'failed')).toEqual([]);
++  await work.handle({ type: 'cancel' });
++  expect(work.answers.at(-1)).toEqual({ type: 'failed', text: 'Unknown message type: cancel' });
++  await work.handle({ type: 'open', files: [], language: 'es' });
++  expect(work.answers.at(-1)).toEqual({ type: 'failed', text: 'Abra al menos un archivo.' });
++  await work.handle(close);
++  await work.handle({ type: 'view' });
++  expect(work.answers.at(-1)).toEqual(notReady);
++});
++
++test('test_filework_turn_zero_yields_during_one_piece_read', async () => {
++  const work = setup({ turn: 0 });
++  const opening = work.open(file('many.log', 1024));
++  const seen = await turn(() => work.answers.at(-1)?.type);
++  await opening;
++  expect(seen).toBe('progress');
++  expect(work.answers.at(-1)).toMatchObject({ type: 'ready', messages: 1024 });
++});
++
++test('test_filework_close_at_turn_cancels_further_timers', async () => {
++  const work = setup({ turn: 0 });
++  const timers = vi.spyOn(globalThis, 'setTimeout');
++  const opening = work.open(file('many.log', 4096));
++  let scheduled;
++  await turn(() => {
++    scheduled = timers.mock.calls.length;
++    return work.handle(close);
++  });
++  await opening;
++  expect(types(work)).toEqual(['progress', 'closed']);
++  expect(timers.mock.calls.length).toBe(scheduled);
++  await work.open(file('next.log', 600));
++  expect(answersOf(work, 'ready')).toEqual([expect.objectContaining({ file: 'next.log', messages: 600 })]);
++});
++
++test('test_filework_turn_settings_preserve_answers_and_skip_unneeded_timers', async () => {
++  const timers = vi.spyOn(globalThis, 'setTimeout');
++  await setup({ turn: Infinity }).open(file('many.log', 1024));
++  await setup().open(file('small.log', 300));
++  expect(timers).not.toHaveBeenCalled();
++  const input = file('same.log', 2000);
++  const run = async turn => {
++    const work = setup({ turn });
++    await work.open(input);
++    await work.handle({ type: 'view', view: { page: 1 }, id: 5 });
++    expect(work.answers.at(-1)?.type).toBe('presented');
++    return work.answers;
++  };
++  const yielding = await run(0);
++  expect(timers).toHaveBeenCalledTimes(7);
++  expect(yielding).toEqual(await run(Infinity));
++  expect(timers).toHaveBeenCalledTimes(7);
++});
+diff --git a/test/fxl88-page-close.test.js b/test/fxl88-page-close.test.js
+new file mode 100644
+index 0000000..d67c917
+--- /dev/null
++++ b/test/fxl88-page-close.test.js
+@@ -0,0 +1,351 @@
++// @vitest-environment jsdom
++import { File } from 'node:buffer';
++import { readFileSync } from 'node:fs';
++import { afterEach, expect, test, vi } from 'vitest';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++const get = id => document.getElementById(id);
++const file = name => new File([buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1], [58, name]])], name);
++const open = (file, language) => ({ type: 'open', files: [file], ...(language && { language }) });
++const close = { type: 'close' };
++const closed = { type: 'closed' };
++const unexpected = 'FIX Lens could not read the log because of an unexpected error.';
++const workers = [];
++const listeners = [];
++let unavailable;
++
++function cleanup() {
++  for (const [target, type, listener] of listeners.splice(0)) target.removeEventListener(type, listener);
++  vi.unstubAllGlobals();
++  vi.useRealTimers();
++}
++afterEach(cleanup);
++async function boot({ real = false, language = 'en' } = {}) {
++  cleanup();
++  vi.resetModules();
++  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
++  workers.length = 0;
++  unavailable = false;
++  history.replaceState(null, '', `/#lang=${language}`);
++  document.documentElement.innerHTML = new DOMParser().parseFromString(html, 'text/html').documentElement.innerHTML;
++  const create = real ? (await import('../src/filework.js')).createFileWork : null;
++  vi.stubGlobal('Worker', class extends EventTarget {
++    posts = [];
++    jobs = [];
++    terminate = vi.fn();
++    constructor(url, options) {
++      super();
++      if (unavailable) throw new Error('module workers unavailable');
++      expect(workers.every(worker => worker.terminate.mock.calls.length === 1)).toBe(true);
++      Object.assign(this, { url, options });
++      this.work = create?.(data => this.emit(data));
++      workers.push(this);
++    }
++    postMessage(data) {
++      this.posts.push(data);
++      if (this.failClose && data.type === 'close') throw new Error('close post failed');
++      if (this.work) this.jobs.push(this.work.handle(data));
++    }
++    emit(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
++    error() { this.dispatchEvent(new Event('error')); }
++    async flush() { while (this.jobs.length) await this.jobs.shift(); }
++  });
++  const spies = [window, document].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  try { await import('../src/main.js'); }
++  finally { spies.forEach(spy => spy.mockRestore()); }
++  return workers[0];
++}
++function choose(selected) {
++  const input = get('file-input');
++  Object.defineProperty(input, 'files', { configurable: true, value: [selected] });
++  input.dispatchEvent(new Event('change', { bubbles: true }));
++  delete input.files;
++  return workers.at(-1);
++}
++function spanish() {
++  const oldURL = location.href;
++  history.replaceState(null, '', '/#lang=es');
++  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
++  expect(document.documentElement.lang).toBe('es');
++  return workers.at(-1);
++}
++const cancel = () => get('cancel-button').click();
++const timers = count => expect(vi.getTimerCount()).toBe(count);
++const advance = ms => vi.advanceTimersByTime(ms);
++const ready = file => ({ type: 'ready', file: file.name, bytes: file.size, messages: 1 });
++const progress = { type: 'progress', step: 'Reading', bytesRead: 123, bytesTotal: 456, messages: 7 };
++function show(worker, file) {
++  worker.emit(ready(file));
++  expect(get('file-label').textContent).toContain(file.name);
++  expect(get('close-button').hidden).toBe(false);
++  expect(get('progress').hidden).toBe(true);
++  expect(worker.posts.at(-1)?.type).toBe('view');
++}
++function showProgress(worker) {
++  worker.emit(progress);
++  expect(get('progress').hidden).toBe(false);
++  expect(get('progress-text').textContent).toContain('123');
++}
++function cancelled() {
++  const first = file('first.log');
++  const worker = choose(first);
++  cancel();
++  expect(worker.posts).toEqual([open(first), close]);
++  expect(worker.terminate).not.toHaveBeenCalled();
++  timers(1);
++  return worker;
++}
++function replaced(old) {
++  expect(old.terminate).toHaveBeenCalledOnce();
++  expect(workers).toHaveLength(2);
++  expect(workers[1].terminate).not.toHaveBeenCalled();
++  timers(0);
++  return workers[1];
++}
++function quiet() { expect(get('file-note').hidden).toBe(true); }
++function failed() {
++  expect(get('file-note').hidden).toBe(false);
++  expect(get('file-note').textContent).toBe(unexpected);
++}
++
++test('test_page_cancel_and_close_send_close_without_replacement', async () => {
++  const worker = await boot();
++  expect(cancelled()).toBe(worker);
++  expect(workers).toEqual([worker]);
++  expect(get('file-line').hidden).toBe(true);
++  expect(get('progress').hidden).toBe(true);
++  expect(get('paste').disabled).toBe(false);
++  worker.emit(closed);
++  const next = file('shown.log');
++  choose(next);
++  show(worker, next);
++  get('close-button').click();
++  expect(worker.posts.at(-1)).toEqual(close);
++  expect(worker.terminate).not.toHaveBeenCalled();
++  expect(workers).toEqual([worker]);
++  timers(1);
++});
++
++test('test_page_file_open_routes_by_worker_state_without_waiting', async () => {
++  for (const shown of [false, true]) {
++    for (const translate of [false, true]) {
++      const old = await boot();
++      const first = file('first.log');
++      const next = translate ? first : file('next.log');
++      choose(first);
++      if (shown) show(old, first);
++      const current = translate ? spanish() : choose(next);
++      const expected = open(next, translate ? 'es' : undefined);
++      if (shown) {
++        expect(current).toBe(old);
++        expect(old.posts).toEqual([open(first), expect.objectContaining({ type: 'view' }), expected]);
++        expect(old.terminate).not.toHaveBeenCalled();
++        expect(workers).toEqual([old]);
++      } else {
++        expect(current).toBe(replaced(old));
++        expect(old.posts).toEqual([open(first)]);
++        expect(current.posts).toEqual([expected]);
++      }
++      timers(0);
++    }
++  }
++  for (const delay of [0, 400]) {
++    await boot();
++    const old = cancelled();
++    advance(delay);
++    const next = file('next.log');
++    const current = choose(next);
++    expect(current).toBe(replaced(old));
++    expect(old.posts.at(-1)).toEqual(close);
++    expect(current.posts).toEqual([open(next)]);
++    expect(current.posts[0].files[0]).toBe(next);
++    expect(get('progress').hidden).toBe(false);
++    advance(60_000);
++    expect(current).toBe(replaced(old));
++    const before = document.querySelector('main').innerHTML;
++    old.emit(closed);
++    old.emit(ready(file('stale.log')));
++    old.error();
++    expect(document.querySelector('main').innerHTML).toBe(before);
++    expect(current.posts).toEqual([open(next)]);
++    showProgress(current);
++    show(current, next);
++  }
++  const old = await boot({ language: 'es' });
++  const first = file('first.log');
++  choose(first);
++  expect(old.posts).toEqual([open(first, 'es')]);
++  cancel();
++  const next = file('next.log');
++  expect(choose(next)).toBe(replaced(old));
++  expect(old.posts.at(-1)).toEqual(close);
++  expect(workers[1].posts).toEqual([open(next, 'es')]);
++});
++
++test('test_page_cancel_with_ack_at_999ms_reuses_worker', async () => {
++  await boot();
++  const worker = cancelled();
++  advance(999);
++  worker.emit(closed);
++  timers(0);
++  advance(60_000);
++  expect(workers).toEqual([worker]);
++  expect(worker.terminate).not.toHaveBeenCalled();
++  const next = file('next.log');
++  expect(choose(next)).toBe(worker);
++  expect(worker.posts.slice(-2)).toEqual([close, open(next)]);
++  showProgress(worker);
++  show(worker, next);
++});
++
++test('test_page_cancel_without_ack_replaces_worker_at_deadline', async () => {
++  await boot();
++  const old = cancelled();
++  advance(999);
++  expect(workers).toEqual([old]);
++  expect(old.terminate).not.toHaveBeenCalled();
++  advance(1);
++  const next = replaced(old);
++  expect(next.url.pathname).toMatch(/\/src\/worker\.js$/);
++  expect(next.options).toEqual({ type: 'module' });
++  expect(next.posts).toEqual([]);
++  quiet();
++  advance(60_000);
++  expect(replaced(old)).toBe(next);
++  const selected = file('next.log');
++  expect(choose(selected)).toBe(next);
++  expect(next.posts).toEqual([open(selected)]);
++});
++
++test('test_page_cancel_while_waiting_ignores_non_ack_replies', async () => {
++  await boot();
++  const worker = cancelled();
++  const before = document.querySelector('main').innerHTML;
++  const posts = worker.posts.slice();
++  for (const answer of [progress, ready(file('stale.log')), { type: 'failed', text: 'stale' },
++    { type: 'refused', reason: 'stale' }, { type: 'presented', id: 1, presented: {} }]) {
++    worker.emit(answer);
++    expect(document.querySelector('main').innerHTML).toBe(before);
++    expect(worker.posts).toEqual(posts);
++    timers(1);
++  }
++  expect(get('close-button').hidden).toBe(true);
++  quiet();
++});
++
++test('test_page_second_cancel_uses_only_its_own_deadline', async () => {
++  await boot();
++  const first = cancelled();
++  advance(600);
++  const second = choose(file('second.log'));
++  expect(second).toBe(replaced(first));
++  cancel();
++  expect(second.posts.at(-1)).toEqual(close);
++  timers(1);
++  advance(999);
++  expect(second.terminate).not.toHaveBeenCalled();
++  advance(1);
++  expect(second.terminate).toHaveBeenCalledOnce();
++  expect(workers).toHaveLength(3);
++  timers(0);
++});
++
++test('test_page_unsolicited_closed_preserves_active_read', async () => {
++  const worker = await boot();
++  const first = file('first.log');
++  choose(first);
++  const before = document.querySelector('main').innerHTML;
++  worker.emit(closed);
++  expect(document.querySelector('main').innerHTML).toBe(before);
++  expect(get('progress').hidden).toBe(false);
++  show(worker, first);
++  timers(0);
++  // Contrast an unsolicited acknowledgement with one that cancels a real wait.
++  get('close-button').click();
++  timers(1);
++  worker.emit(closed);
++  timers(0);
++  expect(workers).toEqual([worker]);
++});
++
++test('test_page_worker_error_while_closing_replaces_silently', async () => {
++  await boot();
++  const old = cancelled();
++  old.error();
++  const next = replaced(old);
++  expect(next.posts).toEqual([]);
++  quiet();
++  next.error();
++  expect(next.terminate).toHaveBeenCalledOnce();
++  expect(workers).toHaveLength(2);
++  timers(0);
++  failed();
++});
++
++test('test_page_close_post_throw_replaces_worker_without_wait', async () => {
++  const old = await boot();
++  old.failClose = true;
++  choose(file('first.log'));
++  cancel();
++  expect(old.posts.at(-1)).toEqual(close);
++  expect(replaced(old).posts).toEqual([]);
++  quiet();
++});
++
++test('test_page_timeout_replacement_constructor_throw_retries_on_open', async () => {
++  await boot();
++  const old = cancelled();
++  unavailable = true;
++  advance(1000);
++  expect(old.terminate).toHaveBeenCalledOnce();
++  expect(workers).toEqual([old]);
++  timers(0);
++  quiet();
++  unavailable = false;
++  const next = file('next.log');
++  expect(choose(next)).toBe(replaced(old));
++  expect(workers[1].posts).toEqual([open(next)]);
++});
++
++test('test_page_pending_close_open_constructor_throw_shows_error', async () => {
++  await boot();
++  const old = cancelled();
++  unavailable = true;
++  choose(file('next.log'));
++  expect(old.terminate).toHaveBeenCalledOnce();
++  expect(workers).toEqual([old]);
++  expect(get('file-line').hidden).toBe(true);
++  timers(0);
++  failed();
++});
++
++test('test_page_real_filework_acknowledges_two_closes_and_keeps_worker', async () => {
++  const worker = await boot({ real: true });
++  async function shown(name) {
++    expect(choose(file(name))).toBe(worker);
++    await worker.flush();
++    expect(document.querySelector('#decode .card')?.textContent).toContain(name);
++  }
++  await shown('first.log');
++  get('close-button').click();
++  timers(0);
++  expect(document.querySelector('#decode .card')).toBeNull();
++  await shown('second.log');
++  choose(file('third.log'));
++  cancel();
++  expect(document.querySelector('#decode .card')).toBeNull();
++  timers(0);
++  await shown('fourth.log');
++  expect(worker.posts.filter(message => message.type === 'close')).toEqual([close, close]);
++  timers(0);
++  advance(60_000);
++  expect(workers).toEqual([worker]);
++  expect(worker.terminate).not.toHaveBeenCalled();
++});
+diff --git a/test/page-i18n.test.js b/test/page-i18n.test.js
+index 565a235..183bc89 100644
+--- a/test/page-i18n.test.js
++++ b/test/page-i18n.test.js
+@@ -44,11 +44,13 @@ function cleanup() {
+   listeners = [];
+   vi.restoreAllMocks();
+   vi.unstubAllGlobals();
++  vi.useRealTimers();
+ }
+ afterEach(cleanup);
+ 
+ async function boot(hash, languages = ['en-US']) {
+   cleanup();
++  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+   workers.length = 0;
+   vi.resetModules();
+   document.documentElement.lang = 'en';
+@@ -268,7 +270,7 @@ test('test_page_i18n_changing_language_restarts_files_during_reading', async ()
+   const posts = workers[1].posts.length;
+   changeHash('#lang=en');
+   expectLanguage('en');
+-  expect(workers.map(worker => worker.posts.length)).toEqual([1, posts, 0]);
++  expect(workers.map(worker => worker.posts.length)).toEqual([1, posts]);
+   expect(workers[1].posts).toHaveLength(posts);
+   expect(get('#summary').children).toHaveLength(0);
+   expect(get('#decode').children).toHaveLength(1);
+-- 
+2.43.0
+
