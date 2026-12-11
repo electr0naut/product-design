@@ -179,8 +179,11 @@ test("Close file ends the worker: the next file goes to a new one", async () => 
   w.answer({ type: "presented", id: asked.id, presented: present(result, asked.view) });
   press("#close-button");
   emptyPage();
-  expect(w.terminated).toBe(true);
+  // since FXL-88 the worker is asked to close; a file opened before it answers ends it
+  expect(w.posted.at(-1)).toEqual({ type: "close" });
+  expect(w.terminated).toBe(false);
   choose(fileOf(SMALL, "next.log"));
+  expect(w.terminated).toBe(true);
   expect(workers.length).toBe(2);
   expect(last().posted.at(-1).type).toBe("open");
   expect(last().posted.at(-1).files[0].name).toBe("next.log");
@@ -230,8 +233,10 @@ test("Cancel, a file opened during reading and a worker that breaks still end it
   choose(fileOf(ORDERS, "one.log"));
   const first = last();
   press("#cancel-button");
-  expect(first.terminated).toBe(true);
+  expect(first.posted.at(-1)).toEqual({ type: "close" });
+  expect(first.terminated).toBe(false);
   choose(fileOf(ORDERS, "two.log"));
+  expect(first.terminated).toBe(true);
   const second = last();
   choose(fileOf(SMALL, "three.log"));
   expect(second.terminated).toBe(true);

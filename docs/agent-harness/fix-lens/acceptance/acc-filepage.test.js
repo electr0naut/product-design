@@ -506,7 +506,9 @@ test("Cancel while reading: the worker is ended and the page is empty again at o
   const first = last();
   first.answer({ type: "progress", step: "Reading", bytesRead: 10, bytesTotal: 100, messages: 3 });
   press("#cancel-button");
-  expect(first.terminated).toBe(true);
+  // since FXL-88 the worker is asked to close; the next file ends it
+  expect(first.posted.at(-1)).toEqual({ type: "close" });
+  expect(first.terminated).toBe(false);
   emptyPage();
   expect(shownEl("#file-note")).toBe(false);
   // the paste works again
@@ -514,6 +516,7 @@ test("Cancel while reading: the worker is ended and the page is empty again at o
   press("#decode-button");
   expect(all("#decode article.card").length).toBe(6);
   choose(fileOf(ORDERS, "two.log"));
+  expect(first.terminated).toBe(true);
   expect(workers.length).toBe(2);
   expect(last().terminated).toBe(false);
   expect(last().posted.map((m) => m.type)).toEqual(["open"]);
@@ -542,8 +545,12 @@ test("Cancel while a session rule is worked: the same", async () => {
   w.answer({ type: "progress", step: "Sessions", bytesRead: 1, bytesTotal: 1, messages: 750 });
   expect(shownEl("#cancel-button")).toBe(true);
   press("#cancel-button");
-  expect(w.terminated).toBe(true);
+  expect(w.posted.at(-1)).toEqual({ type: "close" });
+  expect(w.terminated).toBe(false);
   emptyPage();
+  w.answer({ type: "closed" });
+  expect(w.terminated).toBe(false);
+  expect(workers.length).toBe(1);
 });
 
 test("Close file: the page is empty again, what comes late for the closed file is not shown, the next file is read", async () => {

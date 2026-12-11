@@ -273,10 +273,13 @@ test("Cancel while the set is read again: the worker is ended and the page is em
   rows()[0].querySelector("button").click();
   expect(w.posted.at(-1).type).toBe("order");
   press("#cancel-button");
-  expect(w.terminated).toBe(true);
+  // since FXL-88 the worker is asked to close; the next file ends it
+  expect(w.posted.at(-1)).toEqual({ type: "close" });
+  expect(w.terminated).toBe(false);
   emptyPage();
   expect(shownEl("#files")).toBe(false);
   choose(fileOf(SMALL, "next.log"));
+  expect(w.terminated).toBe(true);
   expect(workers.length).toBe(2);
   expect(live().length).toBe(1);
 });

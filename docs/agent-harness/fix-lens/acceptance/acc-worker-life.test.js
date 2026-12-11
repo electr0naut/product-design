@@ -133,29 +133,31 @@ test("Close file ends the worker and a new one is started at once, so that the n
   const first = workers[0];
   ready(first);
   q("#close-button").click();
-  expect(first.terminated).toBe(true);
-  expect(workers).toHaveLength(2);
-  expect(live()).toEqual([workers[1]]);
-  expect(workers[1].posted).toEqual([]);
+  // since FXL-88 the worker is asked to close; one that answers is kept, and no worker is started
+  expect(first.posted.at(-1)).toEqual({ type: "close" });
+  expect(first.terminated).toBe(false);
+  expect(workers).toHaveLength(1);
+  first.answer({ type: "closed" });
+  expect(live()).toEqual([first]);
   expect(q("#file-line").hidden).toBe(true);
   expect(q("#decode article.card")).toBeNull();
   const next = fileOf("next.log");
   choose(next);
-  expect(workers).toHaveLength(2);
-  expect(workers[1].posted).toEqual([{ type: "open", files: [next] }]);
-  // what the ended worker still says is not drawn
-  first.answer({ type: "ready", file: "session.log", bytes: 100, messages: 3 });
-  expect(q("#close-button").hidden).toBe(true);
+  expect(workers).toHaveLength(1);
+  expect(first.terminated).toBe(false);
+  expect(first.posted.at(-1)).toEqual({ type: "open", files: [next] });
 });
 
 test("Cancel and a second file during a read end the worker as before, and start the next one at once", async () => {
   await boot();
   choose(fileOf());
   q("#cancel-button").click();
-  expect(workers[0].terminated).toBe(true);
-  expect(workers).toHaveLength(2);
-  expect(workers[1].posted).toEqual([]);
+  // since FXL-88 Cancel asks the worker to close; a file opened before it answers ends it at once
+  expect(workers[0].posted.at(-1)).toEqual({ type: "close" });
+  expect(workers[0].terminated).toBe(false);
+  expect(workers).toHaveLength(1);
   choose(fileOf("a.log"));
+  expect(workers[0].terminated).toBe(true);
   expect(workers).toHaveLength(2);
   const other = fileOf("b.log");
   choose(other);
