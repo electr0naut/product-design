@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-10T01:19:53+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-11T19:12:31+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- finished: FXL-86
+- decision applied D-20261211-1: refreshed the fix-lens copies from 38178c311848: design sha256 d8c1a719d75f, 85 hidden test files [commit 6f752b3602b0, 2026-12-11T18:11:02+00:00, signature: by a listed key]
+- decision applied D-20261211-2: loaded 1 ticket(s) from 38178c311848. FXL-87: triage t_068e67ea, gate t_1ca83c8d, triage waits on accept FXL-86 [commit 6f752b3602b0, 2026-12-11T18:11:02+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -112,6 +113,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
   - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
 - **FXL-85** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-86** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-87** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
@@ -123,7 +125,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 {'ticket': 'FXL-86', 'enabled': True, 'passed': 1184, 'total': 1184, 'regressions': [], 'trusted_main': '22449382540df7f00c7e3648bc2f837fa9eaa2ea'}
 
 ## Claude's usage windows
-- `seven_day`, resets 2026-12-11 19:00 +0100: 13 calls, $16.65 so far; last answer `allowed_warning` (isUsingOverage False, overageEnabled True, overageResetsAt 1798761600, overageStatus allowed, surpassedThreshold 0.75, utilization 0.91)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
