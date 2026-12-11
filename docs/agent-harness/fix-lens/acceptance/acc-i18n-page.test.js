@@ -396,7 +396,7 @@ describe("a pasted log", () => {
     expect(q("#decode").textContent).toContain("No se han encontrado mensajes FIX en el texto pegado.");
     expect(q("#timeline").textContent).toContain("No se han encontrado eventos en la cronología.");
     paste("x".repeat(10_485_761));
-    expect(q("main").textContent).toContain("El log tiene 10485761 bytes y 0 posibles mensajes; divídalo en partes más pequeñas.");
+    expect(q("main").textContent).toContain("El texto pegado tiene 10485761 bytes; el límite es de 10485760 bytes. Divídalo en partes más pequeñas.");
   });
 
   test("a change to English shows the same log in English, with the view as new and the textarea as it was", async () => {

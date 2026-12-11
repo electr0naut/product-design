@@ -85,11 +85,12 @@ describe("framing and limits", () => {
   test("a log that is too large is refused in the language set, with its two numbers", async () => {
     const big = "x".repeat(10_485_761);
     const { en, es } = await both(() => [checkLimits(big).warning, analyse(`${heartbeat}\n${big}`).limit]);
-    expect(en[0]).toBe("Log has 10485761 bytes and 0 message candidates; split the log into smaller chunks.");
-    expect(es[0]).toBe("El log tiene 10485761 bytes y 0 posibles mensajes; divídalo en partes más pequeñas.");
+    expect(en[0]).toBe("Pasted text has 10485761 bytes; the limit is 10485760 bytes. Split it into smaller parts.");
+    expect(es[0]).toBe("El texto pegado tiene 10485761 bytes; el límite es de 10485760 bytes. Divídalo en partes más pequeñas.");
     const bytes = 10_485_762 + enc.encode(heartbeat).length;
-    expect(en[1]).toEqual({ ok: false, bytes, messages: 1, warning: `Log has ${bytes} bytes and 1 message candidates; split the log into smaller chunks.` });
-    expect(es[1]).toEqual({ ok: false, bytes, messages: 1, warning: `El log tiene ${bytes} bytes y 1 posibles mensajes; divídalo en partes más pequeñas.` });
+    // since FXL-87 a text over the byte limit is refused for its bytes and is not split
+    expect(en[1]).toEqual({ ok: false, bytes, messages: null, warning: `Pasted text has ${bytes} bytes; the limit is 10485760 bytes. Split it into smaller parts.` });
+    expect(es[1]).toEqual({ ok: false, bytes, messages: null, warning: `El texto pegado tiene ${bytes} bytes; el límite es de 10485760 bytes. Divídalo en partes más pequeñas.` });
   });
 
   test("a file read in pieces that is too large is refused in the language set", async () => {

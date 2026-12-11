@@ -302,12 +302,12 @@ describe("what present gives", () => {
     expect(en).toEqual([
       ["Account", "SenderCompID", "SenderSubID", "TargetCompID", "TargetSubID"],
       ["Account", "Client", "Executor"],
-      { refused: true, warning: "Log has 10485761 bytes and 0 message candidates; split the log into smaller chunks." },
+      { refused: true, warning: "Pasted text has 10485761 bytes; the limit is 10485760 bytes. Split it into smaller parts." },
     ]);
     expect(es).toEqual([
       ["Account", "SenderCompID", "SenderSubID", "TargetCompID", "TargetSubID"],
       ["Account", "Cliente", "Ejecutor"],
-      { refused: true, warning: "El log tiene 10485761 bytes y 0 posibles mensajes; divídalo en partes más pequeñas." },
+      { refused: true, warning: "El texto pegado tiene 10485761 bytes; el límite es de 10485760 bytes. Divídalo en partes más pequeñas." },
     ]);
   });
 });
