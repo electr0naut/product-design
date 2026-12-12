@@ -223,3 +223,8 @@ For the report:
   49 minutes and 83 to 107 calls per ticket; FXL-89 was blocked about 4 hours on tests that pinned the
   catalogue's size and hashes, after which the reviewer added a check of each landed ticket's new tests
   against the next tickets' reference builds.
+- Hostile logs, second run (same 20,000 inputs, release after FXL-92): nothing ran, was injected, stored
+  or sent off the page's origin in either language. Slow case-runs fell from 97 to 20, all in the browser's
+  own paste box or in reading a 1 GiB file with progress shown; the long-value, missing-glyph and
+  many-fields freezes are gone (the worst, 19.7 s, now 151 ms). Details in `reviews/hostile-logs-local.md`
+  section 9.

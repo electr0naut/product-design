@@ -413,3 +413,38 @@ Everything is in `/tmp/claude-0/-home-user/d6d423f6-9234-5d1f-a6b3-753ec87bbba1/
 | `cache/` | pre-compressed bomb bodies (6.7 MB) |
 | `run-en.*`, `run-es.*` | console output and timing of the two runs |
 
+
+## 9. Second run, on the release after FXL-92 (2026-12-12)
+
+The same 20,000 inputs (seed 20261207, cases 1 to 10,000 in each language, none skipped) were run against
+the release rebuilt after FXL-87 to FXL-92 (39 files, `SHA256SUMS` checked before the run), with four pages
+in parallel instead of five. English took 810 s, Spanish 827 s.
+
+**Result.** No script ran, no element was injected, nothing was stored, no request left the page's own
+origin, no uncaught error, crash or CSP report: (a), (b), (d), (f) and (g) are zero in both languages, as in
+the first run. Slowness fell from 97 case-runs to 20 (11 English, 9 Spanish; 11 case numbers), and none of
+the 20 is in FIX Lens's own code:
+
+| Cause | Cases | What happens |
+|---|---|---|
+| B. The paste box itself | 3405, 1088, 5701, 9782, 9567 | The browser fills the paste box with 10-11 MB or 774,676 line feeds: 3.9-6.1 s before FIX Lens runs; FIX Lens then refuses the oversize text in 43-91 ms or shows the cards. 3405 (10,485,761 line feeds) still does not return within 20 s, as before. |
+| E. Reading a 1 GiB file takes over 20 s | 2061, 2551, 5477, 7087, 8389, 8998 | The worker reads the sparse file with progress shown (368-484 MB after 20 s); the tab answers throughout (104-177 ms longest pause). |
+
+Causes A (one long unbroken value), C (runs of characters without a glyph) and D (tens of thousands of
+fields in one message) no longer appear. Replayed one at a time, the first run's worst cases now end in:
+9971 (field 11 of 402,348 characters) 151 ms, was 19.7 s; 461 (flood, `^A`) 463 ms, was 13.6 s; 901
+(65,534-digit tag) 165 ms, was 12.1 s; 9047 (48,512 fields) 769 ms, was 10.6 s; 9705 (46,796 fields)
+488 ms; 7080 (49,765 fields) 409 ms; 6149 (Symbol of 2,411,003 characters) 669 ms, was 4.5 s; 9922 99 ms;
+9035 568 ms.
+
+**What the detectors flagged that is not a finding.**
+- (c) fired in 120 English and 116 Spanish paste cases. Every request is a GET of one of the release's own
+  `src/*.js` files from the page's own origin. Since FXL-85 the page starts its file worker as soon as it
+  loads (`main.js`, `startIdleWorker`); when a paste case comes right after a page reload, the worker is
+  still fetching its modules. The harness allowed own-module requests only on the file routes.
+- `f-failure-shown` fired in 17 cases per language: the refusals added by FXL-84 (pasted text over
+  10,485,760 bytes; a line longer than 268,435,456 bytes) are correct, in both languages, but their wording
+  is not in the harness's list of known texts.
+
+`results-en.json`, `results-es.json` and the logs of this run are in the reviewer's scratch folder, not
+committed, as for the first run.
