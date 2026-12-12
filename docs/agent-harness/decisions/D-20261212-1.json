@@ -1,0 +1,6 @@
+{
+  "id": "D-20261212-1",
+  "action": "refresh_cards",
+  "key": "FXL-89",
+  "reason": "FXL-89-block-t_4fc7d580-1: the planner found that test/fxl87-catalog.test.js, a test FXL-87 added, pins the catalogue size (265) and both ordered hashes, so the two new entries break it, and asked to change lines 10, 12 and 17. The ticket was amended at 935804a: those three lines are permitted (permission of Ubay Gonzalez, 2026-12-11), and Ubay recorded the amended text on the host by hand (grep finds fxl87-catalog in ~/.local/state/agent-harness/tickets/FXL-89.md). This puts that text in ticket.md and on the open cards. Nothing is unblocked by this decision."
+}
