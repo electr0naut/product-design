@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-12T01:11:51+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-12T02:31:53+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261212-1: ticket.md written for FXL-89; card text replaced on: planner, implementer, gatekeeper, reviewer, scribe [commit af9de9416da6, 2026-12-12T00:10:25+00:00, signature: by a listed key]
-- decision applied D-20261212-2: unblocked t_4fc7d580 (FXL-89 · planner) [commit af9de9416da6, 2026-12-12T00:10:25+00:00, signature: by a listed key]
+- finished: FXL-89
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -115,7 +114,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-86** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-87** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-88** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-89** (open): gatekeeper: todo, implementer: todo, planner: ready, reviewer: todo, scribe: todo, triage: done
+- **FXL-89** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -124,10 +123,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-88', 'enabled': True, 'passed': 1241, 'total': 1241, 'regressions': [], 'trusted_main': '655888278c62f2cfbe79933bb49d51c248bbc649'}
+{'ticket': 'FXL-89', 'enabled': True, 'passed': 1273, 'total': 1273, 'regressions': [], 'trusted_main': 'a809590c264fb1948afdca96f5f431aa500fb6fa'}
 
 ## Claude's usage windows
-- none open (as far as the review calls say)
+- `five_hour`, resets 2026-12-12 04:30 +0100: 1 calls, $0.46 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
