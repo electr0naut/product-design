@@ -1,0 +1,936 @@
+From 806eceac53f42d0ba786736554c3d420c3cd9202 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sat, 12 Dec 2026 03:08:56 +0100
+Subject: [PATCH] FXL-90: Settle out-of-order trade adjustments in the order
+ book
+
+---
+ src/i18n/en.js                   |   2 +
+ src/i18n/es.js                   |   2 +
+ src/orderbook.js                 |  87 ++++--
+ src/summary.js                   |  96 ++++---
+ test/cancel-before-fill.test.js  | 439 +++++++++++++++++++++++++++++++
+ test/fxl87-catalog.test.js       |   6 +-
+ test/fxl89-catalog.test.js       |   6 +-
+ test/i18n-catalog-bytes.check.js |   4 +-
+ test/i18n.test.js                |   4 +-
+ test/shown-text-contract.test.js |   8 +-
+ test/shown-text.test.js          |   2 +-
+ 11 files changed, 592 insertions(+), 64 deletions(-)
+ create mode 100644 test/cancel-before-fill.test.js
+
+diff --git a/src/i18n/en.js b/src/i18n/en.js
+index 0f9dca1..685dc4f 100644
+--- a/src/i18n/en.js
++++ b/src/i18n/en.js
+@@ -151,6 +151,8 @@ export default Object.freeze({
+   'orderbook.notCheckedFill': 'Not checked: this fill has no usable quantity or price.',
+   'orderbook.notCheckedReference': 'Not checked: it cancels or corrects an execution that is not in the log before it.',
+   'orderbook.notCheckedTruncated': "Not checked: the order's first messages are not in the log.",
++  'orderbook.cancelledAhead': 'Not counted: the trade cancel in message #{number}, which stands before it in the log, removes this execution.',
++  'orderbook.correctedAhead': 'Counted with the quantity and price of the trade correction in message #{number}, which stands before it in the log; its CumQty and AvgPx are not checked.',
+   'orderbook.replaceNote': 'LeavesQty and OrdStatus not checked against OrderQty: it changed by a replace.',
+   'orderbook.sourceBase': '#{number} for {quantity}',
+   'orderbook.sourceMore': '{list} and {count} more',
+diff --git a/src/i18n/es.js b/src/i18n/es.js
+index 409f96f..4e5d63c 100644
+--- a/src/i18n/es.js
++++ b/src/i18n/es.js
+@@ -151,6 +151,8 @@ export default Object.freeze({
+   'orderbook.notCheckedFill': 'No comprobado: a esta ejecución le falta una cantidad o un precio utilizable.',
+   'orderbook.notCheckedReference': 'No comprobado: cancela o corrige una ejecución que no aparece antes en el log.',
+   'orderbook.notCheckedTruncated': 'No comprobado: los primeros mensajes de la orden no están en el log.',
++  'orderbook.cancelledAhead': 'No se cuenta: la cancelación de ejecución del mensaje #{number}, que aparece antes en el log, anula esta ejecución.',
++  'orderbook.correctedAhead': 'Se cuenta con la cantidad y el precio de la corrección de ejecución del mensaje #{number}, que aparece antes en el log; su CumQty y su AvgPx no se comprueban.',
+   'orderbook.replaceNote': 'LeavesQty y OrdStatus no se comprueban con OrderQty: un reemplazo cambió OrderQty.',
+   'orderbook.sourceBase': '#{number} por {quantity}',
+   'orderbook.sourceMore': '{list} y {count} más',
+diff --git a/src/orderbook.js b/src/orderbook.js
+index 70461ad..191b643 100644
+--- a/src/orderbook.js
++++ b/src/orderbook.js
+@@ -1,4 +1,5 @@
+ import { t } from './i18n/index.js';
++import { settledAhead } from './summary.js';
+ import { ZERO, add, agrees, compare, multiply, parse, quotient, subtract, text as format } from './decimal.js';
+ 
+ const TERMINAL = new Set(['cancelled', 'rejected', 'expired', 'doneForDay']);
+@@ -109,6 +110,7 @@ function startAgain(walk, record, reason) {
+   const price = parse(avgPx);
+   walk.numerator = walk.qty && price ? multiply(walk.qty, price) : null;
+   walk.executions.clear();
++  walk.aheadAliases?.clear();
+   walk.firstFill = walk.lastActiveFill = null;
+   walk.fillCount = 0;
+   note(walk, record.number, t(reason));
+@@ -135,16 +137,37 @@ function removeFill(walk, fill) {
+   walk.fillCount -= 1;
+ }
+ 
++function countFill(walk, number, key, amounts) {
++  const execution = { number, ...amounts, removed: amounts === null };
++  if (key !== null) walk.executions.set(key, execution);
++  const aliases = walk.aheadAliases?.get(number);
++  if (aliases) {
++    for (const alias of aliases) walk.executions.set(alias, execution);
++    walk.aheadAliases.delete(number);
++  }
++  if (amounts !== null) {
++    appendFill(walk, execution);
++    totals(walk, execution, add);
++  }
++}
++
++function applySettledFill(walk, record, key, settlement) {
++  const { active, qty, px, number } = settlement;
++  if (active && px === null) {
++    startAgain(walk, record, FILL_REASON);
++    return;
++  }
++  countFill(walk, record.number, key, active ? { qty, notional: multiply(qty, px) } : null);
++  note(walk, record.number, t(active ? 'orderbook.correctedAhead' : 'orderbook.cancelledAhead', { number }));
++}
++
+ // A reason means the report cannot be applied to the executions we know about.
+ function applyReport(walk, record, key) {
+   const { order } = record;
+   if (order.kind === 'fill') {
+     const amounts = executionAmounts(order);
+     if (!amounts) return FILL_REASON;
+-    const execution = { number: record.number, qty: amounts.qty, notional: amounts.notional, removed: false };
+-    if (key !== null) walk.executions.set(key, execution);
+-    appendFill(walk, execution);
+-    totals(walk, execution, add);
++    countFill(walk, record.number, key, amounts);
+   } else if (order.kind === 'tradeCancel' || order.kind === 'tradeCorrect') {
+     const execution = walk.executions.get(executionKey(order, order.execRefId));
+     if (!execution) return REFERENCE_REASON;
+@@ -250,13 +273,13 @@ function quantityChecks(walk, record, cumQty, leavesQty) {
+   }
+ }
+ 
+-function check(walk, record, restarted) {
++function check(walk, record, skipFillChecks, skipCumDown) {
+   const { order } = record;
+   const cumQty = parse(order.cumQty);
+   const avgPx = parse(order.avgPx);
+   const leavesQty = parse(order.leavesQty);
+-  if (!restarted && walk.qty !== null) fillChecks(walk, record, cumQty, avgPx);
+-  if (cumQty && walk.previous?.cumQty && order.kind !== 'tradeCancel' && order.kind !== 'tradeCorrect'
++  if (!skipFillChecks && walk.qty !== null) fillChecks(walk, record, cumQty, avgPx);
++  if (!skipCumDown && cumQty && walk.previous?.cumQty && order.kind !== 'tradeCancel' && order.kind !== 'tradeCorrect'
+       && compare(cumQty, walk.previous.cumQty) < 0) {
+     finding(walk, record.number, 'cum_down',
+       t('orderbook.cumDown', { previous: walk.previous.raw, number: walk.previous.number, cumQty: order.cumQty }), [walk.previous.number]);
+@@ -264,26 +287,45 @@ function check(walk, record, restarted) {
+   quantityChecks(walk, record, cumQty, leavesQty);
+ }
+ 
+-function walkReport(walk, record) {
++function walkReport(walk, record, ahead) {
+   const { order } = record;
+   const key = executionKey(order, order.execId);
+   if (key !== null) {
+     if (walk.seen.has(key)) return false;
+     walk.seen.add(key);
+   }
+-  let restarted = false;
+-  if (walk.qty !== null) {
++  const earlyFill = ahead?.earlyReports.get(record.number);
++  const settlement = ahead?.fills.get(record.number);
++  const intervening = record.number < walk.pendingThrough;
++  let skipFillChecks = false;
++  if (earlyFill !== undefined) {
++    // Only the farthest outstanding fill matters to the strict-interior test.
++    walk.pendingThrough = Math.max(walk.pendingThrough, earlyFill);
++    skipFillChecks = true;
++    if (walk.qty !== null) {
++      note(walk, record.number, t(REFERENCE_REASON));
++      if (order.kind === 'tradeCorrect' && key !== null) {
++        walk.aheadAliases ??= new Map();
++        const aliases = walk.aheadAliases.get(earlyFill);
++        if (aliases) aliases.push(key);
++        else walk.aheadAliases.set(earlyFill, [key]);
++      }
++    }
++  } else if (settlement) {
++    skipFillChecks = true;
++    if (walk.qty !== null) applySettledFill(walk, record, key, settlement);
++  } else if (walk.qty !== null) {
+     let reason = applyReport(walk, record, key);
+     if (reason === null && walk.first && !walk.hadNew && truncates(walk, order)) reason = TRUNCATED_REASON;
+     if (reason !== null) {
+       startAgain(walk, record, reason);
+-      restarted = true;
++      skipFillChecks = true;
+     }
+   }
+   walk.first = false;
+-  if (order.kind === 'fill') walk.lastFill = record.number;
+-  check(walk, record, restarted);
+-  walk.previous = { number: record.number, cumQty: parse(order.cumQty), raw: order.cumQty };
++  if (order.kind === 'fill' && settlement?.active !== false) walk.lastFill = record.number;
++  check(walk, record, skipFillChecks, intervening || Boolean(settlement));
++  if (!settlement) walk.previous = { number: record.number, cumQty: parse(order.cumQty), raw: order.cumQty };
+   return true;
+ }
+ 
+@@ -326,7 +368,7 @@ function endedAs(tif, state, qty) {
+   return sign === 0 ? t('orderbook.cancelledNoFill') : null;
+ }
+ 
+-function readOrder(group, byNumber) {
++function readOrder(group, byNumber, ahead) {
+   const records = group.numbers.map(number => byNumber.get(number));
+   let firstNew = null;
+   let firstNonRepeat = null;
+@@ -341,21 +383,27 @@ function readOrder(group, byNumber) {
+     firstFill: null, lastActiveFill: null, fillCount: 0,
+     base: null, baseQty: null, notes: new Map(), findings: new Map(), previous: null,
+     lastFill: null, terms, changedReplace: false, hadNew: false,
++    aheadAliases: null, pendingThrough: 0,
+   };
+   let lastStateReport = null;
++  let fallbackStateReport = null;
+   for (const record of records) {
+     if (typeof record.repeats === 'number') continue;
+     const { order } = record;
+     replaceChanged(walk, record);
+     if (order.report === true) {
+-      const repeated = order.counts === true && !walkReport(walk, record);
+-      if (!repeated && order.kind !== 'status') lastStateReport = record;
++      const repeated = order.counts === true && !walkReport(walk, record, ahead);
++      if (!repeated && order.kind !== 'status') {
++        if (ahead?.fills.has(record.number)) fallbackStateReport = record;
++        else lastStateReport = record;
++      }
+     }
+     if (order.kind === 'new') walk.hadNew = true;
+   }
+ 
+   const tif = terms.order.tif ?? null;
+-  const state = lastStateReport === null ? null : stateOf(lastStateReport);
++  const stateReport = lastStateReport ?? fallbackStateReport;
++  const state = stateReport === null ? null : stateOf(stateReport);
+   const { qty, numerator, base } = walk;
+   if (tif === 'fok') fokPartial(walk, terms, qty);
+   let findings = 0;
+@@ -379,6 +427,7 @@ function readOrder(group, byNumber) {
+ 
+ /** Read the order book from grouped reader-neutral facts, without changing either input. */
+ export function orderBook(decoded, groups) {
++  const ahead = settledAhead(decoded);
+   const byNumber = new Map(decoded.map(record => [record.number, record]));
+   const orders = [];
+   const findings = new Map();
+@@ -386,7 +435,7 @@ export function orderBook(decoded, groups) {
+   const also = new Map();
+   const answers = new Map();
+   for (const group of groups) {
+-    const read = readOrder(group, byNumber);
++    const read = readOrder(group, byNumber, ahead);
+     orders.push(read.order);
+     for (const [number, list] of read.findings) findings.set(number, list);
+     for (const [number, list] of read.notes) notes.set(number, list);
+diff --git a/src/summary.js b/src/summary.js
+index 698b2b3..88acfa4 100644
+--- a/src/summary.js
++++ b/src/summary.js
+@@ -18,65 +18,80 @@ export function leftOutFills(decoded, shown) {
+   return count;
+ }
+ 
+-function replayExecutions(decoded) {
++// A fill and every report naming it share this executor/OrderID namespace.
++function executionIndex() {
++  const executors = new Map();
++  return ({ executor, orderId }, create = false) => {
++    const executorId = executor ?? '';
++    const id = orderId ?? '';
++    let orders = executors.get(executorId);
++    if (!orders && create) executors.set(executorId, orders = new Map());
++    let reports = orders?.get(id);
++    if (!reports && create) orders.set(id, reports = new Map());
++    return reports;
++  };
++}
++
++const adjusts = kind => kind === 'tradeCancel' || kind === 'tradeCorrect';
++
++function replayExecutions(decoded, ahead) {
+   const executions = [];
+   const unmatchedNumbers = [];
+-  const executors = new Map();
++  const indexed = executionIndex();
+ 
+-  // Index all fills before replaying adjustments in log order.
++  // Index fills first, then replay adjustments in log order. The order-book
++  // projection needs only fills whose keys could affect one of those reports.
+   for (const fillPass of [true, false]) {
+-    for (const { number, order } of decoded) {
++    for (const { number, order } of (fillPass ? decoded : ahead?.adjustments ?? decoded)) {
+       if (order?.counts !== true) continue;
+-      const { kind, executor, execId, execRefId, lastQty, lastPx, symbol, side } = order;
+-      if (fillPass ? kind !== 'fill' : kind !== 'tradeCancel' && kind !== 'tradeCorrect') continue;
++      const { kind, execId, execRefId, lastQty, lastPx, symbol, side } = order;
++      if (fillPass ? kind !== 'fill' : !adjusts(kind)) continue;
++      if (fillPass && ahead && (!execId || !ahead.wanted(order)?.has(execId))) continue;
+       const leftOut = kind !== 'tradeCancel' && hasNonDecimalFigures(order);
+       if (kind === 'fill' && leftOut) continue;
+ 
+-      const executorId = executor ?? '';
+-      const orderId = order.orderId ?? '';
+-      let orders = executors.get(executorId);
+-      let reports = orders?.get(orderId);
++      let reports = indexed(order);
+       if (execId && reports?.has(execId)) continue;
+ 
+       function remember(execution) {
+         if (!execId) return;
+-        if (!orders) {
+-          orders = new Map();
+-          executors.set(executorId, orders);
+-        }
+-        if (!reports) {
+-          reports = new Map();
+-          orders.set(orderId, reports);
+-        }
++        reports ??= indexed(order, true);
+         reports.set(execId, execution);
+       }
+ 
+       if (kind !== 'fill') {
+         const execution = execRefId ? reports?.get(execRefId) : undefined;
+         if (execution) {
+-          if (leftOut) {
+-            // Keep the correction's ExecID without reviving the cancelled fill.
+-            if (!execution.active) remember(execution);
+-            continue;
+-          }
++          let changed = false;
+           if (kind === 'tradeCancel') {
+             if (execution.active) {
+               execution.active = false;
+               remember(execution);
++              changed = true;
+             }
+           } else if (!execution.active) {
++            // Publish the correction's alias even if its figures are unusable.
+             remember(execution);
+           } else {
++            if (leftOut) continue;
+             const qty = parse(lastQty);
+-            if (qty !== null && compare(qty, ZERO) > 0) {
+-              execution.qty = qty;
+-              execution.px = parse(lastPx);
+-              remember(execution);
++            if (qty === null || compare(qty, ZERO) <= 0) continue;
++            execution.qty = qty;
++            execution.px = parse(lastPx);
++            remember(execution);
++            changed = true;
++          }
++          if (ahead && execution.isFill && number < execution.number) {
++            ahead.earlyReports.set(number, execution.number);
++            if (changed) {
++              // Snapshot now: later reports still mutate the shared execution.
++              const { active, qty, px } = execution;
++              ahead.fills.set(execution.number, { active, qty, px, number });
+             }
+           }
+           continue;
+         }
+-        unmatchedNumbers.push(number);
++        if (!ahead) unmatchedNumbers.push(number);
+         // Reserve the key for resend detection, even if there is no execution to reference.
+         remember(null);
+         if (kind === 'tradeCancel' || leftOut) continue;
+@@ -87,15 +102,36 @@ function replayExecutions(decoded) {
+ 
+       // All aliases share one record, so cancellation deactivates them together.
+       const execution = { number, symbol, side, qty, px: parse(lastPx), active: true };
+-      executions.push(execution);
++      if (ahead) execution.isFill = fillPass;
++      else executions.push(execution);
+       remember(execution);
+     }
+   }
+   // Unmatched corrections can add executions during the second pass.
+-  executions.sort((a, b) => a.number - b.number);
++  if (!ahead) executions.sort((a, b) => a.number - b.number);
+   return { executions, unmatchedNumbers };
+ }
+ 
++/** Project the shared replay onto reports that reach a fill later in the log. */
++export function settledAhead(decoded) {
++  let ahead = null;
++  for (const record of decoded) {
++    const { order } = record;
++    if (order?.counts !== true || !adjusts(order.kind)) continue;
++    ahead ??= { adjustments: [], wanted: executionIndex(), earlyReports: new Map(), fills: new Map() };
++    ahead.adjustments.push(record);
++    // ExecID also matters: a fill carrying it takes precedence over this report.
++    if (!order.execId && !order.execRefId) continue;
++    const keys = ahead.wanted(order, true);
++    if (order.execId) keys.set(order.execId, true);
++    if (order.execRefId) keys.set(order.execRefId, true);
++  }
++  if (!ahead) return null;
++  replayExecutions(decoded, ahead);
++  const { earlyReports, fills } = ahead;
++  return fills.size ? { earlyReports, fills } : null;
++}
++
+ function emptySide() {
+   return { orders: 0, orderedQty: ZERO, fills: 0, filledQty: ZERO, notional: ZERO, pricedQty: ZERO };
+ }
+diff --git a/test/cancel-before-fill.test.js b/test/cancel-before-fill.test.js
+new file mode 100644
+index 0000000..29b3a5a
+--- /dev/null
++++ b/test/cancel-before-fill.test.js
+@@ -0,0 +1,439 @@
++import { File } from 'node:buffer';
++import { readFileSync } from 'node:fs';
++import { expect, test } from 'vitest';
++import { analyse, reanalyse } from '../src/analyse.js';
++import { parse, quotient } from '../src/decimal.js';
++import { createFileWork } from '../src/filework.js';
++import { language, setLanguage } from '../src/i18n/index.js';
++import { orderBook } from '../src/orderbook.js';
++import { orderGroups } from '../src/orders.js';
++import { present } from '../src/present.js';
++import { tradeSummary } from '../src/summary.js';
++import { buildMessage } from './helpers/fix.js';
++
++const newA = '35=D|49=C|56=E|11=A|21=1|55=ABC|54=1|60=20261210-10:00:00|38=10|40=2|44=5';
++const header = '35=8|49=E|56=C|37=O1|11=A|55=ABC|54=1|38=10|';
++const x = '17=X1|19=F1|150=H|39=0|14=0|151=10|6=0';
++const f = '17=F1|150=F|39=1|32=1|31=5|14=1|151=9|6=5';
++const c = '17=C1|19=F1|150=G|39=1|32=3|31=6|14=3|151=7|6=6';
++const f2 = '17=F2|150=F|39=1|32=4|31=5|14=4|151=6|6=5';
++const f2c = '17=F2|150=F|39=1|32=2|31=6|14=5|151=5|6=6';
++const z = '17=Z1|150=4|39=4|14=0|151=0|6=0';
++const z0 = '17=Z1|150=0|39=0|14=0|151=10|6=0';
++const z1 = '17=Z1|150=0|39=1|14=1|151=9';
++const x2 = x.replace('17=X1', '17=X2');
++const via = x2.replace('19=F1', '19=C1');
++const viaCancel = x2.replace('19=F1', '19=X1');
++const c2 = '17=C2|19=C1|150=G|39=1|32=4|31=7|14=4|151=6|6=7';
++const x7 = x.replace('14=0|151=10|6=0', '14=7|151=3|6=9');
++const xLeaves = x.replace('151=10', '151=4');
++const xTwo = x.replace('39=0|14=0|151=10|6=0', '39=1|14=2|151=8|6=5');
++const fStatus = f.replace('39=1', '39=2');
++const fFull = fStatus.replace('32=1|31=5|14=1|151=9', '32=10|31=5|14=10|151=0');
++const zeroC = c.replace('39=1|32=3|31=6|14=3|151=7|6=6', '39=1|32=0|31=6|14=0|151=10|6=0');
++const noPxC = c.replace('|31=6', '').replace('|6=6', '');
++const f0 = f2.replace('17=F2', '17=F0');
++const fCum5 = f.replace('14=1|151=9', '14=5|151=5');
++const ref = 'Not checked: it cancels or corrects an execution that is not in the log before it.';
++const badFill = 'Not checked: this fill has no usable quantity or price.';
++const enCancel = n => `Not counted: the trade cancel in message #${n}, which stands before it in the log, removes this execution.`;
++const enCorrect = n => `Counted with the quantity and price of the trade correction in message #${n}, which stands before it in the log; its CumQty and AvgPx are not checked.`;
++const esCancel = n => `No se cuenta: la cancelación de ejecución del mensaje #${n}, que aparece antes en el log, anula esta ejecución.`;
++const esCorrect = n => `Se cuenta con la cantidad y el precio de la corrección de ejecución del mensaje #${n}, que aparece antes en el log; su CumQty y su AvgPx no se comprueban.`;
++function frames(bodies, version = 'FIX.4.4') {
++  const seq = new Map();
++  return bodies.map(body => {
++    const fields = (body.startsWith('35=') ? body : header + body).split('|').map(field => field.split('='));
++    const sender = fields.find(([tag]) => tag === '49')[1];
++    const number = (seq.get(sender) ?? 0) + 1;
++    seq.set(sender, number);
++    return buildMessage([[8, version], ...fields, [34, number], [52, '20261210-10:00:00']], { delim: '\x01' });
++  });
++}
++const log = (...reports) => analyse(frames([newA, ...reports]).join('\n'));
++const exact = text => ({ text, rounded: false });
++const summary = reading => tradeSummary(reading.decoded);
++const notes = (reading, n) => reading.decoded[n - 1].notes;
++const findings = reading => reading.decoded.flatMap(record => record.findings.map(item => [record.number, item.rule, item.text, item.from]));
++const totals = (reading, filled, average, base = null) => {
++  expect(reading.orders).toHaveLength(1);
++  expect(reading.orders[0]).toMatchObject({ filled, avgPx: average === null ? null : exact(average), base });
++};
++function view(reading, status, filled, average, banner, tradeRow) {
++  const result = present(reading, { orderId: 'A', orderMessage: 1 });
++  expect(result.orderList.rows).toHaveLength(1);
++  const [row] = result.orderList.rows;
++  expect(row).toMatchObject({ caption: 'A · O1', flagged: false, findings: 0 });
++  expect(row.cells.slice(-3)).toEqual([status, filled, average]);
++  expect(result.story).toMatchObject({ state: banner, base: null });
++  expect(result.trades.rows).toEqual([tradeRow]);
++  expect(result.trades.unmatched).toBeNull();
++}
++const cancelRow = ['ABC', 1, '0', '–', 0, '0', '–', '0'];
++const correctRow = ['ABC', 1, '3', '6', 0, '0', '–', '+3'];
++const state = (reading, shown, asOf) => expect(reading.orders[0].state).toMatchObject({ shown, asOf });
++
++function record(number, order, extra = {}) {
++  return { number, session: 1, repeats: null, findings: [], ...extra,
++    order: { executor: 'E', orderId: 'O1', clOrdId: 'A', symbol: 'ABC', side: 'buy', orderQty: '10',
++      counts: true, report: true, ...order } };
++}
++const fresh = (n, order) => record(n, { kind: 'new', report: false, ...order });
++const fill = (n, execId, lastQty, lastPx, order) => record(n, { kind: 'fill', execId, lastQty, lastPx, ...order });
++const adjust = (n, kind, execId, execRefId, order, extra) => record(n, { kind, execId, execRefId, ...order }, extra);
++const cancel = (n, id, refId, order, extra) => adjust(n, 'tradeCancel', id, refId, order, extra);
++const book = records => orderBook(records, orderGroups(records));
++const missingId = [fresh(1, { orderId: null }), cancel(2, 'X', 'E4', { orderId: null }),
++  fresh(3, { orderId: null, clOrdId: 'B' }), fill(4, 'E4', '5', '10', {
++    orderId: null, clOrdId: 'B', state: 'partiallyFilled', cumQty: '5', shown: { status: 'PartiallyFilled' },
++  })];
++const collision = [fresh(1), cancel(2, 'E3', 'E4', { cumQty: '0', avgPx: '0' }),
++  fill(3, 'E3', '5', '10'), fill(4, 'E4', '2', '10')];
++const nonCounting = [
++  [fresh(1), cancel(2, 'X', 'E3', { counts: false }, { supported: false }), fill(3, 'E3', '5', '10')],
++  [fresh(1), cancel(2, 'X', 'E3', { counts: false }, { repeats: 1 }), fill(3, 'E3', '5', '10')],
++];
++
++test('test_order_view_cancel_before_fill_uses_early_state', () => {
++  for (const [version, reports] of [
++    ['FIX.4.4', [x, f]], ['FIX.4.2', [x.replace('150=H', '20=1|150=0'), f.replace('150=F', '20=0|150=1')]],
++  ]) {
++    const reading = analyse(frames([newA, ...reports], version).join('\n'));
++    view(reading, 'New', '0', '–', 'New · as of message 2', cancelRow);
++    totals(reading, '0', null);
++    const cards = present(reading, { orderId: 'A', orderMessage: 1 }).cards;
++    expect(cards[1].notes).toEqual([ref]);
++    expect(cards[2].notes).toEqual([enCancel(2)]);
++    expect(summary(reading).unmatched).toBe(0);
++  }
++});
++
++test('test_order_view_correction_before_fill_uses_corrected_figures', () => {
++  const reading = log(c, f);
++  view(reading, 'PartiallyFilled', '3', '6', 'PartiallyFilled · 3 filled @ 6 · as of message 2', correctRow);
++  totals(reading, '3', '6');
++  const cards = present(reading, { orderId: 'A', orderMessage: 1 }).cards;
++  expect(cards[1].notes).toEqual([ref]);
++  expect(cards[2].notes).toEqual([enCorrect(2)]);
++});
++
++test('test_order_book_fill_before_cancel_preserves_normal_walk', () => {
++  const reading = log(f, x);
++  totals(reading, '0', null);
++  state(reading, 'New', 3);
++  expect(reading.decoded.flatMap(item => item.notes ?? [])).toEqual([]);
++  expect(findings(reading)).toEqual([]);
++  expect(log(x, f).orders[0].filled).toBe(reading.orders[0].filled);
++});
++
++test('test_order_book_cancelled_fill_excludes_its_provenance', () => {
++  const reading = log(x, f, f2);
++  totals(reading, '4', '5');
++  expect(findings(reading)).toEqual([]);
++  expect(findings(log(x, f, f2.replace('14=4|151=6', '14=5|151=5')))).toEqual([
++    [4, 'cum_qty', 'CumQty is 5; the fills give 4 (#4).', [4]],
++  ]);
++});
++
++test('test_order_book_corrected_fill_keeps_its_provenance', () => {
++  const reading = log(c, f, f2c);
++  totals(reading, '5', '6');
++  expect(findings(reading)).toEqual([]);
++  expect(findings(log(c, f, f2c.replace('14=5|151=5', '14=3|151=7')))).toEqual([
++    [4, 'cum_qty', 'CumQty is 3; the fills give 5 (#3, #4).', [3, 4]],
++  ]);
++});
++
++test('test_order_book_early_reports_keep_quantity_checks_only', () => {
++  const reading = log(x7, f);
++  totals(reading, '0', null);
++  expect(findings(reading)).toEqual([]);
++  expect(findings(log(xLeaves, f))).toEqual([[2, 'leaves_qty', 'LeavesQty is 4; OrderQty 10 minus CumQty 0 gives 10.', []]]);
++  expect(findings(log(x, fStatus))).toEqual([[3, 'status_qty', 'OrdStatus is Filled, but CumQty 1 is not OrderQty 10.', []]]);
++  const unknown = book([fresh(1), cancel(2, 'bad', 'missing', { cumQty: 'invalid' }),
++    cancel(3, 'early', 'F', { cumQty: '0' }), fill(4, 'F', '1', '5', { cumQty: '1' }),
++    record(5, { kind: 'ack', cumQty: '0' })]);
++  expect(unknown.orders[0]).toMatchObject({ base: 2, filled: null, avgPx: null });
++  expect([...unknown.notes]).toEqual([[2, [ref]]]);
++  expect([...unknown.findings]).toEqual([]);
++});
++
++test('test_order_book_settled_fill_uses_preferred_or_fallback_state', () => {
++  state(log(x, fFull), 'New', 2);
++  state(log(c, fFull), 'PartiallyFilled', 2);
++  const terminated = log(x, f, z);
++  state(terminated, 'Canceled', 4);
++  expect(findings(terminated)).toEqual([]);
++  expect(book(missingId).orders[1]).toMatchObject({ filled: '0', base: null, state: { shown: 'PartiallyFilled', asOf: 4 } });
++});
++
++test('test_order_book_settled_fill_preserves_cum_down_predecessor', () => {
++  expect(findings(log(x, f, z0))).toEqual([]);
++  expect(findings(log(xTwo, f, z1)).filter(item => item[1] === 'cum_down')).toEqual([
++    [4, 'cum_down', 'CumQty went down from 2 (#2) to 1 without a trade cancel or correction.', [2]],
++  ]);
++});
++
++test('test_order_book_intervening_fill_suppresses_only_cum_down', () => {
++  for (const cumQty of ['1', '2']) {
++    const output = book([fresh(1), adjust(2, 'tradeCorrect', 'C', 'F', { lastQty: '3', lastPx: '6', cumQty: '3' }),
++      fill(3, 'G', '2', '6', { cumQty: '2' }), fill(4, 'F', '1', '5', { cumQty: '1' }),
++      fill(5, 'H', '1', '6', { cumQty })]);
++    expect(output.findings.has(3)).toBe(false);
++    expect(output.findings.has(4)).toBe(false);
++    expect(output.findings.get(5).map(({ rule, from, text }) => [rule, from, text])).toEqual([
++      ['cum_qty', [3, 4, 5], `CumQty is ${cumQty}; the fills give 6 (#3, #4, #5).`],
++      ...(cumQty === '1' ? [['cum_down', [3], 'CumQty went down from 2 (#3) to 1 without a trade cancel or correction.']] : []),
++    ]);
++  }
++});
++
++test('test_order_book_correction_aliases_settle_one_execution', () => {
++  for (const reports of [[c, f, via], [c, via, f], [x, zeroC, f, via]]) {
++    const reading = log(...reports);
++    totals(reading, '0', null);
++    expect(summary(reading)).toMatchObject({ unmatched: 0, rows: [{ buy: { filledQty: '0' } }] });
++  }
++  const later = log(c, f, c2);
++  totals(later, '4', '7');
++  expect(findings(later)).toEqual([]);
++  expect(summary(later).rows[0].buy).toMatchObject({ filledQty: '4', notional: '28' });
++});
++
++test('test_order_book_two_cancels_preserve_first_removal', () => {
++  for (const reports of [[x, x2, f, f2], [x, f, x2, f2], [x, f, f2, x2]]) {
++    const reading = log(...reports);
++    totals(reading, '4', '5');
++    expect(summary(reading).rows[0].buy.filledQty).toBe('4');
++  }
++  const reading = log(x, x2, f);
++  expect(reading.decoded.slice(1).map(item => item.notes)).toEqual([[ref], [ref], [enCancel(2)]]);
++});
++
++test('test_order_book_unmatched_identity_keeps_existing_base', () => {
++  for (const wrong of [x.replace('F1', 'F9'), header.replace('O1', 'O2') + x]) {
++    const reading = log(wrong, f);
++    totals(reading, '1', '5', 2);
++    state(reading, 'PartiallyFilled', 3);
++    expect(notes(reading, 2)).toEqual([ref]);
++    expect(notes(reading, 3)).toBeUndefined();
++    expect(summary(reading)).toMatchObject({ unmatched: 1, rows: [{ buy: { filledQty: '1' } }] });
++  }
++  const other = log(header.replace('49=E', '49=V') + x, f);
++  expect(other.orders.map(({ numbers, filled, avgPx, base }) => ({ numbers, filled, avgPx, base }))).toEqual([
++    { numbers: [1, 3], filled: '1', avgPx: exact('5'), base: null },
++    { numbers: [2], filled: '0', avgPx: null, base: 2 },
++  ]);
++  expect(summary(other)).toMatchObject({ unmatched: 1, rows: [{ buy: { filledQty: '1' } }] });
++  for (const [reports, expectedNotes] of [[[f, x, viaCancel], undefined], [[x, f, viaCancel], [enCancel(2)]]]) {
++    const reading = log(...reports);
++    totals(reading, '0', null, 4);
++    expect(notes(reading, 3)).toEqual(expectedNotes);
++    expect(notes(reading, 4)).toEqual([ref]);
++  }
++});
++
++test('test_order_book_correction_figures_select_legacy_or_fill_base', () => {
++  const zero = log(zeroC, f);
++  totals(zero, '1', '5', 2);
++  expect(zero.decoded.slice(1).map(item => item.notes)).toEqual([[ref], undefined]);
++  expect(summary(zero)).toMatchObject({ unmatched: 0, rows: [{ buy: { filledQty: '1' } }] });
++  const missing = log(noPxC, f);
++  totals(missing, '1', '5', 3);
++  expect(missing.decoded.slice(1).map(item => item.notes)).toEqual([[ref], [badFill]]);
++});
++
++test('test_order_book_shared_identity_respects_counting_precedence', () => {
++  const missing = book(missingId);
++  expect(missing.orders.map(({ numbers, filled, base }) => [numbers, filled, base])).toEqual([[[1, 2], '0', null], [[3, 4], '0', null]]);
++  expect(missing.notes.get(4)).toEqual([enCancel(2)]);
++  expect(tradeSummary(missingId).rows[0].buy.filledQty).toBe('0');
++  const collided = book(collision);
++  totals(collided, '2', '10', 2);
++  expect([...collided.notes]).toEqual([[2, [ref]]]);
++  expect(tradeSummary(collision)).toMatchObject({ unmatched: 0, rows: [{ buy: { filledQty: '7' } }] });
++  for (const records of nonCounting) {
++    const output = book(records);
++    totals(output, '5', '10');
++    expect([...output.notes]).toEqual([]);
++    expect(tradeSummary(records).rows[0].buy.filledQty).toBe('5');
++  }
++});
++
++test('test_order_book_resent_fill_and_reanalysis_keep_settlement', () => {
++  const reading = log(x, f, f);
++  totals(reading, '0', null);
++  state(reading, 'New', 2);
++  expect(reading.decoded[2].also).toEqual([4]);
++  const updated = reanalyse(reading);
++  expect(updated.orders).toEqual(reading.orders);
++  expect(updated.decoded.map(item => item.notes)).toEqual([undefined, [ref], [enCancel(2)], undefined]);
++});
++
++test('test_order_book_immediate_orders_ignore_removed_fill', () => {
++  const tif = (code, ...reports) => analyse(frames([`${newA}|59=${code}`, ...reports]).join('\n'));
++  expect(tif('3', x, f, z).orders[0].ended).toBe('cancelled without a fill');
++  expect(findings(tif('4', f0, x, fCum5))).toEqual([[2, 'fok_partial', 'A FOK order was filled in part: 4 of 10.', [2]]]);
++});
++
++test('test_filework_cross_file_cancel_and_fill_settle_together', async () => {
++  const [first, second, third] = frames([newA, x, f]);
++  const answers = [];
++  const { handle } = createFileWork(answer => answers.push(answer));
++  await handle({ type: 'open', files: [new File([first, '\n', second], 'a.log'), new File([third], 'b.log')] });
++  expect(answers.at(-1)).toMatchObject({ type: 'ready', messages: 3 });
++  await handle({ type: 'view', view: {}, id: 1 });
++  const { presented } = answers.at(-1);
++  expect(presented.orderList.rows[0].cells.slice(-3)).toEqual(['New', '0', '–']);
++  expect(presented.trades.rows).toEqual([cancelRow]);
++});
++
++test('test_order_book_doubled_early_pairs_bound_lookup_growth', () => {
++  function measure(size) {
++    const records = [fresh(1)];
++    for (let i = 0; i < size; i += 1) records.push(cancel(2 + 2 * i, `X${i}`, `F${i}`), fill(3 + 2 * i, `F${i}`, '1', '5'));
++    const groups = orderGroups(records);
++    let lookups = 0;
++    const { get, has } = Map.prototype;
++    let result;
++    try {
++      Map.prototype.get = function (key) { lookups += 1; return get.call(this, key); };
++      Map.prototype.has = function (key) { lookups += 1; return has.call(this, key); };
++      result = orderBook(records, groups);
++    } finally {
++      Object.assign(Map.prototype, { get, has });
++    }
++    totals(result, '0', null);
++    expect([...result.notes].filter(([n]) => n % 2)).toEqual(Array.from({ length: size }, (_, i) => [3 + 2 * i, [enCancel(2 + 2 * i)]]));
++    return lookups;
++  }
++  const first = measure(2000);
++  expect(first).toBeGreaterThan(0);
++  expect(measure(4000)).toBeLessThanOrEqual(first * 2.1);
++});
++
++test('test_order_book_seeded_baseless_orders_match_summary', () => {
++  const seed = 0xf190;
++  let random = seed;
++  const pick = limit => ((random = (Math.imul(random, 1664525) + 1013904223) >>> 0) >>> 8) % limit;
++  let total = 0, baseless = 0, early = 0;
++  for (let run = 0; run < 360; run += 1) {
++    const records = [];
++    const count = 1 + pick(4);
++    for (let i = 0; i < count; i += 1) {
++      const order = { orderId: `O${i}`, clOrdId: `A${i}`, symbol: `S${i}`, side: pick(2) ? 'buy' : 'sell' };
++      const local = [fresh(0, order)];
++      const fills = 1 + pick(5);
++      for (let j = 0; j < fills; j += 1) {
++        const id = `F${j}`;
++        const original = fill(0, id, `${1 + pick(5)}`, `${1 + pick(9)}`, order);
++        const correction = adjust(0, 'tradeCorrect', `C${j}`, id, { ...order, lastQty: `${1 + pick(5)}`, lastPx: `${1 + pick(9)}` });
++        const placed = pick(2) ? [correction, original] : [original, correction];
++        const removed = pick(3) === 0;
++        if (removed) {
++          const slot = placed.indexOf(correction) + 1;
++          placed.splice(slot + pick(placed.length - slot + 1), 0, cancel(0, `X${j}`, `C${j}`, order));
++        } else if (pick(3) === 0) placed.splice(pick(placed.length + 1), 0, cancel(0, `X${j}`, id, order));
++        local.push(...placed);
++        if (pick(3) === 0) local.push(fill(0, id, original.order.lastQty, original.order.lastPx, order));
++      }
++      if (pick(5) === 0) local.splice(1 + pick(local.length), 0, cancel(0, 'unmatched', 'missing', { ...order, cumQty: '0' }));
++      // Interleave orders without disturbing each order's report positions.
++      let slot = 0;
++      for (const item of local) {
++        slot += pick(records.length - slot + 1);
++        records.splice(slot++, 0, item);
++      }
++    }
++    records.forEach((item, i) => { item.number = i + 1; });
++    const output = book(records);
++    expect(output.orders, `seed ${seed}, case ${run}`).toHaveLength(count);
++    const { rows } = tradeSummary(records);
++    for (const entry of output.orders) {
++      total += 1;
++      if (entry.base !== null) continue;
++      baseless += 1;
++      const { symbol, side } = records[entry.terms - 1].order;
++      const { filledQty, notional } = rows.find(row => row.symbol === symbol)[side];
++      expect([entry.filled, entry.avgPx], `seed ${seed}, case ${run}, ${symbol}`).toEqual([
++        filledQty, quotient(parse(notional), parse(filledQty)),
++      ]);
++      if (entry.numbers.some(n => output.notes.get(n)?.some(text => text.includes('stands before')))) early += 1;
++    }
++  }
++  expect(baseless).toBeGreaterThan(total / 2);
++  expect(early).toBeGreaterThan(200);
++});
++
++function expectedSummary(qty, notional, fills, unmatched = 0, pricedQty = qty, orders = 1) {
++  const side = (orderCount, filled, worth, executions, priced) => ({ orders: orderCount, orderedQty: String(10 * orderCount),
++    filledQty: String(filled), notional: String(worth), fills: executions, pricedQty: String(priced) });
++  return { rows: [{ symbol: 'ABC', buy: side(orders, qty, notional, fills, pricedQty), sell: side(0, 0, 0, 0, 0) }], unmatched };
++}
++
++test('test_trade_summary_ticket_logs_preserve_baseline_results', () => {
++  for (const [reports, expected] of [
++    [[x, f], [0, 0, 0]], [[c, f], [3, 18, 1]], [[f, x], [0, 0, 0]],
++    [[x, f, f2], [4, 20, 1]], [[x, f, f2.replace('14=4|151=6', '14=5|151=5')], [4, 20, 1]],
++    [[c, f, f2c], [5, 30, 2]], [[c, f, f2c.replace('14=5|151=5', '14=3|151=7')], [5, 30, 2]],
++    [[x7, f], [0, 0, 0]], [[xLeaves, f], [0, 0, 0]], [[x, fStatus], [0, 0, 0]],
++    [[x, fFull], [0, 0, 0]], [[c, fFull], [3, 18, 1]], [[x, f, z], [0, 0, 0]],
++    [[x, f, z0], [0, 0, 0]], [[xTwo, f, z1], [0, 0, 0]],
++    [[c, f, via], [0, 0, 0]], [[c, via, f], [0, 0, 0]], [[c, f, c2], [4, 28, 1]],
++    [[x, x2, f, f2], [4, 20, 1]], [[x, f, x2, f2], [4, 20, 1]], [[x, f, f2, x2], [4, 20, 1]], [[x, x2, f], [0, 0, 0]],
++    [[x.replace('F1', 'F9'), f], [1, 5, 1, 1]], [[header.replace('49=E', '49=V') + x, f], [1, 5, 1, 1]],
++    [[header.replace('O1', 'O2') + x, f], [1, 5, 1, 1]], [[zeroC, f], [1, 5, 1]], [[noPxC, f], [3, 0, 1, 0, 0]],
++    [[f, x, viaCancel], [0, 0, 0]], [[x, f, viaCancel], [0, 0, 0]], [[x, f, f], [0, 0, 0]],
++  ]) expect(summary(log(...reports)), reports.join('\n')).toEqual(expectedSummary(...expected));
++  const v42 = analyse(frames([newA, x.replace('150=H', '20=1|150=0'), f.replace('150=F', '20=0|150=1')], 'FIX.4.2').join('\n'));
++  expect(summary(v42)).toEqual(expectedSummary(0, 0, 0));
++  expect(tradeSummary(missingId)).toEqual(expectedSummary(0, 0, 0, 0, 0, 2));
++  expect(tradeSummary(collision)).toEqual(expectedSummary(7, 70, 2));
++  for (const records of nonCounting) expect(tradeSummary(records)).toEqual(expectedSummary(5, 50, 1));
++  for (const cumQty of ['1', '2']) {
++    const records = [fresh(1), adjust(2, 'tradeCorrect', 'C', 'F', { lastQty: '3', lastPx: '6', cumQty: '3' }),
++      fill(3, 'G', '2', '6', { cumQty: '2' }), fill(4, 'F', '1', '5'), fill(5, 'H', '1', '6', { cumQty })];
++    expect(tradeSummary(records)).toEqual(expectedSummary(6, 36, 3));
++  }
++  for (const [tif, reports, expected] of [['3', [x, f, z], [0, 0, 0]], ['4', [f0, x, fCum5], [4, 20, 1]]]) {
++    expect(summary(analyse(frames([`${newA}|59=${tif}`, ...reports]).join('\n')))).toEqual(expectedSummary(...expected));
++  }
++  const changedBook = log(c, f);
++  expect(changedBook.orders[0].filled).toBe(summary(changedBook).rows[0].buy.filledQty);
++});
++
++test('test_order_view_early_notes_follow_active_language', () => {
++  const original = language();
++  try {
++    const figures = [];
++    for (const code of ['en', 'es', 'en']) {
++      setLanguage(code);
++      const cancelReading = log(x, f);
++      const corrected = log(c, f);
++      expect(notes(cancelReading, 2)).toEqual([code === 'es'
++        ? 'No comprobado: cancela o corrige una ejecución que no aparece antes en el log.' : ref]);
++      const cancelText = code === 'es' ? esCancel : enCancel;
++      expect(notes(cancelReading, 3)).toEqual([cancelText(2)]);
++      expect(notes(log(x, x2, f), 4)).toEqual([cancelText(2)]);
++      expect(notes(corrected, 3)).toEqual([(code === 'es' ? esCorrect : enCorrect)(2)]);
++      figures.push([cancelReading, corrected].map(reading => [reading.orders[0].filled, reading.orders[0].avgPx, summary(reading)]));
++    }
++    expect(figures).toEqual([figures[0], figures[0], figures[0]]);
++  } finally {
++    setLanguage(original);
++  }
++});
++
++test('test_order_notes_catalogue_entries_match_exact_source_contract', async () => {
++  for (const [code, cancelText, correctText] of [['en', enCancel, enCorrect], ['es', esCancel, esCorrect]]) {
++    const { default: catalog } = await import(`../src/i18n/${code}.js`);
++    const keys = Object.keys(catalog);
++    const i = keys.indexOf('orderbook.notCheckedTruncated');
++    expect(keys.slice(i + 1, i + 3)).toEqual(['orderbook.cancelledAhead', 'orderbook.correctedAhead']);
++    expect(catalog['orderbook.cancelledAhead']).toBe(cancelText('{number}'));
++    expect(catalog['orderbook.correctedAhead']).toBe(correctText('{number}'));
++    // The standalone catalogue-byte test pins the literal source lines.
++  }
++  const source = readFileSync(new URL('../src/orderbook.js', import.meta.url), 'utf8');
++  expect(source).not.toMatch(/Not counted|Counted with/);
++});
+diff --git a/test/fxl87-catalog.test.js b/test/fxl87-catalog.test.js
+index 9fa2825..169e4d6 100644
+--- a/test/fxl87-catalog.test.js
++++ b/test/fxl87-catalog.test.js
+@@ -7,14 +7,14 @@ test('test_catalogs_byte_warning_follows_candidate_warning', () => {
+   const key = 'limits.tooManyBytes';
+   for (const [catalog, warning, digest] of [
+     [en, 'Pasted text has {bytes} bytes; the limit is {limit} bytes. Split it into smaller parts.',
+-      '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
++      '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
+     [es, 'El texto pegado tiene {bytes} bytes; el límite es de {limit} bytes. Divídalo en partes más pequeñas.',
+-      'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
++      'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
+   ]) {
+     const keys = Object.keys(catalog);
+     expect(catalog[key]).toBe(warning);
+     expect(keys[keys.indexOf('limits.tooLarge') + 1]).toBe(key);
+-    expect(keys).toHaveLength(267);
++    expect(keys).toHaveLength(269);
+     // Verify the updated ordered pin against the actual catalogue under instrumentation too.
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(digest);
+   }
+diff --git a/test/fxl89-catalog.test.js b/test/fxl89-catalog.test.js
+index c77c0a5..64087b8 100644
+--- a/test/fxl89-catalog.test.js
++++ b/test/fxl89-catalog.test.js
+@@ -15,8 +15,8 @@ test('test_catalogs_resend_summary_entries_match_order_and_placeholders', () =>
+   const places = text => [...text.matchAll(/\{(\w+)\}/g)].map(([, word]) => word).sort();
+   for (const key of keys) expect(places(es[key]), key).toEqual(places(en[key]));
+   // The new pin values describe both ordered runtime catalogues; the standalone check pins the source bytes.
+-  expect(keys).toHaveLength(267);
++  expect(keys).toHaveLength(269);
+   const digest = catalog => createHash('sha256').update(JSON.stringify(catalog)).digest('hex');
+-  expect(digest(en)).toBe('8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05');
+-  expect(digest(es)).toBe('e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c');
++  expect(digest(en)).toBe('3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8');
++  expect(digest(es)).toBe('c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815');
+ });
+diff --git a/test/i18n-catalog-bytes.check.js b/test/i18n-catalog-bytes.check.js
+index 200f2d3..12bf8f8 100644
+--- a/test/i18n-catalog-bytes.check.js
++++ b/test/i18n-catalog-bytes.check.js
+@@ -6,8 +6,8 @@ import { test } from 'node:test';
+ 
+ test('test_catalogs_source_matches_ticket_bytes', () => {
+   for (const [file, digest] of [
+-    ['en.js', 'e90c4e5afe96211f0222f13168b3c06aabf93ba0ff971846797c9cfb7bdfbd42'],
+-    ['es.js', '71a4695cd8af0f8e67766ba24c9d30515b81dfed70e165e674db863b9324ba98'],
++    ['en.js', '798b5f6d001f6a31d6f41d3c17b47cbe33fd19fadcf55005ec609494d15db8fc'],
++    ['es.js', '7934035228876b941088e72680e0a074d2f59237563425a091a5acf5012daf74'],
+   ]) {
+     const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
+     assert.equal(createHash('sha256').update(source).digest('hex'), digest, file);
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+index e3ba58a..0ac5c7b 100644
+--- a/test/i18n.test.js
++++ b/test/i18n.test.js
+@@ -95,8 +95,8 @@ test('test_catalogs_export_frozen_matching_entries', async () => {
+ test('test_catalogs_export_the_exact_ordered_translations', async () => {
+   // Hash the ordered exports here; the separate Node check verifies the pristine source bytes.
+   for (const [file, digest] of [
+-    ['en', '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
+-    ['es', 'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
++    ['en', '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
++    ['es', 'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
+   ]) {
+     const { default: catalog } = await load(file);
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex'), file).toBe(digest);
+diff --git a/test/shown-text-contract.test.js b/test/shown-text-contract.test.js
+index 8429379..e73d163 100644
+--- a/test/shown-text-contract.test.js
++++ b/test/shown-text-contract.test.js
+@@ -24,12 +24,12 @@ test('test_styles_display_text_uses_exact_isolation_selectors', () => {
+ test('test_catalog_regressions_ticket_hash_updates_are_exact', () => {
+   const files = [
+     ['i18n-catalog-bytes.check.js', '5d51889583b8db7d64dc5570a21ce28504f61ba27c64ad25a9d325a7444647eb', [
+-      ['e90c4e5afe96211f0222f13168b3c06aabf93ba0ff971846797c9cfb7bdfbd42', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
+-      ['71a4695cd8af0f8e67766ba24c9d30515b81dfed70e165e674db863b9324ba98', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++      ['798b5f6d001f6a31d6f41d3c17b47cbe33fd19fadcf55005ec609494d15db8fc', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
++      ['7934035228876b941088e72680e0a074d2f59237563425a091a5acf5012daf74', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
+     ]],
+     ['i18n.test.js', 'c7c9d989447cdf0a187ba83907eb125f8fa99f6c6e5ea5b28e2577c26c6719ee', [
+-      ['8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
+-      ['e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
++      ['3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
++      ['c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
+     ]],
+   ];
+   for (const [file, digest, replacements] of files) {
+diff --git a/test/shown-text.test.js b/test/shown-text.test.js
+index f83a4bb..70830ea 100644
+--- a/test/shown-text.test.js
++++ b/test/shown-text.test.js
+@@ -98,7 +98,7 @@ test('test_catalogs_ticket_entries_match_order_and_translation', () => {
+   for (const [lang, catalog, groups] of [['en', en, enGroups], ['es', es, esGroups]]) {
+     setLanguage(lang);
+     const entries = Object.entries(catalog);
+-    expect(entries).toHaveLength(267);
++    expect(entries).toHaveLength(269);
+     for (const [anchor, group] of Object.entries(groups)) {
+       const offset = entries.findIndex(([key]) => key === anchor);
+       expect(offset).toBeGreaterThanOrEqual(0);
+-- 
+2.43.0
+
