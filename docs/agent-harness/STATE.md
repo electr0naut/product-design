@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-11T21:02:56+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-12T01:11:51+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- block: FXL-89 · planner
+- decision applied D-20261212-1: ticket.md written for FXL-89; card text replaced on: planner, implementer, gatekeeper, reviewer, scribe [commit af9de9416da6, 2026-12-12T00:10:25+00:00, signature: by a listed key]
+- decision applied D-20261212-2: unblocked t_4fc7d580 (FXL-89 · planner) [commit af9de9416da6, 2026-12-12T00:10:25+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -114,10 +115,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-86** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-87** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-88** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-89** (open): gatekeeper: todo, implementer: todo, planner: blocked, reviewer: todo, scribe: todo, triage: done
+- **FXL-89** (open): gatekeeper: todo, implementer: todo, planner: ready, reviewer: todo, scribe: todo, triage: done
 
 ## Blocks
-- FXL-89 · planner (`t_4fc7d580`), head `None`: AC12’s nine-line limit conflicts with the required catalogue additions: the unchanged FXL-87 catalogue test fails (265 expected, 267 actual) and also pins both old ordered hashes. Please authorize updating lines 10, 12, and 17 of test/fxl87-catalog.test.js in addition to the nine listed lines.
+- none
 
 ## Holds
 - none
@@ -126,7 +127,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 {'ticket': 'FXL-88', 'enabled': True, 'passed': 1241, 'total': 1241, 'regressions': [], 'trusted_main': '655888278c62f2cfbe79933bb49d51c248bbc649'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-11 23:30 +0100: 2 calls, $2.19 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
