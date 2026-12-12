@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-12T04:56:43+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-12T06:02:56+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261212-7: refreshed the fix-lens copies from 3fc19db747a2: design sha256 d8c1a719d75f, 95 hidden test files [commit be57726ad417, 2026-12-12T03:55:24+00:00, signature: by a listed key]
-- decision applied D-20261212-8: loaded 1 ticket(s) from 3fc19db747a2. FXL-92: triage t_e1c462db, gate t_8e51f207, triage waits on accept FXL-91 [commit be57726ad417, 2026-12-12T03:55:24+00:00, signature: by a listed key]
+- finished: FXL-92
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -118,7 +117,8 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-89** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-90** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-91** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-92** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-92** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+  - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
 
 ## Blocks
 - none
@@ -127,10 +127,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-91', 'enabled': True, 'passed': 1348, 'total': 1348, 'regressions': [], 'trusted_main': 'b6f6031df36800276b2add7f16950c00c9c846ab'}
+{'ticket': 'FXL-92', 'enabled': True, 'passed': 1400, 'total': 1400, 'regressions': [], 'trusted_main': 'c31560cf26ad59c8b21f39af9e3b5d5718fb0508'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-12 09:30 +0100: 1 calls, $1.41 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-12 09:30 +0100: 2 calls, $3.09 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
