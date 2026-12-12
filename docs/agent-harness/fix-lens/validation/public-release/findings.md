@@ -189,3 +189,37 @@ the 76 existing test lines ("Yes, permit"), in answer to the two questions of th
 in `prd.md` and `technical-design.md`; the six tickets are in `tickets/` (FXL-87 to FXL-92). None is
 loaded yet: loading waits for the weekly Claude allowance, at 91% until 2026-12-11 19:00 CET, so that a
 review is not cut off. The hidden files of each ticket are put into `acceptance/` when it is loaded.
+
+## The second fix round landed (2026-12-12)
+
+FXL-87 to FXL-92 landed one at a time, each with the whole hidden suite passing (1,400 of 1,400 after
+FXL-92) and no fix pass. Each ticket's changed lines in existing tests are lines the owner permitted,
+including the lines added on 2026-12-11 and 2026-12-12. The reviewer's run of the repository's tests on
+the landed code after FXL-92 gives 1,205 of 1,205. The release rebuilt from it has 39 files, its
+`SHA256SUMS` checks, and a second build is byte-identical.
+
+For the report:
+- Mutation: FXL-87 1 survivor (`limits.js` refusal's empty `candidates`, unused by callers); FXL-88 50 of
+  167, almost all repeated `checkActive()` calls on the gzip path; FXL-91 1 survivor (the meta-count check
+  of `build-release.mjs:95`). FXL-92 hit the runner's 900 s cap; the reviewer ran it uncapped on its changed
+  lines: 385 mutants, 322 killed, 60 survived, 2 not covered, score 83.85%. The three gzip test files were
+  left out of that run (Node's own unhandled rejections stop the tool's first pass), so the `filework.js:422`
+  survivor is not meaningful.
+- Of the 62 FXL-92 survivors, 46 change no result: early exits and caps that only save work
+  (`framing.js` 122, 127, 142, 150, 168 and the size test of 125; `pieces.js` 93-95; `delimited.js`
+  111, 123, 178, 241, 242), guards no caller reaches (`framing.js` 65, 70; `decimal.js` 5; `present.js`
+  155, 176; `delimited.js` 173, 175, 239), and one equivalent value (`delimited.js:104`, where `+1` and
+  `-1` give the same empty slice).
+- 16 are real gaps in the tests, not in the code: (a) `framing.js:125`, a log over 64 KiB with `8=FIX`
+  but no `10=` would be read as empty if the marker test were inverted, and no test has such a log (2);
+  (b) `framing.js:154`, no test checks that a field without `=` or with a non-number tag is left out of a
+  message's decoded fields (3); (c) `framing.js:236`, no test has a BodyLength such as `12x` (2);
+  (d) `framing.js:32`, no test has a field beginning `10=` and longer than six characters under a written
+  separator (1); (e) `groups.js:95`, no test has an empty group count (2); (f) `delimited.js:245`, the
+  too-many-cells test does not check `reading.ok` (1); (g) `delimited.js:212`, blank continuation lines
+  in the cell count (3); (h) the default `countPastMessages` with more than 10,001 headerless lines (2).
+  None changes what the release does today; (a) and (b) are worth tests before later changes to framing.
+- FXL-92's planner card fell back from the planned model to qwen3.7-plus; the write-up step took 42 to
+  49 minutes and 83 to 107 calls per ticket; FXL-89 was blocked about 4 hours on tests that pinned the
+  catalogue's size and hashes, after which the reviewer added a check of each landed ticket's new tests
+  against the next tickets' reference builds.
