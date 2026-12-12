@@ -12,7 +12,7 @@ import { auditPage } from "../tools/audit-source.mjs";
 
 vi.setConfig({ testTimeout: 900_000, hookTimeout: 120_000 });
 
-const META = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const META = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const HEADERS = [
   ["Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"],
   ["Strict-Transport-Security", "max-age=31536000; includeSubDomains"],

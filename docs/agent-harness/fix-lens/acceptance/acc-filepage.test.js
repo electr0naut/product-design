@@ -743,6 +743,7 @@ test("the only worker is the page's own module worker, made in main.js; nothing 
 
 test("the policy of the page is unchanged, and it lets the page's own worker run", () => {
   const html = readFileSync("index.html", "utf8");
-  expect(html).toContain(`content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"`);
-  expect(html).not.toMatch(/worker-src|script-src|unsafe/);
+  // since FXL-91 the page names the sources of the header; the worker is allowed by worker-src 'self'
+  expect(html).toContain(`content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"`);
+  expect(html).not.toMatch(/unsafe|data:|blob:/);
 });
