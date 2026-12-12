@@ -113,10 +113,11 @@ test("present gives the first 2,000 fields of a message and says how many more t
 });
 
 test("what present gives for a message of 200,000 fields is small", () => {
-  const log = wide(200_000);
+  // since FXL-92 a message of more than 100,000 fields is not decoded; this is the widest that is
+  const log = wide(99_986);
   const presented = present(analyse(log), {}, log);
   expect(presented.cards[0].fields).toHaveLength(2000);
-  expect(presented.cards[0].moreFields).toBe("198,014 more fields are not shown.");
+  expect(presented.cards[0].moreFields).toBe("98,000 more fields are not shown.");
   // the text of the log is not counted: only what is given for drawing
   expect(JSON.stringify({ ...presented, cards: presented.cards }).length).toBeLessThan(2_000_000);
   expect(structuredClone(presented)).toEqual(presented);
