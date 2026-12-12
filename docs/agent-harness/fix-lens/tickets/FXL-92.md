@@ -353,6 +353,25 @@ ticket also changes the four lines more below, and no other line of them. The ow
 -  expect(splitMessages).toHaveBeenCalledTimes(1);
 ```
 
+**Added on 2026-12-12, after FXL-89 landed.** FXL-89 added a test that pins the same values, so this
+ticket also changes the three lines below, and no other line of it. The owner permitted these lines on
+2026-12-12. The old values are those the file holds before this ticket.
+
+`test/fxl89-catalog.test.js`, lines 18, 20 and 21 (a test FXL-89 added; it holds the number of entries
+and the same two hashes as `test/i18n.test.js`):
+
+```
+-  expect(keys).toHaveLength(269);
+-  expect(digest(en)).toBe('3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8');
+-  expect(digest(es)).toBe('c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815');
++  expect(keys).toHaveLength(274);
++  expect(digest(en)).toBe('f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850');
++  expect(digest(es)).toBe('199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72');
+```
+
+New tests do not repeat the number of catalogue entries or the catalogue hashes; the existing tests
+named in this ticket already hold them. The owner approved this sentence on 2026-12-12.
+
 Files expected to change: `src/framing.js`, `src/pieces.js`, `src/limits.js`, `src/readers/delimited.js`,
 `src/filework.js`, `src/decimal.js`, `src/present.js`, `src/timeline.js`, `src/sessions.js`,
 `src/groups.js`, `src/i18n/en.js`, `src/i18n/es.js`; the eight existing test files named above (the

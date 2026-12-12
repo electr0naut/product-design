@@ -307,5 +307,24 @@ ticket also changes the three lines more below, and no other line of them. The o
 +    expect(keys).toHaveLength(269);
 ```
 
+**Added on 2026-12-12, after FXL-89 landed.** FXL-89 added a test that pins the same values, so this
+ticket also changes the three lines below, and no other line of it. The owner permitted these lines on
+2026-12-12. The old values are those the file holds before this ticket.
+
+`test/fxl89-catalog.test.js`, lines 18, 20 and 21 (a test FXL-89 added; it holds the number of entries
+and the same two hashes as `test/i18n.test.js`):
+
+```
+-  expect(keys).toHaveLength(267);
+-  expect(digest(en)).toBe('8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05');
+-  expect(digest(es)).toBe('e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c');
++  expect(keys).toHaveLength(269);
++  expect(digest(en)).toBe('3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8');
++  expect(digest(es)).toBe('c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815');
+```
+
+New tests do not repeat the number of catalogue entries or the catalogue hashes; the existing tests
+named in this ticket already hold them. The owner approved this sentence on 2026-12-12.
+
 Files expected to change: `src/summary.js`, `src/orderbook.js`, `src/i18n/en.js`, `src/i18n/es.js`; the
 nine pinned lines above and the three of `test/fxl87-catalog.test.js`; new tests in `test/cancel-before-fill.test.js`.

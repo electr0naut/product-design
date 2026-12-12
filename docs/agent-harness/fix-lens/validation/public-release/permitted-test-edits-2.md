@@ -361,3 +361,30 @@ FXL-90 and FXL-92 with the landed FXL-87 and FXL-88 tests.
   ```
   - expect(splitMessages).toHaveBeenCalledTimes(1);
   ```
+
+## Added on 2026-12-12, after FXL-89 landed
+
+Permitted by Ubay Gonzalez on 2026-12-12 ("Yes, permit"): a test FXL-89 added pins the catalogue size and
+hashes. Checked on the reference changes of FXL-90 and FXL-92 with the landed FXL-89 tests.
+
+### FXL-90 (added 2026-12-12)
+- `fxl89-catalog.test.js:18,20,21` — the number of entries and the two catalogue hashes
+  ```
+  - expect(keys).toHaveLength(267);
+  - expect(digest(en)).toBe('8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05');
+  - expect(digest(es)).toBe('e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c');
+  + expect(keys).toHaveLength(269);
+  + expect(digest(en)).toBe('3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8');
+  + expect(digest(es)).toBe('c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815');
+  ```
+
+### FXL-92 (added 2026-12-12)
+- `fxl89-catalog.test.js:18,20,21` — the number of entries and the two catalogue hashes
+  ```
+  - expect(keys).toHaveLength(269);
+  - expect(digest(en)).toBe('3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8');
+  - expect(digest(es)).toBe('c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815');
+  + expect(keys).toHaveLength(274);
+  + expect(digest(en)).toBe('f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850');
+  + expect(digest(es)).toBe('199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72');
+  ```

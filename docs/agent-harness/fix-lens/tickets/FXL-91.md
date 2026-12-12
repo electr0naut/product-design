@@ -207,6 +207,9 @@ changes exactly these four lines, and no other line of an existing test. The own
 +  expect(html.split('\n')[3]).toBe(`  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`);
 ```
 
+**Added on 2026-12-12.** New tests do not repeat the number of catalogue entries or the catalogue
+hashes; existing tests already hold them. The owner approved this sentence on 2026-12-12.
+
 Files expected to change: `index.html`, `tools/build-release.mjs`, `tools/audit-source.mjs`,
 `tools/build-dictionary.mjs`, `vendor/orchestra/SOURCE.md` (the three lines),
 `src/dictionary/SOURCE.md` (rebuilt); the four existing test files named above (one line each); new
