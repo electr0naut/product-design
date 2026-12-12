@@ -1,0 +1,7 @@
+{
+  "id": "D-20261130-11",
+  "action": "refresh_copies",
+  "key": "FXL-49",
+  "commit": "e2ea69fd6007acece4263d49eb2dccfc226eed3f",
+  "reason": "Two corrections approved by Ubay Gonzalez on 2026-11-30 ('approved on all suggestions'): design section 29 now says a restarting Logon marked 43=Y does not take the numbers back to 1, which is what ticket FXL-49 and its hidden tests already say; design section 28 and PRD AC-081 now read EndSeqNo 999999 as 'to the latest' on FIX.4.0, FIX.4.1 and FIX.4.2. One hidden test file is new, acc-resend-early.test.js, for ticket FXL-52, which is not loaded yet; one of its three tests fails until FXL-52 lands and has never passed, so it is no regression. Checked in a throwaway container: the reference build of FXL-51 with the one-line change passes 710 of 710. The queue is empty, so no card reads the copies while they change."
+}

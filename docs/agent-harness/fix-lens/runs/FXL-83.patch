@@ -1,0 +1,760 @@
+From 667bfe622edb0f9760a6c1ed85bed17908f594b4 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 8 Dec 2026 13:51:44 +0100
+Subject: [PATCH] FXL-83 Bound execution copies, resend coverage, and fill
+ provenance
+
+---
+ src/orderbook.js          |  48 +++++++++---
+ src/present.js            |  13 +++-
+ src/timeline.js           | 133 ++++++++++++++++++++-------------
+ test/fxl83-growth.test.js | 150 ++++++++++++++++++++++++++++++++++++++
+ test/logic-i18n.test.js   |   4 +-
+ test/orderbook.test.js    |   4 +-
+ test/page.test.js         |  24 ++++++
+ test/present.test.js      |  83 +++++++++++++++++++++
+ test/timeline.test.js     |  69 +++++++++++++++++-
+ 9 files changed, 461 insertions(+), 67 deletions(-)
+ create mode 100644 test/fxl83-growth.test.js
+
+diff --git a/src/orderbook.js b/src/orderbook.js
+index 95480fe..830a4e8 100644
+--- a/src/orderbook.js
++++ b/src/orderbook.js
+@@ -3,6 +3,7 @@ import { ZERO, add, agrees, compare, multiply, parse, quotient, subtract, text a
+ 
+ const TERMINAL = new Set(['cancelled', 'rejected', 'expired', 'doneForDay']);
+ const SOURCE_LIMIT = 10;
++const ALSO_LIMIT = 20;
+ const FILL_REASON = 'orderbook.notCheckedFill';
+ const REFERENCE_REASON = 'orderbook.notCheckedReference';
+ const TRUNCATED_REASON = 'orderbook.notCheckedTruncated';
+@@ -33,7 +34,10 @@ function duplicates(records) {
+   const also = new Map();
+   for (const numbers of keyed.values()) {
+     if (numbers.length < 2) continue;
+-    for (const number of numbers) also.set(number, numbers.filter(other => other !== number));
++    // A shared prefix of one extra entry still gives each report twenty peers after omitting itself.
++    const many = numbers.length > ALSO_LIMIT + 1
++      ? { first: numbers.slice(0, ALSO_LIMIT + 1), count: numbers.length - 1 } : null;
++    for (const number of numbers) also.set(number, many ?? numbers.filter(other => other !== number));
+   }
+   return also;
+ }
+@@ -87,11 +91,13 @@ function totals(walk, execution, operation) {
+ // The executions that still count, in log order; a corrected execution keeps its fill's number.
+ function source(walk) {
+   const numbers = [];
+-  for (const execution of walk.list) if (!execution.removed) numbers.push(execution.number);
++  for (let fill = walk.firstFill; fill !== null && numbers.length < SOURCE_LIMIT; fill = fill.next) {
++    numbers.push(fill.number);
++  }
+   const parts = walk.base === null ? [] : [t('orderbook.sourceBase', { number: walk.base, quantity: walk.baseQty })];
+-  for (const number of numbers.slice(0, SOURCE_LIMIT)) parts.push(`#${number}`);
++  for (const number of numbers) parts.push(`#${number}`);
+   let written = parts.join(', ');
+-  if (numbers.length > SOURCE_LIMIT) written = t('orderbook.sourceMore', { list: written, count: numbers.length - SOURCE_LIMIT });
++  if (walk.fillCount > SOURCE_LIMIT) written = t('orderbook.sourceMore', { list: written, count: walk.fillCount - SOURCE_LIMIT });
+   return { written: written || t('orderbook.noFills'), from: walk.base === null ? numbers : [walk.base, ...numbers] };
+ }
+ 
+@@ -103,10 +109,32 @@ function startAgain(walk, record, reason) {
+   const price = parse(avgPx);
+   walk.numerator = walk.qty && price ? multiply(walk.qty, price) : null;
+   walk.executions.clear();
+-  walk.list = [];
++  walk.firstFill = walk.lastActiveFill = null;
++  walk.fillCount = 0;
+   note(walk, record.number, t(reason));
+ }
+ 
++// Only active fills are linked; the execution map keeps cancelled references resolvable.
++function appendFill(walk, fill) {
++  fill.prev = walk.lastActiveFill;
++  fill.next = null;
++  if (walk.lastActiveFill === null) walk.firstFill = fill;
++  else walk.lastActiveFill.next = fill;
++  walk.lastActiveFill = fill;
++  walk.fillCount += 1;
++}
++
++function removeFill(walk, fill) {
++  const { prev, next } = fill;
++  if (prev === null) walk.firstFill = next;
++  else prev.next = next;
++  if (next === null) walk.lastActiveFill = prev;
++  else next.prev = prev;
++  fill.prev = fill.next = null;
++  fill.removed = true;
++  walk.fillCount -= 1;
++}
++
+ // A reason means the report cannot be applied to the executions we know about.
+ function applyReport(walk, record, key) {
+   const { order } = record;
+@@ -115,7 +143,7 @@ function applyReport(walk, record, key) {
+     if (!amounts) return FILL_REASON;
+     const execution = { number: record.number, qty: amounts.qty, notional: amounts.notional, removed: false };
+     if (key !== null) walk.executions.set(key, execution);
+-    walk.list.push(execution);
++    appendFill(walk, execution);
+     totals(walk, execution, add);
+   } else if (order.kind === 'tradeCancel' || order.kind === 'tradeCorrect') {
+     const execution = walk.executions.get(executionKey(order, order.execRefId));
+@@ -123,7 +151,7 @@ function applyReport(walk, record, key) {
+     if (order.kind === 'tradeCancel') {
+       if (!execution.removed) {
+         totals(walk, execution, subtract);
+-        execution.removed = true;
++        removeFill(walk, execution);
+       }
+     } else {
+       if (!execution.removed) {
+@@ -168,15 +196,16 @@ function fillChecks(walk, record, cumQty, avgPx) {
+       t('orderbook.cumQty', { cumQty: order.cumQty, total: format(walk.qty), source: provenance.written }), provenance.from);
+   }
+   if (!avgPx || walk.numerator === null) return;
+-  provenance ??= source(walk);
+   if (compare(walk.qty, ZERO) === 0) {
+     if (compare(avgPx, ZERO) !== 0) {
++      provenance ??= source(walk);
+       finding(walk, number, 'avg_px',
+         t('orderbook.avgPxZero', { avgPx: order.avgPx, source: provenance.written }), provenance.from);
+     }
+     return;
+   }
+   if (agrees(avgPx, walk.numerator, walk.qty)) return;
++  provenance ??= source(walk);
+   const average = quotient(walk.numerator, walk.qty);
+   finding(walk, number, 'avg_px',
+     t('orderbook.avgPx', {
+@@ -307,7 +336,8 @@ function readOrder(group, byNumber) {
+   }
+   const terms = firstNew ?? firstNonRepeat ?? records[0];
+   const walk = {
+-    seen: new Set(), executions: new Map(), list: [], qty: ZERO, numerator: ZERO, first: true,
++    seen: new Set(), executions: new Map(), qty: ZERO, numerator: ZERO, first: true,
++    firstFill: null, lastActiveFill: null, fillCount: 0,
+     base: null, baseQty: null, notes: new Map(), findings: new Map(), previous: null,
+     lastFill: null, terms, changedReplace: false, hadNew: false,
+   };
+diff --git a/src/present.js b/src/present.js
+index 4bf4941..928fc23 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -282,11 +282,18 @@ function alsoName(number, byNumber) {
+   return hasText(to) ? t('present.alsoTo', { number, target: to }) : `#${number}`;
+ }
+ 
+-function alsoSentence(numbers, byNumber) {
++function alsoSentence(also, self, byNumber) {
++  if (!also || (Array.isArray(also) && !also.length)) return null;
++  const many = !Array.isArray(also);
++  // The shared prefix has one extra slot so skipping self still leaves enough peers.
++  const shown = many ? also.first.length - 1 : also.length;
++  const numbers = many ? also.first.filter(number => number !== self).slice(0, shown) : also;
+   const items = numbers.map(number => alsoName(number, byNumber));
+   const last = items[items.length - 1];
+   const joined = items.length === 1 ? last : t('present.listAnd', { items: items.slice(0, -1).join(', '), last });
+-  return tn('present.also', items.length, { list: joined });
++  return many
++    ? t('present.alsoMany', { count: also.count.toLocaleString('en-US'), shown, list: joined })
++    : tn('present.also', items.length, { list: joined });
+ }
+ 
+ function answerText(record, unanswered) {
+@@ -350,7 +357,7 @@ function cardOf({ message, error, number }, hasGroups, byNumber, budget, detail
+     findings: allFindings.slice(0, findingCount).map(finding => finding.text),
+     moreFindings: omission('present.moreFindings', allFindings.length - findingCount),
+     notes: [...(message.notes ?? [])],
+-    also: message.also?.length ? alsoSentence(message.also, byNumber) : null,
++    also: alsoSentence(message.also, number, byNumber),
+     fields, moreFields: omission('present.moreFields', detail.fields.length - fieldCount), pickNumber: number,
+   };
+ }
+diff --git a/src/timeline.js b/src/timeline.js
+index 12a0ef4..d35c26d 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -51,36 +51,58 @@ function describeReject(event, type, value, carried) {
+   event.detail = parts.length ? parts.join('; ') : null;
+ }
+ 
+-// Work with inclusive runs, never with one entry per requested number.
+-function mergeRuns(runs) {
+-  runs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+-  const merged = [];
+-  for (const [from, to] of runs) {
+-    const last = merged[merged.length - 1];
+-    if (!last || from > last[1] + 1n) merged.push([from, to]);
+-    else if (to > last[1]) last[1] = to;
++const UNANSWERED = 0, GAP_FILLED = 1, RESENT = 2;
++
++// Index the half-open spans between adjacent endpoints, not individual FIX numbers.
++// Each update raises coverage to at least its level (resent outranks gap-filled).
++// Track the lowest and highest level at each node so queries skip uniform spans,
++// including ones where resends mask arbitrarily many earlier gap-fill boundaries.
++function resendCoverage(points) {
++  const spans = points.length - 1;
++  const floor = new Uint8Array(4 * spans);
++  const low = new Uint8Array(floor.length);
++  const high = new Uint8Array(floor.length);
++
++  function raise(node, left, right, begin, end, level) {
++    if (end <= left || right <= begin || level <= low[node]) return;
++    if (begin <= left && right <= end) {
++      floor[node] = level;
++      low[node] = level;
++      high[node] = Math.max(high[node], level);
++      return;
++    }
++    const mid = Math.floor((left + right) / 2), child = 2 * node;
++    raise(child, left, mid, begin, end, level);
++    raise(child + 1, mid, right, begin, end, level);
++    low[node] = Math.max(floor[node], Math.min(low[child], low[child + 1]));
++    high[node] = Math.max(floor[node], high[child], high[child + 1]);
+   }
+-  return merged;
+-}
+ 
+-// Both inputs are sorted, merged runs. Retain a cut if it may span the next run too.
+-function subtractRuns(runs, cuts) {
+-  const remaining = [];
+-  let i = 0;
+-  for (const [from, to] of runs) {
+-    let cursor = from;
+-    while (i < cuts.length && cuts[i][0] <= to) {
+-      const [start, end] = cuts[i];
+-      if (end >= cursor) {
+-        if (start > cursor) remaining.push([cursor, start - 1n]);
+-        cursor = end + 1n;
+-      }
+-      if (end >= to) break;
+-      i += 1;
++  function collect(node, left, right, begin, end, inherited, runs) {
++    if (end <= left || right <= begin) return;
++    const level = Math.max(inherited, low[node]);
++    if (level >= high[node]) {
++      const from = points[Math.max(left, begin)], to = points[Math.min(right, end)] - 1n;
++      const run = runs[level];
++      const last = run[run.length - 1];
++      if (last && last[1] + 1n === from) last[1] = to;
++      else run.push([from, to]);
++      return;
+     }
+-    if (cursor <= to) remaining.push([cursor, to]);
++    const mid = Math.floor((left + right) / 2), child = 2 * node;
++    const nextFloor = Math.max(inherited, floor[node]);
++    collect(child, left, mid, begin, end, nextFloor, runs);
++    collect(child + 1, mid, right, begin, end, nextFloor, runs);
+   }
+-  return remaining;
++
++  return {
++    add(begin, end, level) { raise(1, 0, spans, begin, end, level); },
++    runs(begin, end) {
++      const runs = [[], [], []];
++      collect(1, 0, spans, begin, end, UNANSWERED, runs);
++      return runs;
++    },
++  };
+ }
+ 
+ function queueRequest(event, begin, end, version, opposite) {
+@@ -91,34 +113,40 @@ function queueRequest(event, begin, end, version, opposite) {
+   const latest = end === 0n ||
+     (end === 999999n && (version === 'FIX.4.0' || version === 'FIX.4.1' || version === 'FIX.4.2'));
+   const to = latest ? (opposite.highest > begin ? opposite.highest : begin) : end;
+-  opposite.pending.push({ event, begin, end, to, latest, resents: [], fills: [] });
++  opposite.resendLedger.push({ event, begin, end, to, latest, stop: to + 1n });
+ }
+ 
+-function finishRequests(stream) {
++function writeResend({ event, begin, end, to, latest }, [unanswered, gapFilled, resent]) {
+   const numbers = runs => runs.map(([from, to]) => [Number(from), Number(to)]);
+-  for (const { event, begin, end, to, latest, resents, fills } of stream.pending) {
+-    const resent = mergeRuns(resents);
+-    const gapFilled = subtractRuns(mergeRuns(fills), resent);
+-    const unanswered = subtractRuns(subtractRuns([[begin, to]], resent), gapFilled);
+-    const parts = [t(latest ? 'timeline.askedLatest' : 'timeline.asked', { begin, end: to })];
+-    for (const [key, runs] of [['timeline.resent', resent], ['timeline.gapFilled', gapFilled], ['timeline.notAnswered', unanswered]]) {
+-      if (runs.length) parts.push(t(key, { runs: runs.map(([lo, hi]) => lo === hi ? `${lo}` : `${lo}-${hi}`).join(', ') }));
+-    }
+-    event.detail = parts.join('; ');
+-    event.resend = {
+-      begin: Number(begin), end: Number(end), to: Number(to),
+-      resent: numbers(resent), gapFilled: numbers(gapFilled), unanswered: numbers(unanswered),
+-    };
++  const parts = [t(latest ? 'timeline.askedLatest' : 'timeline.asked', { begin, end: to })];
++  for (const [key, runs] of [['timeline.resent', resent], ['timeline.gapFilled', gapFilled], ['timeline.notAnswered', unanswered]]) {
++    if (runs.length) parts.push(t(key, { runs: runs.map(([lo, hi]) => lo === hi ? `${lo}` : `${lo}-${hi}`).join(', ') }));
+   }
+-  stream.pending.length = 0;
++  event.detail = parts.join('; ');
++  event.resend = {
++    begin: Number(begin), end: Number(end), to: Number(to),
++    resent: numbers(resent), gapFilled: numbers(gapFilled), unanswered: numbers(unanswered),
++  };
+ }
+ 
+-function recordAnswer(pending, seq, last, isGapFill) {
+-  for (const request of pending) {
+-    if (seq < request.begin || seq > request.to) continue;
+-    if (isGapFill) request.fills.push([seq, last < request.to ? last : request.to]);
+-    else request.resents.push([seq, seq]);
++function finishRequests({ resendLedger: ledger }) {
++  if (!ledger.length) return;
++  const endpoints = new Set();
++  for (const { begin, stop } of ledger) {
++    endpoints.add(begin);
++    endpoints.add(stop);
++  }
++  const points = [...endpoints].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
++  const index = new Map(points.map((point, i) => [point, i]));
++  const coverage = resendCoverage(points);
++  // At a request, only answers later in this responding stream's epoch are indexed.
++  for (let i = ledger.length - 1; i >= 0; i -= 1) {
++    const item = ledger[i];
++    const begin = index.get(item.begin), end = index.get(item.stop);
++    if (item.event) writeResend(item, coverage.runs(begin, end));
++    else coverage.add(begin, end, item.level);
+   }
++  ledger.length = 0;
+ }
+ 
+ // Round-trip through ISO to reject dates JavaScript would otherwise normalize.
+@@ -209,7 +237,7 @@ export function buildTimeline(messages, found) {
+     const key = `${session}:${direction}`;
+     if (!streams.has(key)) {
+       streams.set(key, {
+-        expected: undefined, carried: new Map(), firstByFields: new Map(), highest: 0n, pending: [],
++        expected: undefined, carried: new Map(), firstByFields: new Map(), highest: 0n, resendLedger: [],
+         lastTime: null, testRequests: new Map(),
+       });
+     }
+@@ -248,8 +276,13 @@ export function buildTimeline(messages, found) {
+       if (!possDup && seq > stream.highest) stream.highest = seq;
+       const next = type === '4' ? integer(value(36)) : null;
+       // Non-identical resends still answer a request even if sequence tracking links them to an earlier frame.
+-      if (isGapFill && next !== null && next > seq) recordAnswer(stream.pending, seq, next - 1n, true);
+-      else if (type !== '4' && possDup) recordAnswer(stream.pending, seq, seq, false);
++      if (stream.resendLedger.length) {
++        if (isGapFill && next !== null && next > seq) {
++          stream.resendLedger.push({ begin: seq, stop: next, level: GAP_FILLED });
++        } else if (type !== '4' && possDup) {
++          stream.resendLedger.push({ begin: seq, stop: seq + 1n, level: RESENT });
++        }
++      }
+       const { expected, carried } = stream;
+       const compare = seen && (type !== '4' || isGapFill);
+       const sequenceEvent = (name, detail) => events.push({ ...common, kind: 'session', name, detail });
+diff --git a/test/fxl83-growth.test.js b/test/fxl83-growth.test.js
+new file mode 100644
+index 0000000..8f22799
+--- /dev/null
++++ b/test/fxl83-growth.test.js
+@@ -0,0 +1,150 @@
++// @vitest-environment node
++import { expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { buildMessage } from './helpers/fix.js';
++
++function retained(value, seen = new Set()) {
++  if (typeof value === 'string') return value.length;
++  if (value === null || typeof value !== 'object' || seen.has(value)) return 0;
++  seen.add(value);
++  let size = 0;
++  if (value instanceof Map) {
++    for (const [key, item] of value) size += 1 + retained(key, seen) + retained(item, seen);
++  } else if (value instanceof Set) {
++    for (const item of value) size += 1 + retained(item, seen);
++  } else if (Array.isArray(value)) {
++    for (const item of value) size += 1 + retained(item, seen);
++  } else {
++    for (const key of Reflect.ownKeys(value)) size += 1 + retained(value[key], seen);
++  }
++  return size;
++}
++
++const countedMethods = ['slice', 'splice', 'concat', 'filter', 'map', 'some', 'every', 'find',
++  'findIndex', 'findLast', 'indexOf', 'includes', 'forEach', 'reduce', 'join', 'sort',
++  'flatMap', 'unshift', 'shift'];
++
++function measureArrays(run) {
++  const descriptors = new Map();
++  let work = 0;
++  function wrap(key, wrapper) {
++    const desc = Object.getOwnPropertyDescriptor(Array.prototype, key);
++    descriptors.set(key, desc);
++    Object.defineProperty(Array.prototype, key, { ...desc, value: wrapper(desc.value) });
++  }
++  try {
++    wrap('push', original => function (...args) {
++      work += args.length;
++      return Reflect.apply(original, this, args);
++    });
++    for (const key of countedMethods) {
++      wrap(key, original => function (...args) {
++        work += this.length + 1;
++        return Reflect.apply(original, this, args);
++      });
++    }
++    wrap(Symbol.iterator, original => function () {
++      const iterator = original.call(this);
++      const next = iterator.next;
++      Object.defineProperty(iterator, 'next', { value() {
++        const step = next.call(this);
++        if (!step.done) work += 1;
++        return step;
++      } });
++      return iterator;
++    });
++    const result = run();
++    return { result, work };
++  } finally {
++    for (const [key, desc] of descriptors) Object.defineProperty(Array.prototype, key, desc);
++  }
++}
++
++const frame = (type, from, to, ...tags) => buildMessage([[8, 'FIX.4.4'], [35, type], [49, from], [56, to], ...tags]);
++function fills(n, avgPx, duplicate = false) {
++  return [frame('D', 'CLI', 'EX', [34, 1], [11, 'C'], [55, 'ACME'], [54, 1], [38, n]),
++    ...Array.from({ length: n - 1 }, (_, i) =>
++      frame('8', 'EX', 'CLI', [34, i + 1], [11, 'C'], [37, 'O'], [17, duplicate ? 'E' : `E${i}`],
++        [150, 'F'], [55, 'ACME'], [54, 1], [32, 1], [31, 1], [6, avgPx]))].join('\n');
++}
++
++function resends(n) {
++  const half = n / 2;
++  const requests = Array.from({ length: half }, (_, i) =>
++    frame('2', 'CLI', 'EX', [34, i + 1], [7, 1], [16, 1_000_000 + i]));
++  const answers = Array.from({ length: half }, (_, i) => frame('0', 'EX', 'CLI', [34, i + 1], [43, 'Y']));
++  return requests.concat(answers).join('\n');
++}
++
++function checkRead(result, n) {
++  expect(result.reader.id).toBe('fix');
++  expect(result.ok).toBe(true);
++  expect(result.errors).toEqual([]);
++  expect(result.messages).toHaveLength(n);
++  expect(result.decoded).toHaveLength(n);
++}
++
++function checkGrowth(n, fixture, { countWork = true, extra = 0, check = () => {} } = {}) {
++  const [small, large] = [n, 2 * n].map(size => {
++    const input = fixture(size);
++    const run = () => analyse(input);
++    const { result, work } = countWork ? measureArrays(run) : { result: run() };
++    checkRead(result, size + extra);
++    check(result);
++    return { result, work, kept: retained(result) };
++  });
++  if (countWork) expect(large.work / small.work, 'array-work ratio').toBeLessThanOrEqual(2.5);
++  expect(large.kept / small.kept, 'retained-data ratio').toBeLessThanOrEqual(2.5);
++  return large.result;
++}
++
++const averages = record => record.findings.filter(f => f.rule === 'avg_px');
++
++test('test_analyse_duplicate_execution_reports_keep_at_most_two_point_five_times_the_data', () => {
++  checkGrowth(4000, n => fills(n + 1, 1, true), { countWork: false, extra: 1 });
++}, 25_000);
++
++test('test_analyse_distinct_resend_ranges_share_runs_with_bounded_growth', () => {
++  const result = checkGrowth(4000, resends);
++  const requests = result.timeline.filter(e => e.name === 'ResendRequest');
++  expect(requests).toHaveLength(4000);
++  for (const [i, event] of requests.entries()) {
++    const end = 1_000_000 + i;
++    expect(event.resend).toEqual({ begin: 1, end, to: end, resent: [[1, 4000]], gapFilled: [], unanswered: [[4001, end]] });
++  }
++  expect(requests[0].detail).toBe('asked 1 to 1000000; resent 1-4000; not answered 4001-1000000');
++}, 25_000);
++
++test('test_analyse_wrong_avg_px_caps_provenance_with_bounded_growth', () => {
++  const result = checkGrowth(2000, n => fills(n, 2));
++  expect(averages(result.decoded.at(-1))).toEqual([{
++    rule: 'avg_px', tag: null, index: null,
++    text: 'AvgPx is 2; the fills give 1 (#2, #3, #4, #5, #6, #7, #8, #9, #10, #11 and 3989 more).',
++    from: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
++  }]);
++}, 25_000);
++
++test('test_analyse_wrong_avg_px_with_seven_fills_names_every_source', () => {
++  // A single log crosses the cap: the seventh finding is unchanged, and the
++  // eleventh names the same ten sources as its bounded provenance list.
++  const result = analyse(fills(12, 2));
++  checkRead(result, 12);
++  expect(averages(result.decoded[7])).toEqual([{
++    rule: 'avg_px', tag: null, index: null,
++    text: 'AvgPx is 2; the fills give 1 (#2, #3, #4, #5, #6, #7, #8).',
++    from: [2, 3, 4, 5, 6, 7, 8],
++  }]);
++  expect(averages(result.decoded[11])).toEqual([{
++    rule: 'avg_px', tag: null, index: null,
++    text: 'AvgPx is 2; the fills give 1 (#2, #3, #4, #5, #6, #7, #8, #9, #10, #11 and 1 more).',
++    from: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
++  }]);
++});
++
++test('test_analyse_correct_avg_px_has_no_findings_with_bounded_growth', () => {
++  checkGrowth(4000, n => fills(n, 1), {
++    check: result => {
++      for (const record of result.decoded) expect(averages(record)).toEqual([]);
++    },
++  });
++}, 25_000);
+diff --git a/test/logic-i18n.test.js b/test/logic-i18n.test.js
+index a6b3f94..df31dba 100644
+--- a/test/logic-i18n.test.js
++++ b/test/logic-i18n.test.js
+@@ -893,7 +893,7 @@ test('test_fix_analysis_spanish_details_preserve_joins_and_log_text', () => {
+     expect(fxl77DetailsManyFillsBook().findings.get(13))
+       .toContainEqual({ rule: 'cum_qty', tag: null, index: null,
+         text: 'CumQty is 13; the fills give 12 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 2 more).',
+-        from: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
++        from: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+     expect(fxl77DetailsTerminal('fok', 'filled', [100])).toBe('filled in full');
+     expect(fxl77DetailsTerminal('fok', 'cancelled', [40])).toBe('filled in part, the rest cancelled');
+     expect(fxl77DetailsTerminal('ioc', 'cancelled', [0])).toBe('cancelled without a fill');
+@@ -972,7 +972,7 @@ test('test_fix_analysis_spanish_details_preserve_joins_and_log_text', () => {
+     expect(fxl77DetailsManyFillsBook().findings.get(13))
+       .toContainEqual({ rule: 'cum_qty', tag: null, index: null,
+         text: 'CumQty es 13; las ejecuciones dan 12 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 y 2 más).',
+-        from: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
++        from: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+     expect(fxl77DetailsTerminal('fok', 'filled', [100])).toBe('ejecutada por completo');
+     expect(fxl77DetailsTerminal('fok', 'cancelled', [40])).toBe('ejecutada en parte, el resto cancelado');
+     expect(fxl77DetailsTerminal('ioc', 'cancelled', [0])).toBe('cancelada sin ejecución');
+diff --git a/test/orderbook.test.js b/test/orderbook.test.js
+index c044f16..9441c15 100644
+--- a/test/orderbook.test.js
++++ b/test/orderbook.test.js
+@@ -439,7 +439,7 @@ test('test_order_book_corrected_fills_preserve_original_provenance', async () =>
+   expect(wide.rule).toBe('cum_qty');
+   expect(wide.text)
+     .toBe('CumQty is 12; the fills give 13 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 3 more).');
+-  expect(wide.from).toEqual(Array.from({ length: 13 }, (_, index) => index + 1));
++  expect(wide.from).toEqual(Array.from({ length: 10 }, (_, index) => index + 1));
+ });
+ 
+ test('test_order_book_checks_preserve_frozen_inputs', async () => {
+@@ -479,7 +479,7 @@ test('test_order_book_nine_thousand_checked_reports_finish_under_one_second', as
+   expect(finding.rule).toBe('cum_qty');
+   expect(finding.text)
+     .toBe('CumQty is 8999; the fills give 9000 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 8990 more).');
+-  expect(finding.from).toHaveLength(9000);
++  expect(finding.from).toHaveLength(10);
+ });
+ 
+ 
+diff --git a/test/page.test.js b/test/page.test.js
+index eac9e58..4a8586a 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -1000,3 +1000,27 @@ test('test_page_order_find_clear_restores_all_orders_from_first_page', async ()
+   expect(orderPageInfo()).toBe('Orders 1 to 200 of 203');
+   expect(orderFirstPick()).toBe('OTHER1');
+ });
++
++
++test('test_page_pasting_three_thousand_execution_copies_draws_short_also_paragraphs', async () => {
++  await start();
++  const fix = (type, from, to, ...fields) =>
++    buildMessage([[8, 'FIX.4.4'], [35, type], [49, from], [56, to], ...fields]);
++  const order = fix('D', 'CLI', 'EX', [34, 1], [11, 'C'], [55, 'ACME'], [54, 1], [38, 5]);
++  // Exercise the same cap on a small log before asking jsdom to draw a whole page.
++  for (const [size, count] of [[22, '21'], [3000, '2,999']]) {
++    decodeFrames([order, ...Array.from({ length: size }, (_, i) =>
++      fix('8', 'EX', 'CLI', [34, i + 1], [11, 'C'], [37, 'O'], [17, 'E'],
++        [150, 'F'], [55, 'ACME'], [54, 1], [32, 1], [31, 1]))]);
++    const cards = [...document.querySelectorAll('#decode article.card')];
++    expect(cards).toHaveLength(Math.min(200, size + 1));
++    expect(cards[0].querySelector('p.also')).toBeNull();
++    for (const [i, card] of cards.slice(1).entries()) {
++      const items = Array.from({ length: 21 }, (_, j) => j + 2)
++        .filter(number => number !== i + 2).slice(0, 20).map(number => `#${number} (to CLI)`);
++      const sentence = card.querySelector('p.also')?.textContent;
++      expect(sentence).toBe(`The same execution is in ${count} other messages. The first 20 are ${items.slice(0, -1).join(', ')} and ${items.at(-1)}.`);
++      expect(sentence.length).toBeLessThanOrEqual(500);
++    }
++  }
++}, 20_000);
+diff --git a/test/present.test.js b/test/present.test.js
+index 6d0b7f8..a035e9b 100644
+--- a/test/present.test.js
++++ b/test/present.test.js
+@@ -85,3 +85,86 @@ test('test_present_large_first_page_stays_within_json_budget', () => {
+   });
+   expect(lengths[1]).toBeLessThanOrEqual(lengths[0] * 1.10);
+ });
++
++
++function executionCopies(...sizes) {
++  const frames = [fix('D', 'CLI', 'EX', [34, 1], [11, 'C'], [55, 'ACME'], [54, 1], [38, 5])];
++  let seq = 0;
++  for (const [group, size] of sizes.entries()) {
++    for (let i = 0; i < size; i += 1) {
++      frames.push(fix('8', 'EX', 'CLI', [34, ++seq], [11, 'C'], [37, 'O'], [17, `E${group}`],
++        [150, 'F'], [55, 'ACME'], [54, 1], [32, 1], [31, 1]));
++    }
++  }
++  const result = analyse(frames.join('\n'));
++  expect(result.errors).toEqual([]);
++  expect(result.decoded).toHaveLength(frames.length);
++  return result;
++}
++
++function peers(first, size, self) {
++  return Array.from({ length: size }, (_, i) => first + i).filter(number => number !== self).slice(0, 20);
++}
++
++function copyList(numbers, spanish = false) {
++  const items = numbers.map(number => `#${number} (${spanish ? 'a' : 'to'} CLI)`);
++  return items.length === 1 ? items[0] : `${items.slice(0, -1).join(', ')} ${spanish ? 'y' : 'and'} ${items.at(-1)}`;
++}
++
++const manyCopies = (count, numbers) =>
++  `The same execution is in ${count} other messages. The first 20 are ${copyList(numbers)}.`;
++
++test('test_present_execution_copy_threshold_names_the_first_twenty_other_reports', () => {
++  for (const size of [21, 22]) {
++    const result = executionCopies(size);
++    const cards = present(result).cards.slice(1);
++    expect(cards).toHaveLength(size);
++    for (const [i, card] of cards.entries()) {
++      const numbers = peers(2, size, i + 2);
++      if (size === 21) {
++        expect(result.decoded[i + 1].also).toEqual(numbers);
++        expect(card.also).toBe(`The same execution is in messages ${copyList(numbers)}.`);
++      } else {
++        expect(card.also).toBe(manyCopies('21', numbers));
++      }
++    }
++  }
++});
++
++test('test_present_three_thousand_execution_copies_localize_the_count_and_list', async () => {
++  const { language, setLanguage } = await import('../src/i18n/index.js');
++  const previous = language();
++  try {
++    setLanguage('en');
++    const result = executionCopies(3000);
++    const numbers = peers(2, 3000, 2);
++    const english = present(result).cards[1].also;
++    expect(english?.length).toBeLessThan(500);
++    expect(english).toBe(manyCopies('2,999', numbers));
++    setLanguage('es');
++    expect(present(result).cards[1].also).toBe(
++      `La misma ejecución está en otros 2,999 mensajes. Los primeros 20 son ${copyList(numbers, true)}.`);
++  } finally {
++    setLanguage(previous);
++  }
++});
++
++test('test_present_mixed_execution_groups_keep_separate_copy_sentences', () => {
++  const cards = present(executionCopies(30, 2, 1)).cards;
++  expect(cards).toHaveLength(34);
++  for (let number = 2; number <= 31; number += 1) {
++    expect(cards[number - 1].also).toBe(manyCopies('29', peers(2, 30, number)));
++  }
++  expect(cards[31].also).toBe('The same execution is in message #33 (to CLI).');
++  expect(cards[32].also).toBe('The same execution is in message #32 (to CLI).');
++  expect(cards[33].also).toBeNull();
++});
++
++test('test_present_eight_thousand_execution_copies_keep_first_page_sentences_short', () => {
++  const cards = present(executionCopies(8000), { page: 1 }).cards;
++  expect(cards).toHaveLength(200);
++  for (const [i, card] of cards.slice(1).entries()) {
++    expect(card.also?.length).toBeLessThan(500);
++    expect(card.also).toBe(manyCopies('7,999', peers(2, 8000, i + 2)));
++  }
++}, 15_000);
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index 0125a75..51bf6e8 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -642,7 +642,7 @@ test("test_timeline_resend_without_answers_keeps_entire_range", () => {
+ 
+ test("test_timeline_resend_eligible_gap_fills_clip_and_merge", () => {
+   const events = timeline(messages([ask(1, 5, 9), gapFill(4, 6), gapFill(6, 8), gapFill(8, 20, possDup), gapFill(10, 12)]));
+-  expect(requestAt(events, 1).resend).toMatchObject({ resent: [], gapFilled: [[6, 9]], unanswered: [[5, 5]] });
++  expect(requestAt(events, 1).resend).toMatchObject({ resent: [], gapFilled: [[5, 9]], unanswered: [] });
+ });
+ 
+ test("test_timeline_resend_invalid_gap_fills_cover_nothing", () => {
+@@ -1193,3 +1193,70 @@ test("test_timeline_order_status_requests_emit_order_events_with_identifiers", (
+     [4, "order", "OrderStatusRequest", "C1", "O1", "C0", 1],
+   ]);
+ });
++
++
++function expectResend(event, begin, end, resent, gapFilled, unanswered) {
++  expect(event.resend).toEqual({ begin, end, to: end, resent, gapFilled, unanswered });
++  const parts = [`asked ${begin} to ${end}`];
++  for (const [label, runs] of [["resent", resent], ["gap-filled", gapFilled], ["not answered", unanswered]]) {
++    if (runs.length) parts.push(`${label} ${runs.map(([a, b]) => a === b ? `${a}` : `${a}-${b}`).join(", ")}`);
++  }
++  expect(event.detail).toBe(parts.join("; "));
++}
++
++test("test_timeline_fifty_same_range_requests_keep_distinct_time_scoped_answers", () => {
++  const asks = Array.from({ length: 50 }, (_, i) => ask(i + 1, 5, 9));
++  for (const finish of [[answer(7), answer(8), answer(9)], [gapFill(6, 10)]]) {
++    const requests = timeline(messages([
++      ...asks, answer(5), answer(6), ask(51, 5, 9), ...finish,
++    ])).filter(event => event.name === "ResendRequest");
++    expect(requests).toHaveLength(51);
++    const withGap = finish.length === 1;
++    for (const request of requests.slice(0, 50)) {
++      expectResend(request, 5, 9, withGap ? [[5, 6]] : [[5, 9]], withGap ? [[7, 9]] : [], []);
++    }
++    expect(requests[0].resend).not.toBe(requests[1].resend);
++    expectResend(requests[50], 5, 9, withGap ? [] : [[7, 9]], withGap ? [[6, 9]] : [], withGap ? [[5, 5]] : [[5, 6]]);
++  }
++  const [early, late] = timeline(messages([
++    ask(1, 5, 9), gapFill(3, 10), ask(2, 5, 9),
++  ])).filter(event => event.name === "ResendRequest");
++  expectResend(early, 5, 9, [], [[5, 9]], []);
++  expectResend(late, 5, 9, [], [], [[5, 9]]);
++});
++
++test("test_timeline_three_hundred_overlapping_requests_get_every_intersecting_answer", () => {
++  const specs = Array.from({ length: 300 }, (_, i) => ask(i + 1, i + 1, i + 3));
++  for (let i = 1; i <= 150; i += 1) specs.push(answer(i));
++  specs.push(gapFill(151, 201));
++  for (let i = 201; i <= 302; i += 1) specs.push(answer(i));
++  const requests = timeline(messages(specs)).filter(event => event.name === "ResendRequest");
++  expect(requests).toHaveLength(300);
++  for (const [i, event] of requests.entries()) {
++    const begin = i + 1;
++    const resent = [], filled = [];
++    for (let seq = begin; seq <= begin + 2; seq += 1) {
++      const runs = seq >= 151 && seq <= 200 ? filled : resent;
++      const last = runs.at(-1);
++      if (last?.[1] === seq - 1) last[1] = seq;
++      else runs.push([seq, seq]);
++    }
++    expectResend(event, begin, begin + 2, resent, filled, []);
++  }
++});
++
++test("test_timeline_gap_fill_starting_before_request_clips_like_an_in_range_start", () => {
++  for (const start of [5, 3]) {
++    for (const flag of [[], possDup]) {
++      const events = timeline(messages([ask(1, 5, 7), gapFill(start, 8, flag)]));
++      expectResend(requestAt(events, 1), 5, 7, [], [[5, 7]], []);
++    }
++  }
++});
++
++test("test_timeline_gap_fill_overlap_resets_leave_resent_and_unanswered_runs_intact", () => {
++  const mixed = timeline(messages([ask(1, 10, 20), gapFill(2, 13), answer(11), gapFill(18, 40)]));
++  expectResend(requestAt(mixed, 1), 10, 20, [[11, 11]], [[10, 10], [12, 12], [18, 20]], [[13, 17]]);
++  const disjoint = timeline(messages([ask(1, 10, 20), gapFill(2, 10), gapFill(21, 25)]));
++  expectResend(requestAt(disjoint, 1), 10, 20, [], [], [[10, 20]]);
++});
+-- 
+2.43.0
+

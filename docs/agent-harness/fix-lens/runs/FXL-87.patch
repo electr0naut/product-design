@@ -1,0 +1,412 @@
+From bf90578c99048cfb0b39af6f1e1317f8607ded03 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Fri, 11 Dec 2026 19:24:43 +0100
+Subject: [PATCH] FXL-87 Refuse oversized pastes before FIX framing
+
+---
+ src/i18n/en.js                   |   1 +
+ src/i18n/es.js                   |   1 +
+ src/limits.js                    |   8 ++-
+ src/readers/index.js             |   4 ++
+ test/fxl87-catalog.test.js       |  21 ++++++
+ test/fxl87-paste-limits.test.js  | 107 +++++++++++++++++++++++++++++++
+ test/fxl87-paste-page.test.js    |  78 ++++++++++++++++++++++
+ test/i18n-catalog-bytes.check.js |   4 +-
+ test/i18n.test.js                |   4 +-
+ test/limits.test.js              |   8 +--
+ test/shown-text-contract.test.js |   8 +--
+ test/shown-text.test.js          |   2 +-
+ 12 files changed, 232 insertions(+), 14 deletions(-)
+ create mode 100644 test/fxl87-catalog.test.js
+ create mode 100644 test/fxl87-paste-limits.test.js
+ create mode 100644 test/fxl87-paste-page.test.js
+
+diff --git a/src/i18n/en.js b/src/i18n/en.js
+index 2924e72..479b2b1 100644
+--- a/src/i18n/en.js
++++ b/src/i18n/en.js
+@@ -65,6 +65,7 @@ export default Object.freeze({
+   'pieces.lineTooLong': 'A line of the log is longer than {limit} bytes; FIX Lens does not read lines that long.',
+ 
+   'limits.tooLarge': 'Log has {bytes} bytes and {messages} message candidates; split the log into smaller chunks.',
++  'limits.tooManyBytes': 'Pasted text has {bytes} bytes; the limit is {limit} bytes. Split it into smaller parts.',
+ 
+   'framing.error': 'Message {number}: {problem} at position {position}',
+   'framing.noBeginString': 'no BeginString',
+diff --git a/src/i18n/es.js b/src/i18n/es.js
+index 95b92e1..454910a 100644
+--- a/src/i18n/es.js
++++ b/src/i18n/es.js
+@@ -65,6 +65,7 @@ export default Object.freeze({
+   'pieces.lineTooLong': 'Una línea del log tiene más de {limit} bytes; FIX Lens no lee líneas tan largas.',
+ 
+   'limits.tooLarge': 'El log tiene {bytes} bytes y {messages} posibles mensajes; divídalo en partes más pequeñas.',
++  'limits.tooManyBytes': 'El texto pegado tiene {bytes} bytes; el límite es de {limit} bytes. Divídalo en partes más pequeñas.',
+ 
+   'framing.error': 'Mensaje {number}: {problem} en la posición {position}',
+   'framing.noBeginString': 'sin BeginString',
+diff --git a/src/limits.js b/src/limits.js
+index d5a6083..1b7e9fb 100644
+--- a/src/limits.js
++++ b/src/limits.js
+@@ -1,6 +1,8 @@
+ import { t } from './i18n/index.js';
+ import { splitMessages } from "./framing.js";
+ 
++const BYTE_LIMIT = 10_485_760;
++
+ function utf8Length(text) {
+   // Like TextEncoder, use three bytes for an unpaired surrogate (U+FFFD).
+   let bytes = text.length;
+@@ -22,9 +24,13 @@ function utf8Length(text) {
+ /** Frame a pasted log once for both the limit and the reader. */
+ export function framePaste(text) {
+   const bytes = utf8Length(text === undefined ? '' : String(text));
++  if (bytes > BYTE_LIMIT) {
++    const warning = t('limits.tooManyBytes', { bytes, limit: BYTE_LIMIT });
++    return { limit: { ok: false, bytes, messages: null, warning }, candidates: [] };
++  }
+   const candidates = splitMessages(text, 10_001);
+   const messages = candidates.length;
+-  const ok = bytes <= 10_485_760 && messages <= 10_000;
++  const ok = messages <= 10_000;
+   const warning = ok
+     ? null
+     : t('limits.tooLarge', { bytes, messages });
+diff --git a/src/readers/index.js b/src/readers/index.js
+index 0a79e8c..1ac12e8 100644
+--- a/src/readers/index.js
++++ b/src/readers/index.js
+@@ -1,6 +1,8 @@
+ import { fixReader } from './fix.js';
+ import { delimitedReader } from './delimited.js';
+ 
++const PASTE_BYTE_LIMIT = 10_485_760;
++
+ export const READERS = [fixReader, delimitedReader];
+ 
+ export function readerFor(text, id) {
+@@ -8,6 +10,8 @@ export function readerFor(text, id) {
+     const named = READERS.find(reader => reader.id === id);
+     if (named) return named;
+   }
++  // Every UTF-16 code unit accounts for at least one UTF-8 byte.
++  if (text.length > PASTE_BYTE_LIMIT) return fixReader;
+   let best = fixReader;
+   let highest = 0;
+   for (const reader of READERS) {
+diff --git a/test/fxl87-catalog.test.js b/test/fxl87-catalog.test.js
+new file mode 100644
+index 0000000..c8f6435
+--- /dev/null
++++ b/test/fxl87-catalog.test.js
+@@ -0,0 +1,21 @@
++import { createHash } from 'node:crypto';
++import { expect, test } from 'vitest';
++import en from '../src/i18n/en.js';
++import es from '../src/i18n/es.js';
++
++test('test_catalogs_byte_warning_follows_candidate_warning', () => {
++  const key = 'limits.tooManyBytes';
++  for (const [catalog, warning, digest] of [
++    [en, 'Pasted text has {bytes} bytes; the limit is {limit} bytes. Split it into smaller parts.',
++      'd2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6'],
++    [es, 'El texto pegado tiene {bytes} bytes; el límite es de {limit} bytes. Divídalo en partes más pequeñas.',
++      '15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7'],
++  ]) {
++    const keys = Object.keys(catalog);
++    expect(catalog[key]).toBe(warning);
++    expect(keys[keys.indexOf('limits.tooLarge') + 1]).toBe(key);
++    expect(keys).toHaveLength(265);
++    // Verify the updated ordered pin against the actual catalogue under instrumentation too.
++    expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(digest);
++  }
++});
+diff --git a/test/fxl87-paste-limits.test.js b/test/fxl87-paste-limits.test.js
+new file mode 100644
+index 0000000..6569a60
+--- /dev/null
++++ b/test/fxl87-paste-limits.test.js
+@@ -0,0 +1,107 @@
++import { Buffer } from 'node:buffer';
++import { afterEach, beforeEach, expect, test, vi } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { splitMessages } from '../src/framing.js';
++import { language, setLanguage } from '../src/i18n/index.js';
++import { checkLimits } from '../src/limits.js';
++import { delimitedReader } from '../src/readers/delimited.js';
++import { fixReader } from '../src/readers/fix.js';
++
++vi.mock(import('../src/framing.js'), async importOriginal => {
++  const real = await importOriginal();
++  return { ...real, splitMessages: vi.fn(real.splitMessages) };
++});
++
++beforeEach(() => vi.clearAllMocks());
++afterEach(() => vi.restoreAllMocks());
++
++const byteLimit = 10_485_760;
++const candidate = '8=FIX.4.2|10=000|';
++const header = 'Symbol,Side,ClOrdID,Note\n';
++const byteRefusal = bytes => ({
++  ok: false, bytes, messages: null,
++  warning: `Pasted text has ${bytes} bytes; the limit is 10485760 bytes. Split it into smaller parts.`,
++});
++const rowRefusal = bytes => ({
++  ok: false, bytes, messages: 1,
++  warning: `Text has ${bytes} bytes and 1 rows; split it into smaller parts.`,
++});
++const watchDetection = () => [vi.spyOn(fixReader, 'detect'), vi.spyOn(delimitedReader, 'detect')];
++
++test('test_checkLimits_utf8_boundaries_refuse_only_over_limit', () => {
++  expect(checkLimits('é'.repeat(5_242_881))).toEqual(byteRefusal(10_485_762));
++  expect(checkLimits('é'.repeat(5_242_880))).toEqual({ ok: true, bytes: byteLimit, messages: 0, warning: null });
++  expect(checkLimits('😀'.repeat(2_621_440) + 'x')).toEqual(byteRefusal(byteLimit + 1));
++  expect(checkLimits('\ud83d'.repeat(2_621_440) + 'x'.repeat(2_621_441))).toEqual(byteRefusal(byteLimit + 1));
++});
++
++test('test_analyse_oversized_fix_paste_skips_detection_and_framing', () => {
++  const detects = watchDetection();
++  const text = candidate.repeat(20_000).padEnd(byteLimit + 1, 'x');
++  expect(checkLimits(text)).toEqual(byteRefusal(byteLimit + 1));
++  expect(splitMessages).not.toHaveBeenCalled();
++
++  const reading = analyse(text);
++  expect(reading.ok).toBe(false);
++  expect(reading.limit).toEqual(byteRefusal(byteLimit + 1));
++  expect(reading.reader.id).toBe('fix');
++  for (const key of ['messages', 'errors', 'decoded', 'timeline', 'pairs', 'sessions', 'orders']) {
++    expect(reading[key], key).toEqual([]);
++  }
++  expect(splitMessages).not.toHaveBeenCalled();
++  for (const detect of detects) expect(detect).not.toHaveBeenCalled();
++});
++
++test('test_checkLimits_byte_boundary_preserves_candidate_limit', () => {
++  const text = candidate.repeat(10_001).padEnd(byteLimit, 'x');
++  expect(checkLimits(text)).toEqual({
++    ok: false, bytes: byteLimit, messages: 10_001,
++    warning: 'Log has 10485760 bytes and 10001 message candidates; split the log into smaller chunks.',
++  });
++  expect(checkLimits(text + 'x')).toEqual(byteRefusal(byteLimit + 1));
++});
++
++test('test_analyse_delimited_character_boundary_controls_detection', () => {
++  const detects = watchDetection();
++  const text = (header + 'ACME,Buy,A1,x\nACME,Buy,A1,x').padEnd(byteLimit + 1, 'x');
++  const over = analyse(text);
++  expect(over.limit).toEqual(byteRefusal(text.length));
++  expect(over.reader.id).toBe('fix');
++  expect(over.decoded).toEqual([]);
++  expect(splitMessages).not.toHaveBeenCalled();
++  for (const detect of detects) expect(detect).not.toHaveBeenCalled();
++
++  const at = analyse(text.slice(0, byteLimit));
++  expect(at.reader.id).toBe('delimited');
++  for (const detect of detects) expect(detect).toHaveBeenCalledTimes(1);
++});
++
++test('test_analyse_oversized_delimited_paste_preserves_reader_overrides', () => {
++  const unicode = header + 'ACME,Buy,A1,' + 'é'.repeat(5_242_880);
++  const bytes = Buffer.byteLength(unicode);
++  expect(unicode.length).toBeLessThanOrEqual(byteLimit);
++  expect(bytes).toBeGreaterThan(byteLimit);
++  const automatic = analyse(unicode);
++  expect(automatic.reader.id).toBe('delimited');
++  expect(automatic.limit).toEqual(rowRefusal(bytes));
++
++  const ascii = header + 'x'.repeat(byteLimit);
++  const named = analyse(ascii, {}, 'delimited');
++  expect(named.reader.id).toBe('delimited');
++  expect(named.limit).toEqual(rowRefusal(ascii.length));
++  const fallback = analyse(ascii);
++  expect(fallback.reader.id).toBe('fix');
++  expect(fallback.limit).toEqual(byteRefusal(ascii.length));
++});
++
++test('test_checkLimits_spanish_byte_refusal_is_localized', () => {
++  const previous = language();
++  try {
++    setLanguage('es');
++    expect(checkLimits('x'.repeat(byteLimit + 1)).warning).toBe(
++      'El texto pegado tiene 10485761 bytes; el límite es de 10485760 bytes. Divídalo en partes más pequeñas.',
++    );
++  } finally {
++    setLanguage(previous);
++  }
++});
+diff --git a/test/fxl87-paste-page.test.js b/test/fxl87-paste-page.test.js
+new file mode 100644
+index 0000000..5ebd0ca
+--- /dev/null
++++ b/test/fxl87-paste-page.test.js
+@@ -0,0 +1,78 @@
++// @vitest-environment jsdom
++import { readFileSync } from 'node:fs';
++import { afterEach, expect, test, vi } from 'vitest';
++import { buildMessage } from './helpers/fix.js';
++
++vi.mock(import('../src/framing.js'), async importOriginal => {
++  const real = await importOriginal();
++  return { ...real, splitMessages: vi.fn(real.splitMessages) };
++});
++
++const html = readFileSync('index.html', 'utf8');
++const get = selector => document.querySelector(selector);
++const listeners = [];
++
++async function start(hash) {
++  vi.resetModules();
++  document.documentElement.className = '';
++  document.documentElement.innerHTML = new DOMParser().parseFromString(html, 'text/html').documentElement.innerHTML;
++  history.replaceState(null, '', `/${hash}`);
++  vi.stubGlobal('matchMedia', () => ({ matches: false }));
++  const spies = [window, document].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      if (['hashchange', 'dragover', 'dragleave', 'drop'].includes(type)) listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  await import('../src/main.js');
++  spies.forEach(spy => spy.mockRestore());
++  const { splitMessages } = await import('../src/framing.js');
++  splitMessages.mockClear();
++  return splitMessages;
++}
++
++afterEach(() => {
++  for (const [target, type, listener] of listeners.splice(0)) target.removeEventListener(type, listener);
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++  history.replaceState(null, '', '/');
++});
++
++function decode(text) {
++  get('#paste').value = text;
++  get('#decode-button').click();
++}
++
++function expectWarning(text) {
++  const warnings = [...document.querySelectorAll('#decode .warning')];
++  expect(warnings).toHaveLength(1);
++  expect(warnings[0].localName).toBe('p');
++  expect(warnings[0].textContent).toBe(text);
++}
++
++test('test_page_oversized_paste_shows_byte_warning_then_recovers', async () => {
++  const splitMessages = await start('#lang=en');
++  decode('8=FIX.4.2|10=000|'.repeat(3) + 'x'.repeat(10_485_760));
++  expectWarning('Pasted text has 10485811 bytes; the limit is 10485760 bytes. Split it into smaller parts.');
++  expect(get('#decode').textContent).not.toContain('message candidates');
++  expect(get('#decode .card')).toBeNull();
++  expect(get('#timeline .event')).toBeNull();
++  expect(get('#search').disabled).toBe(true);
++  expect(splitMessages).not.toHaveBeenCalled();
++
++  decode(buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1]]));
++  expect(get('#decode .warning')).toBeNull();
++  expect(get('#decode article.card')).not.toBeNull();
++  expect(splitMessages).toHaveBeenCalledTimes(1);
++});
++
++test('test_page_oversized_paste_warning_follows_hash_language', async () => {
++  await start('#lang=es');
++  decode('x'.repeat(10_485_761));
++  expectWarning('El texto pegado tiene 10485761 bytes; el límite es de 10485760 bytes. Divídalo en partes más pequeñas.');
++  const oldURL = location.href;
++  history.replaceState(null, '', '/#lang=en');
++  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
++  expectWarning('Pasted text has 10485761 bytes; the limit is 10485760 bytes. Split it into smaller parts.');
++});
+diff --git a/test/i18n-catalog-bytes.check.js b/test/i18n-catalog-bytes.check.js
+index b489200..5d454cc 100644
+--- a/test/i18n-catalog-bytes.check.js
++++ b/test/i18n-catalog-bytes.check.js
+@@ -6,8 +6,8 @@ import { test } from 'node:test';
+ 
+ test('test_catalogs_source_matches_ticket_bytes', () => {
+   for (const [file, digest] of [
+-    ['en.js', 'fea3086968934f88ce413f6277e85048aa124143bb46b58b3d6c1ef5e58fdbb3'],
+-    ['es.js', '789e8dc2b94ce955a869ff43d9c5d5d579d6285df5f345e418893e611d48f672'],
++    ['en.js', 'f11a52e0cdbf8d0870893d660c00380463aaae10c4c7b37d5c59c50181d8767a'],
++    ['es.js', '26d20b9abc1350cf1349b7236a535fd52ecd2622e8e36497ac3f2000262e467c'],
+   ]) {
+     const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
+     assert.equal(createHash('sha256').update(source).digest('hex'), digest, file);
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+index adfebee..3a4bf24 100644
+--- a/test/i18n.test.js
++++ b/test/i18n.test.js
+@@ -95,8 +95,8 @@ test('test_catalogs_export_frozen_matching_entries', async () => {
+ test('test_catalogs_export_the_exact_ordered_translations', async () => {
+   // Hash the ordered exports here; the separate Node check verifies the pristine source bytes.
+   for (const [file, digest] of [
+-    ['en', 'bb69766efd6f47945e1d6e7959eb7c74d4eab0084497437d54e57d1420926c79'],
+-    ['es', '8e43fee36157a1d3ec5682ebff1aea809105c41e7202b64c753ee0ab466af1f6'],
++    ['en', 'd2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6'],
++    ['es', '15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7'],
+   ]) {
+     const { default: catalog } = await load(file);
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex'), file).toBe(digest);
+diff --git a/test/limits.test.js b/test/limits.test.js
+index f212ccf..1d3c21c 100644
+--- a/test/limits.test.js
++++ b/test/limits.test.js
+@@ -27,15 +27,15 @@ test("test_checkLimits_exact_10485760_byte_limit_is_accepted", () => {
+ 
+ test("test_checkLimits_one_byte_over_limit_is_refused", () => {
+   expect(checkLimits("x".repeat(10_485_761))).toEqual({
+-    ok: false, bytes: 10_485_761, messages: 0,
+-    warning: "Log has 10485761 bytes and 0 message candidates; split the log into smaller chunks.",
++    ok: false, bytes: 10_485_761, messages: null,
++    warning: "Pasted text has 10485761 bytes; the limit is 10485760 bytes. Split it into smaller parts.",
+   });
+ });
+ 
+ test("test_checkLimits_multibyte_text_counts_utf8_bytes", () => {
+   expect(checkLimits("x".repeat(10_485_759) + "é")).toEqual({
+-    ok: false, bytes: 10_485_761, messages: 0,
+-    warning: "Log has 10485761 bytes and 0 message candidates; split the log into smaller chunks.",
++    ok: false, bytes: 10_485_761, messages: null,
++    warning: "Pasted text has 10485761 bytes; the limit is 10485760 bytes. Split it into smaller parts.",
+   });
+ });
+ 
+diff --git a/test/shown-text-contract.test.js b/test/shown-text-contract.test.js
+index 799276e..7a1cbba 100644
+--- a/test/shown-text-contract.test.js
++++ b/test/shown-text-contract.test.js
+@@ -24,12 +24,12 @@ test('test_styles_display_text_uses_exact_isolation_selectors', () => {
+ test('test_catalog_regressions_ticket_hash_updates_are_exact', () => {
+   const files = [
+     ['i18n-catalog-bytes.check.js', '5d51889583b8db7d64dc5570a21ce28504f61ba27c64ad25a9d325a7444647eb', [
+-      ['fea3086968934f88ce413f6277e85048aa124143bb46b58b3d6c1ef5e58fdbb3', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
+-      ['789e8dc2b94ce955a869ff43d9c5d5d579d6285df5f345e418893e611d48f672', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++      ['f11a52e0cdbf8d0870893d660c00380463aaae10c4c7b37d5c59c50181d8767a', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
++      ['26d20b9abc1350cf1349b7236a535fd52ecd2622e8e36497ac3f2000262e467c', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
+     ]],
+     ['i18n.test.js', 'c7c9d989447cdf0a187ba83907eb125f8fa99f6c6e5ea5b28e2577c26c6719ee', [
+-      ['bb69766efd6f47945e1d6e7959eb7c74d4eab0084497437d54e57d1420926c79', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
+-      ['8e43fee36157a1d3ec5682ebff1aea809105c41e7202b64c753ee0ab466af1f6', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
++      ['d2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
++      ['15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
+     ]],
+   ];
+   for (const [file, digest, replacements] of files) {
+diff --git a/test/shown-text.test.js b/test/shown-text.test.js
+index d376138..6d3282c 100644
+--- a/test/shown-text.test.js
++++ b/test/shown-text.test.js
+@@ -98,7 +98,7 @@ test('test_catalogs_ticket_entries_match_order_and_translation', () => {
+   for (const [lang, catalog, groups] of [['en', en, enGroups], ['es', es, esGroups]]) {
+     setLanguage(lang);
+     const entries = Object.entries(catalog);
+-    expect(entries).toHaveLength(264);
++    expect(entries).toHaveLength(265);
+     for (const [anchor, group] of Object.entries(groups)) {
+       const offset = entries.findIndex(([key]) => key === anchor);
+       expect(offset).toBeGreaterThanOrEqual(0);
+-- 
+2.43.0
+

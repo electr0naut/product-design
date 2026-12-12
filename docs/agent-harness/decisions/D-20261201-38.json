@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-38",
+  "action": "release",
+  "repo": "recon-desk",
+  "key": "RCD-7",
+  "reason": "The hold of D-20261201-33 was placed until fix ticket RCD-6A had landed. RCD-6A is on the trusted main at 46a2228: gates passed, mutation killed 10 of 10, the review found nothing, and the hidden suite shows test_acc_file.py 70 of 70 and test_acc_read.py 20 of 20 with 4 newly passing and no regressions (docs/agent-harness/recon-desk/runs/RCD-6A.md). The three bugs that stopped the queue after RCD-6 are fixed, so RCD-7 can start."
+}

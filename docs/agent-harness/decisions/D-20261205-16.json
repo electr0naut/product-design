@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-16",
+  "action": "refresh_copies",
+  "key": "FXL-72",
+  "commit": "ef75889c4a36b9f632cf256884121202b5c4c400",
+  "reason": "FXL-72 landed with 4 of its own hidden acc-search-files tests failing because the test drew the pasted log without the pasted text that design section 68 names (the same gap fixed in acc-search for FXL-71 by D-20261205-8). The test now passes the text; checked in a throwaway container: 8 of 8 on the landed FXL-72 code and on the reference build. The copies also gain acc-source-checks.test.js, the hidden test of FXL-75 (not loaded yet), whose 3 checks of the test files fail until FXL-75 lands, like any test of a later ticket. No FIX Lens card runs (only RCD-12's planner, in the other repository), so no card reads these copies while they change."
+}

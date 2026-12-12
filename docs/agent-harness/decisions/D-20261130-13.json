@@ -1,0 +1,6 @@
+{
+  "id": "D-20261130-13",
+  "action": "release",
+  "key": "FXL-49",
+  "reason": "FXL-49 landed with gates passed, no fix pass, no review finding, and both its expected hidden files met: acc-sequence.test.js 15 of 15 and acc-session-end.test.js 19 of 19 (687 of 710 in all). The one regression named is the same test that held the queue after FXL-48 and was explained in D-20261130-10: 'the sessions panel is the last element of #summary: a table with one row per session' in acc-sessions-page.test.js was rewritten in 51c1fc5 to expect the p.note.session-note that FXL-51 adds, and the kit's reviewed table lists that file under FXL-51. It already failed after FXL-48, so FXL-49 did not break it. Every other failing hidden test is in a file expected of FXL-50, FXL-51 or FXL-52. Let the queue go on."
+}

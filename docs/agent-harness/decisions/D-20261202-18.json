@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-18",
+  "action": "refresh_copies",
+  "key": "FXL-65",
+  "commit": "972a929dd3d2facd212c17e43b4bd0f37e2580be",
+  "reason": "The runner's hidden run after FXL-65 gave 895 of 900. Checked in a throwaway container on the landed code (runs/FXL-61 to FXL-65 patches applied): the full run gives 899. The one failure is a mistake in the hidden test 'Cancel while a session rule is worked' (it sent progress without switching a rule on the page); it is corrected and still catches a Cancel that does nothing while a rule is worked. The four named regressions pass alone and in the full run; three get a 60-second limit and the ten-megabyte analyse test takes the best of three turns against the same five seconds. No rule is changed. With the new files all 900 pass here. The queue holds and no card reads the copies."
+}

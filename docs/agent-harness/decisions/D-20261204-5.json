@@ -1,0 +1,9 @@
+{
+  "id": "D-20261204-5",
+  "action": "retire_hidden",
+  "key": "FXL-68",
+  "tests": [
+    "test/acc-filepage.test.js > more than one file: the page says it reads one at a time, and reads nothing"
+  ],
+  "reason": "acceptance/README.md (phase 3 step 2): retired on purpose in e9616f5, filed with the refresh D-20261204-1. It expected several files to be refused with 'FIX Lens reads one file at a time for now', which step 2 changes (design sections 62 to 67, approved by Ubay Gonzalez on 2026-12-04, 'approved'; FXL-69 AC8 removes that notice's tests). Its last part, that no file chosen is nothing, stays as its own test and passes. It is no longer in the hidden files, so it counted as a regression after FXL-67 (released by D-20261204-4) and again after FXL-68. The retirement should have been filed with D-20261204-1."
+}

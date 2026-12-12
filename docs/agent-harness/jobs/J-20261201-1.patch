@@ -1,0 +1,153 @@
+diff --git a/src/harness/evidence.py b/src/harness/evidence.py
+index 96224e7..2c20344 100644
+--- a/src/harness/evidence.py
++++ b/src/harness/evidence.py
+@@ -201,6 +201,8 @@ def ticket_report(ctx, entry: dict) -> tuple[str, str]:
+         notes.append("**Warning:** the gate card was already completed, and not by the runner.")
+     if result.get("ran_beside"):
+         notes.append(f"**Warning:** cards ran during the hidden run: {result['ran_beside']}.")
++    if mut.get("error"):  # report-only, so the gates can pass without it: say so where it is read
++        notes.append("**Warning:** the mutation run gave no result; the gates passed without it.")
+     risk = review.get("risk", {})
+     start = _window_start(ctx, entry)
+     end = float(entry.get("scribe_done_at") or time.time())
+diff --git a/src/harness/fixloop.py b/src/harness/fixloop.py
+index 91240fc..96b75b9 100644
+--- a/src/harness/fixloop.py
++++ b/src/harness/fixloop.py
+@@ -169,13 +169,27 @@ def load_proofs(entry: dict, root: Path | None = None) -> list[dict]:
+ BASE_TESTS_BLOCK = "the fix pass edited or deleted tests that exist on base"
+ 
+ 
++def appended_only(tr: Path, first_head: str, head: str, path: str) -> bool:
++    """True when `path` at `head` is its text at `first_head` with whole lines added after it."""
++    from .gates import _git
++
++    listed = _git(tr, "ls-tree", "-r", "--name-only", "-z", head, "--", path).split("\0")
++    if path not in listed:  # deleted by the fix pass
++        return False
++    before = _git(tr, "show", f"{first_head}:{path}")
++    after = _git(tr, "show", f"{head}:{path}")
++    return before.endswith("\n") and len(after) > len(before) and after.startswith(before)
++
++
+ def base_tests_changed(
+     tr: Path, base: str, first_head: str, head: str, globs: list[str]
+ ) -> list[str]:
+-    """Test files that exist on `base` and differ between the first attempt's head and `head`.
++    """Test files that exist on `base` and that the fix pass edited or deleted.
+ 
+     A test the ticket added in its first attempt is not on `base`, so it can still be fixed; a test
+     that was already on `base` may not be edited or deleted by the fix pass (a person decides).
++    Lines added after the end of such a file are new tests beside the old ones, which stay as they
++    were and still have to pass, so that alone is not an edit (Ubay Gonzalez, 2026-12-01).
+     """
+     from .gates import _git, is_test_file
+ 
+@@ -184,7 +198,12 @@ def base_tests_changed(
+         tr, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
+         first_head, head,
+     ).split("\0")  # fmt: skip
+-    return sorted(p for p in changed if p and p in on_base and is_test_file(p, globs))
++    return sorted(
++        p
++        for p in changed
++        if p and p in on_base and is_test_file(p, globs)
++        and not appended_only(tr, first_head, head, p)
++    )  # fmt: skip
+ 
+ 
+ def fix_pass_test_violations(
+diff --git a/tests/test_d20.py b/tests/test_d20.py
+index 4f9120f..73d44f3 100644
+--- a/tests/test_d20.py
++++ b/tests/test_d20.py
+@@ -375,6 +375,17 @@ def test_evidence_and_block_reports_read_nothing_from_a_work_folder(w):
+     assert "needs a person" in next(iter(block[0]["files"].values()))
+ 
+ 
++def test_evidence_warns_when_the_mutation_run_gave_no_result(w):
++    w.load("FXL-9")
++    w.land("FXL-9")
++    pipeline.finish_pass(w.ctx())
++    warning = "**Warning:** the mutation run gave no result"
++    assert warning not in evidence.ticket_report(w.ctx(), w.entry("FXL-9"))[0]
++    failed = {"ran": True, "error": "stryker wrote no report (exit 1): x"}
++    records.save("FXL-9", "gates", {"passed": True, "mutation": failed}, w.root)
++    assert warning in evidence.ticket_report(w.ctx(), w.entry("FXL-9"))[0]
++
++
+ def test_one_block_report_per_block_event_and_again_for_a_re_block(w):
+     w.load("FXL-9")
+     triage = w.board.find("FXL-9 · triage")["id"]
+diff --git a/tests/test_d25.py b/tests/test_d25.py
+index 97eedae..35cfb0b 100644
+--- a/tests/test_d25.py
++++ b/tests/test_d25.py
+@@ -269,7 +269,8 @@ def test_the_new_actions_take_no_other_fields():
+ TEST = "test/filters.test.js"
+ V0 = "test('a', () => {});\ntest('old', () => {});\n"
+ V1 = "test('a', () => {});\ntest('replaced', () => {});\n"
+-ADDS = V1 + "test('added by the fix', () => {});\n"
++# above the old text: lines after its end alone are not an edit of a base test, and do not block
++ADDS = "test('added by the fix', () => {});\n" + V1
+ DELETES = "test('replaced', () => {});\n"
+ 
+ 
+@@ -348,13 +349,13 @@ def test_the_block_report_for_a_fix_pass_that_deletes_a_test(tmp_path):
+ 
+ 
+ def test_a_long_diff_is_cut_with_the_count(tmp_path):
+-    w, *_ = blocked_world(tmp_path, V1 + "".join(f"// line {i}\n" for i in range(600)))
++    w, *_ = blocked_world(tmp_path, "".join(f"// line {i}\n" for i in range(600)) + V1)
+     fix = section(block_text(w), 2)
+     assert "**Cut:** 400 of " in fix and " left out." in fix and "line 599" not in fix
+ 
+ 
+ def test_the_diff_cannot_close_its_code_block(tmp_path):
+-    w, *_ = blocked_world(tmp_path, V1 + "````\n@someone\n")
++    w, *_ = blocked_world(tmp_path, "````\n@someone\n" + V1)
+     fix = section(block_text(w), 2)
+     assert fix.split("\n", 1)[1].startswith("`````diff") and fix.rstrip().endswith("`````")
+ 
+diff --git a/tests/test_fixloop.py b/tests/test_fixloop.py
+index a34e870..780d8f9 100644
+--- a/tests/test_fixloop.py
++++ b/tests/test_fixloop.py
+@@ -471,6 +471,36 @@ def test_a_fix_pass_that_deletes_or_edits_a_base_test_is_detected(tmp_path):
+     ]
+ 
+ 
++def test_a_fix_pass_may_add_tests_after_the_end_of_a_base_test_file(tmp_path):
++    from test_risk import head_of
++
++    r, git, base, first = two_heads(tmp_path)
++    old = r / "tests" / "test_old.py"
++    old.write_text(old.read_text() + "\n\ndef test_more():\n    assert True\n")
++    git("commit", "-qam", "fix")
++    assert fixloop.base_tests_changed(r, base, first, head_of(r), ["tests/*"]) == []
++
++
++def test_a_fix_pass_that_adds_a_line_inside_a_base_test_is_detected(tmp_path):
++    from test_risk import head_of
++
++    r, git, base, first = two_heads(tmp_path)
++    old = r / "tests" / "test_old.py"
++    old.write_text("def test_old():\n    return\n    assert True\n")  # nothing removed, test off
++    git("commit", "-qam", "fix")
++    assert fixloop.base_tests_changed(r, base, first, head_of(r), ["tests/*"]) == [
++        "tests/test_old.py"
++    ]
++    git("checkout", "-q", first)
++    old.write_text(
++        "import pytest\ndef test_old():\n    assert True\n"
++    )  # a line before the old text
++    git("commit", "-qam", "top")
++    assert fixloop.base_tests_changed(r, base, first, head_of(r), ["tests/*"]) == [
++        "tests/test_old.py"
++    ]
++
++
+ def test_a_fix_pass_may_fix_a_test_the_first_attempt_added(tmp_path):
+     from test_risk import head_of
+ 

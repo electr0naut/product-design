@@ -1,0 +1,44 @@
+From 8ed3a202286c6315093b359cc2bfed5d661ff443 Mon Sep 17 00:00:00 2001
+From: ref <ref@localhost>
+Date: Sat, 5 Dec 2026 14:24:50 +0000
+Subject: [PATCH] FIX Lens: mutation runs leave out test/filework.test.js,
+ which audits source text
+
+---
+ eval/fix-lens/harness.fixlens.toml | 5 ++++-
+ tests/test_d22.py                  | 5 +++--
+ 2 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/eval/fix-lens/harness.fixlens.toml b/eval/fix-lens/harness.fixlens.toml
+index 5de2082..b89a553 100644
+--- a/eval/fix-lens/harness.fixlens.toml
++++ b/eval/fix-lens/harness.fixlens.toml
+@@ -56,4 +56,7 @@ engine = "stryker"
+ # D22: tests that judge the text of the source files. Stryker rewrites the files it mutates, so they
+ # are left out of its runs only; the gates still run them on the real code. Exact paths, each must
+ # exist. (Here and not in harness.host.toml: the gates, in the container, read this file.)
+-source_text_tests = ["test/static-checks.test.js"]
++# test/filework.test.js: test_worker_offline_wrapper_forwards_and_posts audits the source of
++# filework.js and worker.js for `new Function` (FXL-72 was blocked by it; likely FXL-64 to FXL-69's
++# "stryker wrote no report" too). Until that audit moves into static-checks, the whole file is left out.
++source_text_tests = ["test/static-checks.test.js", "test/filework.test.js"]
+diff --git a/tests/test_d22.py b/tests/test_d22.py
+index 2dd4160..a5339fe 100644
+--- a/tests/test_d22.py
++++ b/tests/test_d22.py
+@@ -251,9 +251,10 @@ def test_the_gates_still_run_the_listed_test(tmp_path):
+     assert report["mutation"]["source_text_tests_left_out"] == [CHECK]  # only Stryker did not
+ 
+ 
+-def test_fix_lens_lists_its_static_check():
++def test_fix_lens_lists_its_source_text_tests():
++    """static-checks, and filework: its worker test audits filework.js for `new Function`."""
+     overlay = tomllib.loads((TOP / "eval/fix-lens/harness.fixlens.toml").read_text())
+-    assert overlay["mutation"]["source_text_tests"] == [CHECK]
++    assert overlay["mutation"]["source_text_tests"] == [CHECK, "test/filework.test.js"]
+ 
+ 
+ # --- the rerun tool ---
+-- 
+2.43.0
+

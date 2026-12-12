@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-5",
+  "action": "refresh_copies",
+  "key": "FXL-59",
+  "commit": "37b6e4a51183ecf932f0106665eca08db8a77e24",
+  "reason": "Hidden tests for FXL-59 (design section 48, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'): acc-order-links.test.js is new (7 tests); no other hidden file changes. Checked in a throwaway container: on the landed FXL-58 build (trusted main b599dad) 5 of 781 fail, with the reference change all 781 pass in 56 files. FXL-58 is finished and the queue is empty, so no card reads the copies while they change. The design file is unchanged."
+}

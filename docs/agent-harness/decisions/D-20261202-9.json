@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-9",
+  "action": "unblock_once",
+  "key": "FXL-62",
+  "card": "t_29abec70",
+  "reason": "FXL-62-block-t_29abec70-1: the implementer asked for the ticket to be revised or a narrow change to the import check to be allowed. The ticket was revised at e6111d5 (AC5 allows the import checks of test/static-checks.test.js to change only as far as needed to name present.js), recorded on the host by Ubay ('done', 2026-12-02) and put on the cards by D-20261202-8. Let the implementer card run once more. If it blocks again, report and stop."
+}

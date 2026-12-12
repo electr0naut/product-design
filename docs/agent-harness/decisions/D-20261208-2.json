@@ -1,0 +1,10 @@
+{
+  "id": "D-20261208-2",
+  "action": "load_tickets",
+  "key": "FXL-81",
+  "tickets": [
+    "FXL-81"
+  ],
+  "commit": "4f29a8226db269f4e7082cab7584ed883a47e1bf",
+  "reason": "First ticket of the fix round of the security gate (technical design sections 80 and 86, PRD v3.2, AC-171 to AC-175), blocked by FXL-80, which is finished. The limits and the permitted edits to existing repository tests (validation/public-release/permitted-test-edits.md) were agreed by Ubay Gonzalez on 2026-12-08. The ten new Spanish texts were checked by another laboratory; the eleventh (main.repeatsLeftOut) is still to be checked and is not shown before FXL-86. Loaded alone: the tickets of this round are loaded one at a time. Copies refreshed from this commit by D-20261208-1. Nothing is held."
+}

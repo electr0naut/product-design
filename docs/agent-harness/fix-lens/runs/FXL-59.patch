@@ -1,0 +1,399 @@
+From 6156d550a8d5db385c1fa38947bbb7e5cd1d5686 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 1 Dec 2026 02:41:10 +0100
+Subject: [PATCH 1/2] FXL-59: link duplicate executions and status request
+ answers
+
+---
+ src/analyse.js         |  21 ++++++-
+ src/orderbook.js       |  54 +++++++++++++++-
+ test/analyse.test.js   |  43 +++++++++++++
+ test/orderbook.test.js | 136 +++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 250 insertions(+), 4 deletions(-)
+
+diff --git a/src/analyse.js b/src/analyse.js
+index b178c92..0e19f3b 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -14,9 +14,16 @@ function stripOrderAnnotations(reading) {
+   let changed = false;
+   const cleaned = decoded.map(record => {
+     const findings = record.findings ?? [];
+-    if (!Object.hasOwn(record, 'notes') && !findings.some(isOrderFinding)) return record;
++    const links = ['also', 'answer', 'answers'].some(key => Object.hasOwn(record, key));
++    if (!Object.hasOwn(record, 'notes') && !links && !findings.some(isOrderFinding)) return record;
+     changed = true;
+-    const { notes, ...rest } = record;
++    const rest = { ...record };
++    delete rest.notes;
++    if (links) {
++      delete rest.also;
++      delete rest.answer;
++      delete rest.answers;
++    }
+     const kept = findings.filter(finding => !isOrderFinding(finding));
+     return Object.hasOwn(record, 'findings') ? { ...rest, findings: kept } : rest;
+   });
+@@ -27,14 +34,22 @@ function withOrders(reading) {
+   const { decoded } = reading;
+   if (reading.ok === false || !decoded?.length) return { ...reading, orders: [] };
+   const book = orderBook(decoded, orderGroups(decoded));
++  const answered = new Map();
++  for (const [request, answer] of book.answers) if (answer !== null) answered.set(answer, request);
+   const annotated = decoded.map(record => {
+     const findings = book.findings.get(record.number);
+     const notes = book.notes.get(record.number);
+-    if (!findings && !notes) return record;
++    const also = book.also.get(record.number);
++    const answer = book.answers.get(record.number);
++    const answers = answered.get(record.number);
++    if (!findings && !notes && !also && answer === undefined && answers === undefined) return record;
+     return {
+       ...record,
+       ...(findings ? { findings: [...(record.findings ?? []), ...findings] } : {}),
+       ...(notes ? { notes } : {}),
++      ...(also ? { also } : {}),
++      ...(answer !== undefined ? { answer } : {}),
++      ...(answers !== undefined ? { answers } : {}),
+     };
+   });
+   return { ...reading, decoded: annotated, orders: book.orders };
+diff --git a/src/orderbook.js b/src/orderbook.js
+index d608acf..35bdb17 100644
+--- a/src/orderbook.js
++++ b/src/orderbook.js
+@@ -13,6 +13,52 @@ function executionKey({ executor, orderId }, execId) {
+   return execId == null || execId === '' ? null : JSON.stringify([executor ?? '', orderId ?? '', execId]);
+ }
+ 
++function requestKey({ statusReqId }) {
++  return present(statusReqId) ? statusReqId : null;
++}
++
++// The other reports of this group that carry the same execution, in log order.
++function duplicates(records) {
++  const keyed = new Map();
++  for (const record of records) {
++    const { order } = record;
++    if (typeof record.repeats === 'number' || order == null || order.counts !== true) continue;
++    const key = executionKey(order, order.execId);
++    if (key === null) continue;
++    const numbers = keyed.get(key);
++    if (numbers) numbers.push(record.number);
++    else keyed.set(key, [record.number]);
++  }
++  const also = new Map();
++  for (const numbers of keyed.values()) {
++    if (numbers.length < 2) continue;
++    for (const number of numbers) also.set(number, numbers.filter(other => other !== number));
++  }
++  return also;
++}
++
++// Each status request takes the first later status report of its group that is still free.
++function statusAnswers(records) {
++  const waiting = new Map();
++  const answers = new Map();
++  for (const record of records) {
++    const { order } = record;
++    if (typeof record.repeats === 'number' || order == null) continue;
++    const key = requestKey(order);
++    if (order.kind === 'statusRequest') {
++      const queue = waiting.get(key);
++      if (queue) queue.push(record.number);
++      else waiting.set(key, [record.number]);
++    } else if (order.kind === 'status') {
++      const queue = waiting.get(key);
++      if (!queue?.length) continue;
++      answers.set(queue.shift(), record.number);
++    }
++  }
++  for (const queue of waiting.values()) for (const number of queue) answers.set(number, null);
++  return answers;
++}
++
+ function executionAmounts({ lastQty, lastPx }) {
+   const qty = parse(lastQty);
+   const px = parse(lastPx);
+@@ -291,6 +337,8 @@ function readOrder(group, byNumber) {
+     },
+     findings: walk.findings,
+     notes: walk.notes,
++    also: duplicates(records),
++    answers: statusAnswers(records),
+   };
+ }
+ 
+@@ -300,11 +348,15 @@ export function orderBook(decoded, groups) {
+   const orders = [];
+   const findings = new Map();
+   const notes = new Map();
++  const also = new Map();
++  const answers = new Map();
+   for (const group of groups) {
+     const read = readOrder(group, byNumber);
+     orders.push(read.order);
+     for (const [number, list] of read.findings) findings.set(number, list);
+     for (const [number, list] of read.notes) notes.set(number, list);
++    for (const [number, list] of read.also) also.set(number, list);
++    for (const [request, answer] of read.answers) answers.set(request, answer);
+   }
+-  return { orders, findings, notes, also: new Map(), answers: new Map() };
++  return { orders, findings, notes, also, answers };
+ }
+\ No newline at end of file
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index 4b25991..72251a5 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -581,3 +581,46 @@ test('test_analyse_unwalked_reports_exclude_order_findings', async () => {
+   expect(result.decoded.slice(2).every(record => !Object.hasOwn(record, 'notes'))).toBe(true);
+   expect(result.orders).toMatchObject([{ numbers: [1, 2, 3, 4, 5], filled: '40' }]);
+ });
++
++
++test('test_analyse_duplicate_fill_copies_gain_also_without_touching_others', () => {
++  const fill = (seq, target, execId, lastQty, cumQty, leavesQty) => frame('8', seq, 'BRK', target, [
++    [11, 'C1'], [37, 'O1'], [17, execId], [150, 'F'], [39, '1'], [55, 'ACME'], [54, '1'],
++    [32, lastQty], [31, '10'], [14, cumQty], [151, leavesQty], [6, '10'], [60, sendingTime],
++  ]);
++  const text = frame('D', 1, 'CLI', 'BRK', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, '100'], [40, '1'],
++    [60, sendingTime]])
++    + fill(1, 'CLI', 'E1', '10', '10', '90')
++    + fill(1, 'DROP', 'E1', '10', '10', '90')
++    + fill(2, 'CLI', 'E2', '20', '30', '70')
++    + fill(1, 'AUDIT', 'E1', '10', '10', '90');
++  const { decoded, errors, orders } = analyse(text);
++  expect(errors).toEqual([]);
++  expect(decoded).toHaveLength(5);
++  expect(decoded.map(record => record.also ?? null)).toEqual([null, [3, 5], [2, 5], null, [2, 3]]);
++  expect(Object.hasOwn(decoded[3], 'also')).toBe(false);
++  expect(orders).toMatchObject([{ filled: '30', avgPx: { text: '10', rounded: false } }]);
++});
++
++test('test_analyse_status_request_and_answer_gain_reciprocal_links', () => {
++  const status = (seq, sender, target, execId, statusReqId) => frame('8', seq, sender, target, [
++    [11, 'C1'], [37, 'O1'], [17, execId], [150, 'I'], [39, '0'], [790, statusReqId], [55, 'ACME'],
++    [54, '1'], [14, '0'], [151, '100'], [6, '0'], [60, sendingTime],
++  ]);
++  const text = status(1, 'BRK', 'CLI', 'E1', 'R1')
++    + frame('H', 1, 'CLI', 'BRK', [[11, 'C1'], [37, 'O1'], [790, 'R1'], [55, 'ACME'], [54, '1'],
++      [60, sendingTime]])
++    + status(2, 'BRK', 'CLI', 'E2', 'R2')
++    + status(3, 'BRK', 'CLI', 'E3', 'R1')
++    + status(4, 'BRK', 'CLI', 'E4', 'R1');
++  const { decoded, errors } = analyse(text);
++  expect(errors).toEqual([]);
++  expect(decoded).toHaveLength(5);
++  expect(decoded[1]).toMatchObject({ order: { kind: 'statusRequest' }, answer: 4 });
++  expect(decoded[3]).toMatchObject({ order: { kind: 'status' }, answers: 2 });
++  expect(Object.hasOwn(decoded[0], 'answers')).toBe(false);
++  expect(Object.hasOwn(decoded[0], 'answer')).toBe(false);
++  expect(Object.hasOwn(decoded[4], 'answers')).toBe(false);
++  expect(Object.hasOwn(decoded[2], 'answer')).toBe(false);
++  expect(Object.hasOwn(decoded[2], 'answers')).toBe(false);
++});
+diff --git a/test/orderbook.test.js b/test/orderbook.test.js
+index da7e1de..b2a9a21 100644
+--- a/test/orderbook.test.js
++++ b/test/orderbook.test.js
+@@ -481,3 +481,139 @@ test('test_order_book_nine_thousand_checked_reports_finish_under_one_second', as
+     .toBe('CumQty is 8999; the fills give 9000 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 8990 more).');
+   expect(finding.from).toHaveLength(9000);
+ });
++
++
++test('test_order_book_duplicate_execution_reports_list_each_other_in_also', async () => {
++  const decoded = [
++    newOrder(1),
++    fill(2, '2', '10', { execId: 'E1' }),
++    fill(3, '2', '10', { execId: 'E1' }),
++    fill(4, '4', '10', { execId: 'E4' }),
++    fill(5, '2', '10', { execId: 'E1' }),
++  ];
++  const { also, orders } = await book(decoded);
++  expect(also.get(2)).toEqual([3, 5]);
++  expect(also.get(3)).toEqual([2, 5]);
++  expect(also.get(5)).toEqual([2, 3]);
++  expect(also.size).toBe(3);
++  expect(also.has(1)).toBe(false);
++  expect(also.has(4)).toBe(false);
++  expect(orders).toMatchObject([{ filled: '6', avgPx: exact('10'), numbers: [1, 2, 3, 4, 5] }]);
++});
++
++test('test_order_book_also_ignores_keyless_unsupported_and_other_order_reports', async () => {
++  const decoded = [
++    fill(1, '1', '10', { execId: 'E1' }),
++    fill(2, '1', '10', { execId: 'E1' }),
++    fill(3, '1', '10', { execId: null }),
++    fill(4, '1', '10', { execId: 'E1', counts: false }),
++    fill(5, '1', '10', { execId: 'E1', orderId: 'O2' }),
++  ];
++  const { also } = await book(decoded);
++  expect(also.get(1)).toEqual([2]);
++  expect(also.get(2)).toEqual([1]);
++  expect(also.size).toBe(2);
++  for (const number of [3, 4, 5]) expect(also.has(number), `#${number}`).toBe(false);
++});
++
++test('test_order_book_status_request_takes_first_later_matching_report', async () => {
++  const decoded = [
++    record(1, { kind: 'status', statusReqId: 'R1' }),
++    record(2, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
++    record(3, { kind: 'status', statusReqId: 'R2' }),
++    record(4, { kind: 'status', statusReqId: 'R1' }),
++    record(5, { kind: 'status', statusReqId: 'R1' }),
++  ];
++  const { answers } = await book(decoded);
++  expect(answers.get(2)).toBe(4);
++  expect(answers.size).toBe(1);
++  expect(answers.has(1)).toBe(false);
++  expect(answers.has(5)).toBe(false);
++});
++
++test('test_order_book_unanswered_status_request_maps_to_null', async () => {
++  const { answers } = await book([record(1, { kind: 'statusRequest', report: false, statusReqId: 'R9' })]);
++  expect(answers.has(1)).toBe(true);
++  expect(answers.get(1)).toBeNull();
++  expect(answers.size).toBe(1);
++});
++
++test('test_order_book_repeated_status_request_ids_take_reports_in_turn', async () => {
++  const decoded = [
++    record(1, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
++    record(2, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
++    record(3, { kind: 'status', statusReqId: 'R1' }),
++    record(4, { kind: 'status', statusReqId: 'R1' }),
++  ];
++  const { answers } = await book(decoded);
++  expect(answers.get(1)).toBe(3);
++  expect(answers.get(2)).toBe(4);
++  expect(answers.size).toBe(2);
++});
++
++test('test_order_book_status_request_without_id_matches_report_without_id', async () => {
++  const decoded = [
++    record(1, { kind: 'statusRequest', report: false }),
++    record(2, { kind: 'status', statusReqId: 'R1' }),
++    record(3, { kind: 'status' }),
++  ];
++  const { answers } = await book(decoded);
++  expect(answers.get(1)).toBe(3);
++  expect(answers.size).toBe(1);
++});
++
++test('test_order_book_status_answers_stay_within_one_order', async () => {
++  const decoded = [
++    record(1, { kind: 'statusRequest', report: false, statusReqId: 'R1', orderId: 'O1' }),
++    record(2, { kind: 'status', statusReqId: 'R1', orderId: 'O2' }),
++    record(3, { kind: 'status', statusReqId: 'R1', orderId: 'O1' }),
++  ];
++  const { answers } = await book(decoded);
++  expect(answers.get(1)).toBe(3);
++  expect(answers.size).toBe(1);
++  expect(answers.has(2)).toBe(false);
++});
++
++test('test_order_book_also_and_answers_preserve_frozen_inputs', async () => {
++  const decoded = freeze([
++    fill(1, '10', '10', { execId: 'E1' }),
++    fill(2, '10', '10', { execId: 'E1' }),
++    record(3, { kind: 'statusRequest', report: false, statusReqId: 'R1' }),
++    record(4, { kind: 'status', statusReqId: 'R1' }),
++  ]);
++  const groups = freeze(orderGroups(decoded));
++  const snapshot = structuredClone({ decoded, groups });
++  const result = await book(decoded, groups);
++  expect(result.also.get(1)).toEqual([2]);
++  expect(result.also.get(2)).toEqual([1]);
++  expect(result.answers.get(3)).toBe(4);
++  expect({ decoded, groups }).toEqual(snapshot);
++});
++
++test('test_order_book_nine_thousand_duplicate_reports_finish_under_one_second', async () => {
++  const decoded = [];
++  let number = 0;
++  for (let index = 0; index < 3000; index++) {
++    decoded.push(fill(++number, '1', '10', { execId: `E${index}` }));
++    decoded.push(fill(++number, '1', '10', { execId: `E${index}` }));
++  }
++  for (let index = 0; index < 1500; index++) {
++    decoded.push(record(++number, { kind: 'statusRequest', report: false, statusReqId: `Q${index}` }));
++  }
++  for (let index = 0; index < 1500; index++) {
++    decoded.push(record(++number, { kind: 'status', statusReqId: `Q${index}` }));
++  }
++  expect(decoded).toHaveLength(9000);
++  const groups = orderGroups(decoded);
++  expect(loadBook, 'orderBook module').toBeTypeOf('function');
++  const { orderBook } = await loadBook();
++  const start = performance.now();
++  const result = orderBook(decoded, groups);
++  expect(performance.now() - start).toBeLessThan(1000);
++  expect(result.also.size).toBe(6000);
++  expect(result.also.get(1)).toEqual([2]);
++  expect(result.also.get(2)).toEqual([1]);
++  expect(result.answers.size).toBe(1500);
++  expect(result.answers.get(6001)).toBe(7501);
++  expect(result.orders).toMatchObject([{ filled: '3000', avgPx: exact('10') }]);
++});
+-- 
+2.43.0
+
+
+From 3fcad826b254998bc575e57d2200bc15af5ae0f2 Mon Sep 17 00:00:00 2001
+From: harness <harness@local>
+Date: Tue, 1 Dec 2026 02:54:46 +0100
+Subject: [PATCH 2/2] FXL-59: only execution reports are listed as copies of
+ one execution
+
+---
+ src/orderbook.js       |  3 ++-
+ test/orderbook.test.js | 20 ++++++++++++++++++++
+ 2 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/src/orderbook.js b/src/orderbook.js
+index 35bdb17..88781c5 100644
+--- a/src/orderbook.js
++++ b/src/orderbook.js
+@@ -22,7 +22,8 @@ function duplicates(records) {
+   const keyed = new Map();
+   for (const record of records) {
+     const { order } = record;
+-    if (typeof record.repeats === 'number' || order == null || order.counts !== true) continue;
++    if (typeof record.repeats === 'number' || order == null) continue;
++    if (order.report !== true || order.counts !== true) continue;
+     const key = executionKey(order, order.execId);
+     if (key === null) continue;
+     const numbers = keyed.get(key);
+diff --git a/test/orderbook.test.js b/test/orderbook.test.js
+index b2a9a21..c044f16 100644
+--- a/test/orderbook.test.js
++++ b/test/orderbook.test.js
+@@ -617,3 +617,23 @@ test('test_order_book_nine_thousand_duplicate_reports_finish_under_one_second',
+   expect(result.answers.get(6001)).toBe(7501);
+   expect(result.orders).toMatchObject([{ filled: '3000', avgPx: exact('10') }]);
+ });
++
++
++test('test_analyse_dont_know_trade_is_not_listed_as_copy_of_execution', () => {
++  const fillCopy = (seq, target) => frame('8', seq, 'BRK', target, [
++    [11, 'C1'], [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '1'], [55, 'ACME'], [54, '1'],
++    [32, '40'], [31, '10'], [14, '40'], [151, '60'], [6, '10'],
++  ]);
++  const reading = analyse([
++    frame('D', 1, 'CLI', 'BRK', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, '100'], [40, '1']]),
++    fillCopy(1, 'CLI'),
++    fillCopy(1, 'DROP'),
++    frame('Q', 2, 'CLI', 'BRK', [
++      [37, 'O1'], [17, 'E1'], [127, 'D'], [55, 'ACME'], [54, '1'], [32, '40'], [31, '10'],
++    ]),
++  ].join(''));
++  expect(reading.errors).toEqual([]);
++  expect(reading.orders.map(order => order.numbers)).toEqual([[1, 2, 3, 4]]);
++  expect(reading.decoded.map(record => record.also ?? null)).toEqual([null, [3], [2], null]);
++  expect(Object.hasOwn(reading.decoded[3], 'also')).toBe(false);
++});
+-- 
+2.43.0
+

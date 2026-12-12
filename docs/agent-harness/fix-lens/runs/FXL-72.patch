@@ -1,0 +1,616 @@
+From 7f3c8b25a2baf78eb18317ce8afb811ab6e2aa49 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sat, 5 Dec 2026 15:13:27 +0100
+Subject: [PATCH] FXL-72: Search FIX logs opened from files
+
+---
+ src/filework.js       | 100 +++++++++++++++++++---
+ src/main.js           |  24 ++++--
+ src/present.js        |  78 +++++++++++++++++-
+ test/filepage.test.js |  64 +++++++++++++++
+ test/filework.test.js | 187 ++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 433 insertions(+), 20 deletions(-)
+
+diff --git a/src/filework.js b/src/filework.js
+index 746b44c..ed47611 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -1,7 +1,7 @@
+ import { createPieceReader, PIECE_BYTES } from './pieces.js';
+ import { coreRecord, valueOf } from './core.js';
+ import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
+-import { prepareView } from './present.js';
++import { fileMatcher, fileSearch, prepareView } from './present.js';
+ 
+ const SNIFF_BYTES = 65_536;
+ // Limit the amount a single transform write can inflate before backpressure applies.
+@@ -221,6 +221,7 @@ function isPermutation(order, count) {
+ export function createFileWork(post, { now = () => performance.now() } = {}) {
+   let current = null;
+   let queue = Promise.resolve();
++  let viewBatch;
+ 
+   function progress(set, step, messages, bytesRead = set.bytes) {
+     post({ type: 'progress', step, bytesRead, bytesTotal: set.bytes, messages });
+@@ -385,7 +386,76 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     complete(set, { ...result, reader: metadata }, messages);
+   }
+ 
+-  async function work(message) {
++  async function search(set, records, query, stopped) {
++    if (query.kind === 'number') {
++      return new Set(records.some(record => record.number === query.number) ? [query.number] : []);
++    }
++    const matcher = fileMatcher(query);
++    const found = new Set();
++    const bytesTotal = set.sources.at(-1).end;
++    let index = 0;
++    let last = now();
++    const report = bytesRead => post({ type: 'progress', step: 'Searching', bytesRead, bytesTotal, messages: index });
++    matcher.start();
++    report(0);
++    for (const { file, blob, start, end } of set.sources) {
++      for (let offset = start; offset < end; offset += PIECE_BYTES) {
++        if (stopped()) return;
++        const next = Math.min(end, offset + PIECE_BYTES);
++        const bytes = await readBytes(blob ?? file, offset - start, next - start);
++        if (stopped()) return;
++        while (index < records.length && records[index].offset < next) {
++          const { number, offset: from, length } = records[index];
++          const to = from + length;
++          matcher.push(bytes, Math.max(0, from - offset), Math.min(to, next) - offset);
++          if (to > next) break;
++          if (matcher.end()) found.add(number);
++          matcher.start();
++          index++;
++        }
++        const time = now();
++        if (time - last >= 100) {
++          report(next);
++          last = time;
++        }
++      }
++    }
++    return found;
++  }
++
++  function sameQuery(a, b) {
++    return a === b || (a != null && b != null && a.kind === b.kind &&
++      (a.kind === 'number' ? a.number === b.number : a.key === b.key));
++  }
++
++  async function presentFile(request) {
++    const { message, batch, query } = request;
++    const { result, set } = current;
++    const superseded = () => batch.coalescing && batch.latest !== request;
++    if (superseded()) return;
++    if (query) batch.coalescing = true;
++    if (!query) delete set.search;
++    else if (!sameQuery(query, set.search?.query)) {
++      delete set.search;
++      const stopped = () => superseded() && !sameQuery(query, batch.latest.query);
++      if (stopped()) return;
++      const numbers = await search(set, result.messages, query, stopped);
++      if (numbers === undefined || stopped()) return;
++      set.search = { query, numbers };
++    }
++    if (superseded()) return;
++    const page = prepareView(result, message.view, message.includeFileContext ? set.fileContext : undefined,
++      undefined, set.search?.numbers);
++    const details = new Map();
++    for (const { number, offset, length } of page.records) {
++      const bytes = await readRecord(set.sources, offset, length);
++      if (superseded()) return;
++      details.set(number, readRecordCard(bytes));
++    }
++    post({ type: 'presented', id: message.id, presented: page.present(details) });
++  }
++
++  async function work(message, request) {
+     const type = message?.type;
+     if (type === 'open') return open(message.files);
+     if (type !== 'view' && type !== 'rules' && type !== 'order') throw new Error(`Unknown message type: ${String(type)}`);
+@@ -400,21 +470,31 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+       const updated = reanalyse(result, message.sessionRules, step => progress(set, step, messages));
+       complete(set, updated, messages);
+     } else {
+-      const page = prepareView(result, message.view, message.includeFileContext ? set.fileContext : undefined);
+-      const details = new Map();
+-      for (const { number, offset, length } of page.records) {
+-        details.set(number, readRecordCard(await readRecord(set.sources, offset, length)));
+-      }
+-      post({ type: 'presented', id: message.id, presented: page.present(details) });
++      await presentFile(request);
+     }
+   }
+ 
+   function handle(message) {
++    // Update the newest view outside the FIFO so a read can see it when it
++    // yields. Lifecycle work starts a fresh batch and stays in post order.
++    let request;
++    if (message?.type === 'view') {
++      viewBatch ??= { coalescing: false };
++      request = { message, query: fileSearch(message.view?.search), batch: viewBatch };
++      viewBatch.latest = request;
++    } else viewBatch = undefined;
+     queue = queue.then(async () => {
+       try {
+-        await work(message);
++        await work(message, request);
+       } catch (error) {
+-        post({ type: 'failed', text: String(error?.message ?? error) });
++        if (request?.batch.coalescing && request.batch.latest !== request) return;
++        const tagged = request?.query || request?.batch.coalescing;
++        post({ type: 'failed', text: String(error?.message ?? error), ...(tagged ? { id: message.id } : {}) });
++      } finally {
++        if (request && request.batch.latest === request) {
++          request.batch.latest = undefined;
++          request.batch.coalescing = false;
++        }
+       }
+     });
+     return queue;
+diff --git a/src/main.js b/src/main.js
+index 195d643..f48afc9 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -35,6 +35,7 @@ const fileLabel = document.querySelector('#file-label');
+ const closeButton = document.querySelector('#close-button');
+ const progress = document.querySelector('#progress');
+ const progressText = document.querySelector('#progress-text');
++const cancelButton = document.querySelector('#cancel-button');
+ const segments = [...document.querySelectorAll('#progress-bar .segment')];
+ const fileNote = document.querySelector('#file-note');
+ const fileList = document.querySelector('#files');
+@@ -132,7 +133,7 @@ function renderFirstPage() {
+ 
+ searchForm.addEventListener('submit', event => {
+   event.preventDefault();
+-  if (searchBox.disabled) return;
++  if (searchBox.disabled || isBusy()) return;
+   const query = searchBox.value.trim();
+   if (query) view.search = query;
+   else delete view.search;
+@@ -165,6 +166,7 @@ const messageText = count => `${count.toLocaleString('en-US')} ${count === 1 ? '
+ 
+ function showProgress({ step, bytesRead, bytesTotal, messages } = {}) {
+   progress.hidden = false;
++  cancelButton.hidden = step === 'Searching';
+   progressText.textContent = step === undefined ? ''
+     : `${step}: ${sizeText(bytesRead)} of ${sizeText(bytesTotal)}, ${messageText(messages)}`;
+   const done = bytesTotal === 0 ? segments.length : Math.floor(segments.length * bytesRead / bytesTotal);
+@@ -268,16 +270,17 @@ function send(message) {
+   }
+ }
+ function onAnswer(answer) {
+-  // Only presented replies carry IDs. Match them explicitly, even if a newer
+-  // page has already been requested. Other replies belong to the queue head.
+-  const index = answer.type === 'presented'
+-    ? pending.findIndex(request => request.type === 'view' && request.id === answer.id) : 0;
++  // View replies are correlated by ID. An absent earlier view reply was
++  // superseded; lifecycle replies still belong to the FIFO head.
++  const tagged = answer.type === 'presented' || (answer.type === 'failed' && answer.id !== undefined);
++  const index = tagged ? pending.findIndex(request => request.type === 'view' && request.id === answer.id) : 0;
+   const request = pending[index];
+   if (!request) return;
+   const reading = request.type === 'open' || request.type === 'rules' || request.type === 'order';
+   switch (answer.type) {
+     case 'progress':
+-      if (reading && request.generation === generation) showProgress(answer);
++      if (request.generation === generation && (answer.step === 'Searching'
++        ? request.type === 'view' && phase === 'ready' : reading)) showProgress(answer);
+       return;
+     case 'ready':
+     case 'refused':
+@@ -289,11 +292,14 @@ function onAnswer(answer) {
+     default:
+       return;
+   }
+-  pending.splice(index, 1);
++  let from = index;
++  if (tagged) while (from > 0 && pending[from - 1].type === 'view') from--;
++  pending.splice(from, index - from + 1);
+   if (request.generation !== generation) return;
+   switch (answer.type) {
+     case 'ready':
+       phase = 'ready';
++      enableSearch(answer.messages > 0);
+       drawFileList(answer.files ?? []);
+       fileLabel.textContent = `${answer.file}, ${sizeText(answer.bytes)}, ${messageText(answer.messages)}`;
+       closeButton.hidden = false;
+@@ -305,6 +311,7 @@ function onAnswer(answer) {
+       {
+         const scroll = latest.scroll;
+         latest = undefined;
++        progress.hidden = true;
+         draw(answer.presented, handlers);
+         if (scroll) scrollResults();
+       }
+@@ -319,6 +326,7 @@ function onAnswer(answer) {
+       break;
+     }
+     case 'failed':
++      if (tagged && latest?.id !== answer.id) break;
+       emptyPage();
+       note(answer.text);
+       break;
+@@ -363,7 +371,7 @@ function openFiles(files) {
+ document.querySelector('#open-button').addEventListener('click', () => chooser.click());
+ chooser.addEventListener('change', () => openFiles(chooser.files));
+ retryButton.addEventListener('click', () => openFiles(retryFiles));
+-document.querySelector('#cancel-button').addEventListener('click', () => {
++cancelButton.addEventListener('click', () => {
+   if (!isBusy()) return;
+   endWorker();
+   emptyPage();
+diff --git a/src/present.js b/src/present.js
+index 248d2d7..cae1401 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -305,8 +305,81 @@ function sharedData(result) {
+   return data;
+ }
+ 
++const encoder = new TextEncoder();
++const pipe = 124;
++const foldASCII = byte => byte >= 65 && byte <= 90 ? byte + 32 : byte;
++const delimiters = ['^A', '<SOH>'].map(text => encoder.encode(text));
++
++// Like paste search, normalize separator spellings before folding case, and
++// surround a field pattern and its candidate with pipes for boundary checks.
++export function fileSearch(text) {
++  const query = typeof text === 'string' ? parseQuery(text) : null;
++  if (!query || query.kind === 'number') return query;
++  const field = query.kind === 'field';
++  const normalize = value => value.replace(/\x01|\^A|<SOH>/g, '|');
++  const bytes = encoder.encode(field ? `|${query.tag}=${normalize(query.value)}|` : normalize(query.text));
++  const pattern = field ? bytes : bytes.map(foldASCII);
++  return { kind: query.kind, key: pattern.join(','), pattern };
++}
++
++// Keep only the length of the matched pattern prefix and a possible partial
++// delimiter between pieces. Even a frame larger than a piece needs no buffer.
++export function fileMatcher({ kind, pattern }) {
++  const field = kind === 'field';
++  // KMP fallback table: continue partial matches without rereading bytes.
++  const fallback = new Uint32Array(pattern.length);
++  for (let i = 1, prefix = 0; i < pattern.length; i++) {
++    while (prefix && pattern[i] !== pattern[prefix]) prefix = fallback[prefix - 1];
++    if (pattern[i] === pattern[prefix]) prefix++;
++    fallback[i] = prefix;
++  }
++  let matched, delimiter, held;
++  function compare(byte) {
++    if (matched === pattern.length) return;
++    if (!field) byte = foldASCII(byte);
++    while (matched && byte !== pattern[matched]) matched = fallback[matched - 1];
++    if (byte === pattern[matched]) matched++;
++  }
++  function flush() {
++    for (let i = 0; i < held; i++) compare(delimiter[i]);
++    held = 0;
++  }
++  return {
++    start() {
++      matched = held = 0;
++      if (field) compare(pipe);
++    },
++    push(bytes, from, to) {
++      for (let i = from; i < to && matched < pattern.length; i++) {
++        const byte = bytes[i];
++        if (held) {
++          if (byte === delimiter[held]) {
++            if (++held === delimiter.length) {
++              held = 0;
++              compare(pipe);
++            }
++            continue;
++          }
++          flush();
++        }
++        if (byte === delimiters[0][0] || byte === delimiters[1][0]) {
++          delimiter = byte === delimiters[0][0] ? delimiters[0] : delimiters[1];
++          held = 1;
++        } else {
++          compare(byte === 1 ? pipe : byte);
++        }
++      }
++    },
++    end() {
++      flush();
++      if (field) compare(pipe);
++      return matched === pattern.length;
++    },
++  };
++}
++
+ /** Select a view before reading any details for its visible cards. */
+-export function prepareView(result, view, fileContext, pasteText) {
++export function prepareView(result, view, fileContext, pasteText, searchNumbers) {
+   if (!result.ok) return { records: [], present: () => ({ refused: true, warning: result.limit.warning }) };
+   const shared = sharedData(result);
+   const { groups, byNumber } = shared;
+@@ -321,11 +394,12 @@ export function prepareView(result, view, fileContext, pasteText) {
+   const hasOtherFilters = Object.keys(chosen).length > 0;
+   const query = typeof pasteText === 'string' && reader.id === 'fix' && view?.search != null
+     ? parseQuery(view.search) : null;
+-  const isFiltered = hasOtherFilters || fileIndex !== -1 || query !== null;
++  const isFiltered = hasOtherFilters || fileIndex !== -1 || query !== null || searchNumbers !== undefined;
+   const total = result.decoded.length + result.errors.length;
+   const narrowed = Boolean(group) || isFiltered;
+   let passing = hasOtherFilters ? applyFilters(result.decoded, chosen) : result.decoded;
+   if (fileIndex !== -1) passing = passing.filter(inFile);
++  if (searchNumbers !== undefined) passing = passing.filter(({ number }) => searchNumbers.has(number));
+   if (query !== null) {
+     const candidates = new Map(result.messages.map(candidate => [candidate.number, candidate]));
+     passing = passing.filter(({ number }) => {
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index 2563c1e..649673f 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -899,3 +899,67 @@ test('test_filepage_file_filter_all_restores_malformed_card_positions', async ()
+ 
+   expect(narrowed).toEqual([original[0], original[2]]);
+ });
++
++
++function submitFileSearch(query) {
++  expect(get('#search').disabled).toBe(false);
++  get('#search').value = query;
++  press('#find');
++}
++
++test('test_filepage_search_superseded_view_keeps_worker_replies_aligned', async () => {
++  await start(true);
++  const log = [heartbeat('FirstNeedle'), heartbeat('SecondNeedle')].join('\n');
++  const source = file('search.log', log);
++  const worker = choose(source);
++  await worker.flush();
++  const emit = vi.spyOn(worker, 'emit');
++  submitFileSearch('firstneedle');
++  submitFileSearch('secondneedle');
++  const newest = worker.posts.at(-1).id;
++  await worker.flush();
++  expect(emit.mock.calls.map(([answer]) => answer).filter(answer => answer.type === 'presented')
++    .map(answer => answer.id)).toEqual([newest]);
++  expect(all('#decode .num').map(node => node.textContent)).toEqual(['#2']);
++  expect(choose(file('replacement.log', heartbeat('REPLACEMENT')))).toBe(worker);
++  busy();
++  await worker.flush();
++  expect(get('#progress').hidden).toBe(true);
++  expect(get('#file-label').textContent).toContain('replacement.log');
++  expect(get('#decode .card').textContent).toContain('REPLACEMENT');
++});
++
++test('test_filepage_search_worker_progress_shows_without_cancel', async () => {
++  await start(true);
++  const worker = choose(file('search.log', heartbeat('Needle')));
++  busy();
++  await worker.flush();
++  const emit = worker.emit.bind(worker);
++  const searching = [];
++  vi.spyOn(worker, 'emit').mockImplementation(answer => {
++    emit(answer);
++    if (answer.step === 'Searching') searching.push({ text: get('#progress-text').textContent,
++      visible: !get('#progress').hidden, cancel: get('#cancel-button').closest('[hidden]') === null });
++  });
++  submitFileSearch('needle');
++  await worker.flush();
++  expect(searching[0]).toEqual({ text: expect.stringMatching(/^Searching: \d+ bytes? of \d+ bytes, \d+ messages?$/),
++    visible: true, cancel: false });
++  expect(get('#progress').hidden).toBe(true);
++  expect(get('#decode .card').textContent).toContain('Needle');
++});
++
++
++test('test_filepage_search_ignores_failed_stale_view', async () => {
++  await start();
++  const worker = choose(file());
++  answer(worker, ready(worker));
++  submitFileSearch('not here');
++  const stale = worker.posts.at(-1);
++  submitFileSearch('file');
++  const newest = worker.posts.at(-1);
++  worker.emit({ type: 'failed', id: stale.id, text: 'Old search read failed' });
++  answer(worker, newest);
++  expect(get('#file-note').hidden).toBe(true);
++  expect(get('#decode .card').textContent).toContain('FILE');
++});
+diff --git a/test/filework.test.js b/test/filework.test.js
+index df7fac1..89e2cce 100644
+--- a/test/filework.test.js
++++ b/test/filework.test.js
+@@ -1007,3 +1007,190 @@ test('test_open_gzip_candidate_limit_refuses_before_input_ends', async () => {
+   expect(bytes).toBeLessThanOrEqual(prefix.length + plain.size);
+   expect(messages).toBe(2 + Math.floor((bytes - plain.size - timed(2, t1).length - 1) / line.length));
+ });
++
++
++const cardNumbers = page => page.cards.map(card => card.number);
++const searchFixtures = [order(1, '|58=CaféNeedle'), encode('8=FIX.4.4|9=5|35=0|58=CaféNeedle|'),
++  order(3, '|58=OtherNeedle')];
++
++async function checkSearchParity(work, bytes, cases) {
++  const { present } = await import('../src/present.js');
++  const text = bytes.toString();
++  const result = analyse(text);
++  for (const [search, expected] of cases) {
++    const view = { search };
++    expect(cardNumbers(present(result, view, text)), search).toEqual(expected);
++    expect(cardNumbers(await work.view(view)), search).toEqual(expected);
++  }
++}
++
++test('test_view_search_plain_file_matches_paste', async () => {
++  const work = harness();
++  const bytes = join(searchFixtures);
++  await work.open(fileOf(bytes));
++  await checkSearchParity(work, bytes, [['CAFéNEEDLE', ['#1']], ['CAFÉNEEDLE', []],
++    ['58=CaféNeedle', ['#1']], ['58=Café', []], ['58=caféNeedle', []], ['#2', []], ['#3', ['#3']],
++    ['caféneedle^a10=', []], ['caféneedle^A10=', ['#1']]]);
++});
++
++test('test_view_search_two_files_matches_paste', async () => {
++  const work = harness();
++  const files = [join(searchFixtures.slice(0, 2)), join(searchFixtures.slice(2))];
++  await work.handle({ type: 'open', files: [fileOf(files[1], '2.log'), fileOf(files[0], '1.log')] });
++  await checkSearchParity(work, Buffer.concat(files), [['needle', ['#1', '#3']],
++    ['58=OtherNeedle', ['#3']], ['#3', ['#3']]]);
++});
++
++test('test_view_search_gzip_file_matches_paste', async () => {
++  const work = harness();
++  const bytes = join(searchFixtures);
++  const file = fileOf(gzipSync(bytes));
++  await work.open(file);
++  file.reads.length = 0;
++  await checkSearchParity(work, bytes, [['needle', ['#1', '#3']], ['58=CaféNeedle', ['#1']], ['#3', ['#3']]]);
++  expect(file.reads).toEqual([]);
++  for (const module of ['worker', 'filework', 'present']) {
++    const source = readFileSync(`src/${module}.js`, 'utf8');
++    expect(auditSource(source), module).toEqual([]);
++    expect(source).not.toMatch(/\b(?:importScripts|localStorage|sessionStorage|indexedDB|cookieStore|caches|openDatabase)\b/);
++  }
++});
++
++test('test_view_search_cross_file_text_finds_whole_message', async () => {
++  const work = harness();
++  const bytes = join([searchFixtures[0], searchFixtures[2]]);
++  const cut = bytes.indexOf(encode('é')) + 1;
++  await openShards(work, bytes, [cut]);
++  const acrossMessages = bytes.subarray(searchFixtures[0].length - 4, searchFixtures[0].length + 8).toString();
++  await checkSearchParity(work, bytes, [['CAFéNEEDLE', ['#1']], [acrossMessages, []]]);
++});
++
++function rangesFor(frames) {
++  let offset = 0;
++  return frames.map(frame => {
++    const range = [offset, offset + frame.length];
++    offset += frame.length + 1;
++    return range;
++  });
++}
++
++const searching = answers => answers.filter(({ step }) => step === 'Searching');
++
++test('test_view_search_same_query_reads_only_visible_cards', async () => {
++  const work = harness();
++  const frames = Array.from({ length: 205 }, (_, i) => order(i + 1,
++    i === 202 ? '|58=Skip' : '|58=Needle', i >= 200 ? 'B' : 'A'));
++  const ranges = rangesFor(frames);
++  const file = fileOf(join(frames));
++  await work.open(file);
++  const search = 'needle';
++  expect((await work.view({ search })).cards).toHaveLength(200);
++  for (const [view, numbers] of [[{ page: 2 }, [201, 202, 204, 205]],
++    [{ filters: { senderCompId: 'B' } }, [201, 202, 204, 205]],
++    [{ filters: { senderCompId: 'B' }, orderId: 'ID205', orderMessage: 205 }, [205]]]) {
++    file.reads.length = work.answers.length = 0;
++    expect(cardNumbers(await work.view({ ...view, search }))).toEqual(numbers.map(n => `#${n}`));
++    expect(file.reads).toEqual(numbers.map(n => ranges[n - 1]));
++    expect(searching(work.answers)).toEqual([]);
++  }
++});
++
++test('test_view_search_cleared_query_restores_unsearched_cards', async () => {
++  const work = harness();
++  const file = fileOf(join(searchFixtures));
++  const [first, , third] = rangesFor(searchFixtures);
++  await work.open(file);
++  const query = { search: 'otherneedle' };
++  expect(cardNumbers(await work.view(query))).toEqual(['#3']);
++  file.reads.length = work.answers.length = 0;
++  const page = await work.view({});
++  expect(cardNumbers(page)).toEqual(['#1', '#2', '#3']);
++  expect(page.cards[1].malformed).toBe(true);
++  expect(file.reads).toEqual([first, third]);
++  expect(searching(work.answers)).toEqual([]);
++  file.reads.length = 0;
++  expect(cardNumbers(await work.view(query))).toEqual(['#3']);
++  expect(file.reads.length).toBeGreaterThan(1);
++  expect(searching(work.answers).length).toBeGreaterThan(0);
++});
++
++test('test_view_search_number_query_skips_scan_reads', async () => {
++  const work = harness();
++  const file = fileOf(join(searchFixtures));
++  await work.open(file);
++  file.reads.length = work.answers.length = 0;
++  expect(cardNumbers(await work.view({ search: '#3' }))).toEqual(['#3']);
++  expect(file.reads).toEqual([rangesFor(searchFixtures)[2]]);
++  file.reads.length = 0;
++  expect(cardNumbers(await work.view({ search: '#2' }))).toEqual([]);
++  expect(file.reads).toEqual([]);
++  expect(searching(work.answers)).toEqual([]);
++});
++
++const searchPieces = () => Buffer.concat([join([searchFixtures[0]]),
++  Buffer.alloc(PIECE_BYTES, 10), join([searchFixtures[2]])]);
++
++test('test_handle_search_superseded_mid_read_answers_only_latest', async () => {
++  let release, entered;
++  const gate = new Promise(resolve => { release = resolve; });
++  const reading = new Promise(resolve => { entered = resolve; });
++  let hold = false;
++  const file = fileOf(searchPieces(), 'pieces.log', n => {
++    if (hold && n === 1) { entered(); return gate; }
++  });
++  const work = harness();
++  await work.open(file);
++  file.reads.length = work.answers.length = 0;
++  hold = true;
++  const earlier = work.handle({ type: 'view', view: { search: 'caféneedle' }, id: 1 });
++  await reading;
++  const later = work.handle({ type: 'view', view: { search: '#2' }, id: 2 });
++  release();
++  await Promise.all([earlier, later]);
++  const replies = work.answers.filter(answer => answer.type !== 'progress');
++  expect(replies.map(answer => answer.id)).toEqual([2]);
++  expect(cardNumbers(replies[0].presented)).toEqual(['#2']);
++  expect(file.reads).toEqual([[0, PIECE_BYTES],
++    [searchFixtures[0].length + 1 + PIECE_BYTES, file.size - 1]]);
++});
++
++test('test_view_search_multi_piece_read_posts_throttled_progress', async () => {
++  let clock = 0;
++  const file = fileOf(Buffer.concat([searchPieces(), Buffer.alloc(PIECE_BYTES, 10)]), 'pieces.log', () => { clock += 60; });
++  const replies = [];
++  const { handle } = createFileWork(answer => replies.push({ answer, clock }), { now: () => clock });
++  await handle({ type: 'open', files: [file] });
++  replies.length = 0;
++  await handle({ type: 'view', view: { search: 'needle' }, id: 8 });
++  const reports = replies.filter(({ answer }) => answer.step === 'Searching');
++  expect(reports.length).toBeGreaterThan(1);
++  expect(replies.at(-1).answer).toMatchObject({ type: 'presented', id: 8 });
++  for (const [{ answer, clock: time }, next] of reports.map((report, i) => [report, reports[i + 1]])) {
++    expect(answer).toMatchObject({ type: 'progress', bytesTotal: file.size,
++      bytesRead: expect.any(Number), messages: expect.any(Number) });
++    expect(answer.bytesRead).toBeLessThanOrEqual(file.size);
++    if (!next) continue;
++    expect(next.clock - time).toBeGreaterThanOrEqual(100);
++    expect(next.answer.bytesRead).toBeGreaterThan(answer.bytesRead);
++    expect(next.answer.messages).toBeGreaterThanOrEqual(answer.messages);
++  }
++});
++
++
++test('test_handle_number_search_superseded_during_card_read', async () => {
++  let release, entered;
++  const gate = new Promise(resolve => { release = resolve; });
++  const reading = new Promise(resolve => { entered = resolve; });
++  const file = fileOf(join(searchFixtures), 'orders.log', n => {
++    if (n === 3) { entered(); return gate; }
++  });
++  const work = harness();
++  await work.open(file);
++  work.answers.length = 0;
++  const first = work.handle({ type: 'view', view: { search: '#1' }, id: 1 });
++  await reading;
++  const second = work.handle({ type: 'view', view: { search: '#3' }, id: 2 });
++  release();
++  await Promise.all([first, second]);
++  expect(work.answers.map(answer => [answer.id, cardNumbers(answer.presented)])).toEqual([[2, ['#3']]]);
++});
+-- 
+2.43.0
+

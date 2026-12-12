@@ -1,0 +1,812 @@
+From 3dec9dd4e7a3ae0b8f21b3f5089500db32e3509a Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Tue, 1 Dec 2026 19:12:58 +0100
+Subject: [PATCH] RCD-5: store loaded executions, repeats and conflicts
+
+---
+ src/recondesk/api/loads.py              |  75 +++++
+ src/recondesk/app.py                    |   3 +-
+ src/recondesk/ingest.py                 | 190 +++++++++++
+ src/recondesk/migrations/0002_loads.sql |  47 +++
+ tests/test_loads_post.py                | 407 ++++++++++++++++++++++++
+ tests/test_migrate.py                   |  10 +-
+ 6 files changed, 726 insertions(+), 6 deletions(-)
+ create mode 100644 src/recondesk/api/loads.py
+ create mode 100644 src/recondesk/ingest.py
+ create mode 100644 src/recondesk/migrations/0002_loads.sql
+ create mode 100644 tests/test_loads_post.py
+
+diff --git a/src/recondesk/api/loads.py b/src/recondesk/api/loads.py
+new file mode 100644
+index 0000000..f0b7866
+--- /dev/null
++++ b/src/recondesk/api/loads.py
+@@ -0,0 +1,75 @@
++"""``POST /api/v1/loads``: loading a file (technical design, section 6)."""
++
++from __future__ import annotations
++
++from typing import Any
++
++from fastapi import APIRouter, Depends, Request
++from starlette.concurrency import run_in_threadpool
++
++from recondesk import csvfile, db, ingest
++from recondesk.auth import authenticate
++from recondesk.csvfile import FileResult
++from recondesk.errors import ApiError
++
++router = APIRouter()
++
++#: The sources a load may name (section 6).
++SOURCES = frozenset({"broker", "internal"})
++
++SOURCE_INVALID = "SOURCE_INVALID"
++FILENAME_INVALID = "FILENAME_INVALID"
++
++#: The most characters a filename may hold.
++MAX_FILENAME = 255
++
++
++@router.post("/api/v1/loads", status_code=201)
++async def create_load(
++    request: Request,
++    source: str | None = None,
++    filename: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Store a load and answer it; a whole-file refusal stores nothing."""
++    if source not in SOURCES:
++        raise ApiError(422, SOURCE_INVALID, "source must be 'broker' or 'internal'.")
++    if filename is not None and len(filename) > MAX_FILENAME:
++        raise ApiError(
++            422, FILENAME_INVALID, f"filename is longer than {MAX_FILENAME} characters."
++        )
++    # Read and check the whole file before the transaction opens: nothing of a
++    # refused file is ever stored, not even a load (section 6, step 3).
++    result = csvfile.read(await _body(request))
++    settings = request.app.state.settings
++    return await run_in_threadpool(
++        _store, settings.database_url, source, filename, account, result
++    )
++
++
++async def _body(request: Request) -> bytes:
++    """Read the body up to the byte limit plus one byte, and never further."""
++    limit = csvfile.MAX_BYTES
++    data = bytearray()
++    async for chunk in request.stream():
++        room = limit + 1 - len(data)
++        if room <= 0:
++            break
++        data += chunk[:room]
++        if len(data) > limit:
++            break
++    if len(data) > limit:
++        raise ApiError(413, csvfile.FILE_TOO_LARGE, f"the file is larger than {limit} bytes.")
++    return bytes(data)
++
++
++def _store(
++    database_url: str,
++    source: str,
++    filename: str | None,
++    account: str,
++    result: FileResult,
++) -> dict[str, Any]:
++    """Store one load in one transaction on a connection of this request's own."""
++    with db.connect(database_url) as conn:
++        return ingest.store(conn, source, filename, account, result)
+\ No newline at end of file
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index e39382a..9df910c 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.types import ASGIApp, Receive, Scope, Send
+ 
+ from recondesk import migrate
+-from recondesk.api import health, whoami
++from recondesk.api import health, loads, whoami
+ from recondesk.auth import CHALLENGE, VIEWER, authenticate
+ from recondesk.errors import (
+     FORBIDDEN,
+@@ -141,6 +141,7 @@ def create_app(settings: Settings) -> FastAPI:
+     app.add_middleware(AuthMiddleware)
+     app.include_router(health.router)
+     app.include_router(whoami.router)
++    app.include_router(loads.router)
+     # Every registered path but the health check takes an account, the framework's own
+     # documentation routes included, so none of them answers an anonymous request.
+     app.state.account_paths = frozenset(
+diff --git a/src/recondesk/ingest.py b/src/recondesk/ingest.py
+new file mode 100644
+index 0000000..cdf14da
+--- /dev/null
++++ b/src/recondesk/ingest.py
+@@ -0,0 +1,190 @@
++"""Storing a load: executions, repeats, conflicts and days (design section 6).
++
++``store`` runs in the caller's transaction, so every row it writes stays or none
++of it does. It only ever sees records ``csvfile`` accepted and rejections it made.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import date, datetime
++from decimal import Decimal
++from typing import Any
++
++import psycopg
++
++from recondesk.csvfile import FileResult, Record, Rejection
++from recondesk.values import write_time
++
++#: The code of a record that clashes with a stored execution it does not repeat.
++CONFLICT = "CONFLICT"
++
++#: The message of a conflict. No column is at fault, so it names none.
++CONFLICT_MESSAGE = "an execution with the same key is stored with other values."
++
++
++@dataclass(frozen=True)
++class _Values:
++    """The values a record must equal to be a repeat of a stored execution."""
++
++    order_id: str
++    side: str
++    symbol: str
++    quantity: Decimal
++    price: Decimal
++    currency: str
++    executed_at: datetime
++
++
++def store(
++    conn: psycopg.Connection,
++    source: str,
++    filename: str | None,
++    loaded_by: str,
++    result: FileResult,
++) -> dict[str, Any]:
++    """Store one load in the caller's transaction and answer it as the API does."""
++    load_id, loaded_at = _insert_load(conn, source, filename, loaded_by)
++    accepted = 0
++    repeats = 0
++    rejections: list[Rejection] = []
++    seen: dict[tuple[str, date, str], _Values] = {}
++    days: set[tuple[str, date]] = set()
++    for record in result.records:
++        key = (record.broker, record.trade_date, record.exec_id)
++        values = _values(record)
++        stored = seen.get(key)
++        if stored is None:
++            stored = _stored_execution(conn, source, key)
++        if stored is None:
++            _insert_execution(conn, load_id, source, record)
++            seen[key] = values
++            accepted += 1
++            days.add((record.broker, record.trade_date))
++        elif stored == values:
++            repeats += 1
++        else:
++            rejections.append(_conflict(record))
++    rejections.extend(result.rejections)
++    _insert_rejections(conn, load_id, rejections)
++    for broker, trade_date in sorted(days):
++        _bump_day(conn, broker, trade_date)
++    _set_counts(conn, load_id, accepted, repeats, len(rejections))
++    return {
++        "id": load_id,
++        "source": source,
++        "filename": filename,
++        "loaded_by": loaded_by,
++        "loaded_at": write_time(loaded_at),
++        "accepted": accepted,
++        "repeats": repeats,
++        "rejected": len(rejections),
++    }
++
++
++def _values(record: Record) -> _Values:
++    """The compared values of one accepted record."""
++    return _Values(
++        order_id=record.order_id,
++        side=record.side,
++        symbol=record.symbol,
++        quantity=record.quantity,
++        price=record.price,
++        currency=record.currency,
++        executed_at=record.executed_at,
++    )
++
++
++def _conflict(record: Record) -> Rejection:
++    """The rejection of a record whose key is stored with other values."""
++    return Rejection(line=record.line, column=None, code=CONFLICT, message=CONFLICT_MESSAGE)
++
++
++def _insert_load(
++    conn: psycopg.Connection, source: str, filename: str | None, loaded_by: str
++) -> tuple[int, datetime]:
++    """Insert the load itself and answer its id and the time it was stored."""
++    row = conn.execute(
++        "INSERT INTO loads (source, filename, loaded_by) VALUES (%s, %s, %s)"
++        " RETURNING id, loaded_at",
++        (source, filename, loaded_by),
++    ).fetchone()
++    return int(row[0]), row[1]
++
++
++def _stored_execution(
++    conn: psycopg.Connection, source: str, key: tuple[str, date, str]
++) -> _Values | None:
++    """The stored execution with this key in this source, if one exists."""
++    broker, trade_date, exec_id = key
++    row = conn.execute(
++        "SELECT order_id, side, symbol, quantity, price, currency, executed_at"
++        " FROM executions"
++        " WHERE source = %s AND broker = %s AND trade_date = %s AND exec_id = %s",
++        (source, broker, trade_date, exec_id),
++    ).fetchone()
++    return None if row is None else _Values(*row)
++
++
++def _insert_execution(
++    conn: psycopg.Connection, load_id: int, source: str, record: Record
++) -> None:
++    """Insert one new execution."""
++    conn.execute(
++        "INSERT INTO executions (source, broker, trade_date, exec_id, order_id, side,"
++        " symbol, quantity, price, currency, executed_at, load_id)"
++        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
++        (
++            source,
++            record.broker,
++            record.trade_date,
++            record.exec_id,
++            record.order_id,
++            record.side,
++            record.symbol,
++            record.quantity,
++            record.price,
++            record.currency,
++            record.executed_at,
++            load_id,
++        ),
++    )
++
++
++def _insert_rejections(
++    conn: psycopg.Connection, load_id: int, rejections: list[Rejection]
++) -> None:
++    """Store every rejection of the load, in line order."""
++    rows = [
++        (load_id, rejection.line, rejection.column, rejection.code, rejection.message)
++        for rejection in sorted(rejections, key=lambda item: item.line)
++    ]
++    if not rows:
++        return
++    with conn.cursor() as cursor:
++        cursor.executemany(
++            "INSERT INTO load_rejections (load_id, line, column_name, code, message)"
++            " VALUES (%s, %s, %s, %s, %s)",
++            rows,
++        )
++
++
++def _bump_day(conn: psycopg.Connection, broker: str, trade_date: date) -> None:
++    """Create the day's row if needed and mark that a load asked for a match."""
++    conn.execute(
++        "INSERT INTO days (broker, trade_date, requested_seq, matched_seq)"
++        " VALUES (%s, %s, 1, 0)"
++        " ON CONFLICT (broker, trade_date)"
++        " DO UPDATE SET requested_seq = days.requested_seq + 1",
++        (broker, trade_date),
++    )
++
++
++def _set_counts(
++    conn: psycopg.Connection, load_id: int, accepted: int, repeats: int, rejected: int
++) -> None:
++    """Write the three counts of the load."""
++    conn.execute(
++        "UPDATE loads SET accepted = %s, repeats = %s, rejected = %s WHERE id = %s",
++        (accepted, repeats, rejected, load_id),
++    )
+diff --git a/src/recondesk/migrations/0002_loads.sql b/src/recondesk/migrations/0002_loads.sql
+new file mode 100644
+index 0000000..70b6bbd
+--- /dev/null
++++ b/src/recondesk/migrations/0002_loads.sql
+@@ -0,0 +1,47 @@
++CREATE TABLE loads (
++    id BIGSERIAL PRIMARY KEY,
++    source TEXT NOT NULL CHECK (source IN ('broker', 'internal')),
++    filename TEXT,
++    loaded_by TEXT NOT NULL,
++    loaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    accepted INTEGER NOT NULL DEFAULT 0,
++    repeats INTEGER NOT NULL DEFAULT 0,
++    rejected INTEGER NOT NULL DEFAULT 0
++);
++
++CREATE TABLE load_rejections (
++    id BIGSERIAL PRIMARY KEY,
++    load_id BIGINT NOT NULL REFERENCES loads (id),
++    line INTEGER NOT NULL,
++    column_name TEXT,
++    code TEXT NOT NULL,
++    message TEXT NOT NULL
++);
++
++CREATE TABLE executions (
++    id BIGSERIAL PRIMARY KEY,
++    source TEXT NOT NULL CHECK (source IN ('broker', 'internal')),
++    broker TEXT NOT NULL,
++    trade_date DATE NOT NULL,
++    exec_id TEXT NOT NULL,
++    order_id TEXT NOT NULL,
++    side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
++    symbol TEXT NOT NULL,
++    quantity NUMERIC(26,8) NOT NULL,
++    price NUMERIC(26,8) NOT NULL,
++    currency TEXT NOT NULL,
++    executed_at TIMESTAMPTZ NOT NULL,
++    load_id BIGINT NOT NULL REFERENCES loads (id),
++    UNIQUE (source, broker, trade_date, exec_id)
++);
++
++CREATE INDEX executions_load_id ON executions (load_id);
++
++CREATE TABLE days (
++    broker TEXT NOT NULL,
++    trade_date DATE NOT NULL,
++    requested_seq BIGINT NOT NULL DEFAULT 0,
++    matched_seq BIGINT NOT NULL DEFAULT 0,
++    last_matched_at TIMESTAMPTZ,
++    PRIMARY KEY (broker, trade_date)
++);
+diff --git a/tests/test_loads_post.py b/tests/test_loads_post.py
+new file mode 100644
+index 0000000..37525ba
+--- /dev/null
++++ b/tests/test_loads_post.py
+@@ -0,0 +1,407 @@
++"""Tests for ``POST /api/v1/loads`` (ticket RCD-5)."""
++
++from __future__ import annotations
++
++import csv
++import io
++import re
++from decimal import Decimal
++
++import psycopg
++from fastapi.testclient import TestClient
++
++from recondesk import csvfile, ingest
++from recondesk.app import create_app
++
++OPERATOR = ("operator", "op-secret")
++VIEWER = ("viewer", "view-secret")
++
++LOAD_URL = "/api/v1/loads"
++
++COLUMNS = [
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++]
++
++LOADED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z")
++
++
++def _row(**changes: str) -> dict[str, str]:
++    row = {
++        "record_type": "NEW",
++        "broker": "BRK1",
++        "trade_date": "2026-02-03",
++        "exec_id": "E-1",
++        "order_id": "O-1",
++        "side": "BUY",
++        "symbol": "AAPL",
++        "quantity": "100",
++        "price": "72.5",
++        "currency": "USD",
++        "executed_at": "2026-02-03T14:30:00Z",
++        "ref_exec_id": "",
++    }
++    row.update(changes)
++    return row
++
++
++def _text(rows: list[dict[str, str]], columns: list[str] = COLUMNS) -> bytes:
++    buffer = io.StringIO()
++    writer = csv.writer(buffer, lineterminator="\n")
++    writer.writerow(columns)
++    for row in rows:
++        writer.writerow([row[column] for column in columns])
++    return buffer.getvalue().encode("utf-8")
++
++
++def _post(
++    client: TestClient,
++    data: bytes,
++    source: str | None = "broker",
++    filename: str | None = "broker.csv",
++    auth: tuple[str, str] = OPERATOR,
++):
++    params = {}
++    if source is not None:
++        params["source"] = source
++    if filename is not None:
++        params["filename"] = filename
++    return client.post(LOAD_URL, params=params, content=data, auth=auth)
++
++
++def _rows(database_url: str, statement: str, params: tuple[object, ...] = ()) -> list:
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        return conn.execute(statement, params).fetchall()
++
++
++def _count(database_url: str, table: str) -> int:
++    return _rows(database_url, f"SELECT count(*) FROM {table}")[0][0]
++
++
++def test_loads_post_valid_broker_file_three_records_returns_201_with_three_accepted(
++    client: TestClient, database_url: str
++):
++    rows = [
++        _row(exec_id="E-1", order_id="O-1"),
++        _row(exec_id="E-2", order_id="O-2", quantity="2.5", price="10"),
++        _row(exec_id="E-3", order_id="O-3", trade_date="2026-02-04", side="SELL"),
++    ]
++    answer = _post(client, _text(rows), filename="broker.csv")
++    assert answer.status_code == 201
++    load = answer.json()
++    assert load["source"] == "broker"
++    assert load["filename"] == "broker.csv"
++    assert load["loaded_by"] == "operator"
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (3, 0, 0)
++    assert LOADED_AT.fullmatch(load["loaded_at"])
++    assert _count(database_url, "loads") == 1
++
++    stored = _rows(
++        database_url,
++        "SELECT exec_id, source, load_id, quantity, price FROM executions ORDER BY exec_id",
++    )
++    assert [row[0] for row in stored] == ["E-1", "E-2", "E-3"]
++    assert all(row[1] == "broker" and row[2] == load["id"] for row in stored)
++    assert stored[0][3] == Decimal(100)
++    assert stored[0][4] == Decimal("72.5")
++    assert stored[1][3] == Decimal("2.5")
++    assert stored[1][4] == Decimal(10)
++
++
++def test_loads_post_missing_source_returns_422_source_invalid(
++    client: TestClient, database_url: str
++):
++    answer = _post(client, _text([_row()]), source=None, filename="broker.csv")
++    assert answer.status_code == 422
++    assert answer.json()["error"]["code"] == "SOURCE_INVALID"
++    assert _count(database_url, "loads") == 0
++
++
++def test_loads_post_empty_source_returns_422_source_invalid(
++    client: TestClient, database_url: str
++):
++    answer = _post(client, _text([_row()]), source="")
++    assert answer.status_code == 422
++    assert answer.json()["error"]["code"] == "SOURCE_INVALID"
++    assert _count(database_url, "loads") == 0
++
++
++def test_loads_post_wrong_case_source_returns_422_source_invalid(
++    client: TestClient, database_url: str
++):
++    for source in ("Broker", "other"):
++        answer = _post(client, _text([_row()]), source=source)
++        assert answer.status_code == 422, source
++        assert answer.json()["error"]["code"] == "SOURCE_INVALID", source
++    assert _count(database_url, "loads") == 0
++
++
++def test_loads_post_filename_256_chars_returns_422_filename_invalid(
++    client: TestClient, database_url: str
++):
++    answer = _post(client, _text([_row()]), filename="y" * 256)
++    assert answer.status_code == 422
++    assert answer.json()["error"]["code"] == "FILENAME_INVALID"
++    assert _count(database_url, "loads") == 0
++
++
++def test_loads_post_filename_255_chars_accepted(client: TestClient, database_url: str):
++    name = "y" * 255
++    answer = _post(client, _text([_row()]), filename=name)
++    assert answer.status_code == 201
++    assert answer.json()["filename"] == name
++    assert _rows(database_url, "SELECT filename FROM loads")[0][0] == name
++
++
++def test_loads_post_filename_path_traversal_stored_as_is(
++    client: TestClient, database_url: str
++):
++    answer = _post(client, _text([_row()]), filename="../../etc/passwd")
++    assert answer.status_code == 201
++    assert answer.json()["filename"] == "../../etc/passwd"
++    assert _count(database_url, "loads") == 1
++    assert _count(database_url, "executions") == 1
++    stored = _rows(database_url, "SELECT filename FROM loads")
++    assert [row[0] for row in stored] == ["../../etc/passwd"]
++
++
++def test_loads_post_missing_header_column_returns_error_no_rows_stored(
++    client: TestClient, database_url: str
++):
++    columns = [column for column in COLUMNS if column != "currency"]
++    answer = _post(client, _text([_row()], columns))
++    assert answer.status_code == 422
++    error = answer.json()["error"]
++    assert error["code"] == "HEADER_MISSING_COLUMN"
++    assert error["details"]["columns"] == ["currency"]
++    for table in ("loads", "executions", "load_rejections", "days"):
++        assert _count(database_url, table) == 0, table
++
++
++def test_loads_post_one_valid_one_invalid_side_returns_201_with_accepted_1_rejected_1(
++    client: TestClient, database_url: str
++):
++    rows = [_row(exec_id="E-1"), _row(exec_id="E-2", order_id="O-2", side="Buy")]
++    answer = _post(client, _text(rows))
++    assert answer.status_code == 201
++    load = answer.json()
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (1, 0, 1)
++
++    rejections = _rows(
++        database_url, "SELECT line, column_name, code, message FROM load_rejections"
++    )
++    assert len(rejections) == 1
++    line, column_name, code, message = rejections[0]
++    assert line == 3
++    assert column_name == "side"
++    assert code == "INVALID_VALUE"
++    assert "side" in message and '"Buy"' in message
++    assert _count(database_url, "executions") == 1
++
++
++def test_loads_post_same_file_twice_second_time_all_repeats(
++    client: TestClient, database_url: str
++):
++    rows = [_row(exec_id="E-1"), _row(exec_id="E-2", order_id="O-2")]
++    data = _text(rows)
++    first = _post(client, data)
++    second = _post(client, data)
++    assert first.status_code == 201 and first.json()["accepted"] == 2
++    assert second.status_code == 201
++    load = second.json()
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (0, 2, 0)
++    assert _count(database_url, "executions") == 2
++    assert _count(database_url, "loads") == 2
++
++
++def test_loads_post_decimal_format_equivalence_is_repeat(
++    client: TestClient, database_url: str
++):
++    first = _post(client, _text([_row(exec_id="E-1", quantity="100")]))
++    second = _post(client, _text([_row(exec_id="E-1", quantity="100.00")]))
++    assert first.json()["accepted"] == 1
++    assert second.status_code == 201
++    assert (second.json()["accepted"], second.json()["repeats"]) == (0, 1)
++    assert _count(database_url, "executions") == 1
++
++
++def test_loads_post_time_fraction_equivalence_is_repeat(
++    client: TestClient, database_url: str
++):
++    first = _post(client, _text([_row(exec_id="E-1", executed_at="2026-02-03T14:30:00.5Z")]))
++    second = _post(client, _text([_row(exec_id="E-1", executed_at="2026-02-03T14:30:00.500Z")]))
++    assert first.json()["accepted"] == 1
++    assert second.status_code == 201
++    assert (second.json()["accepted"], second.json()["repeats"]) == (0, 1)
++    assert _count(database_url, "executions") == 1
++
++
++def test_loads_post_new_record_same_source_key_different_quantity_rejected_conflict(
++    client: TestClient, database_url: str
++):
++    first = _post(client, _text([_row(exec_id="E-1", quantity="100")]))
++    assert first.json()["accepted"] == 1
++    second = _post(client, _text([_row(exec_id="E-1", quantity="101")]))
++    assert second.status_code == 201
++    load = second.json()
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (0, 0, 1)
++
++    rejections = _rows(database_url, "SELECT line, column_name, code FROM load_rejections")
++    assert len(rejections) == 1
++    assert rejections[0][1] is None
++    assert rejections[0][2] == "CONFLICT"
++
++    stored = _rows(database_url, "SELECT quantity FROM executions")
++    assert len(stored) == 1
++    assert stored[0][0] == Decimal(100)
++
++
++def test_loads_post_same_key_other_source_not_conflict(
++    client: TestClient, database_url: str
++):
++    first = _post(client, _text([_row(exec_id="E-1")]), source="broker")
++    second = _post(client, _text([_row(exec_id="E-1")]), source="internal")
++    assert first.json()["accepted"] == 1
++    assert second.status_code == 201
++    load = second.json()
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (1, 0, 0)
++    stored = _rows(database_url, "SELECT source FROM executions ORDER BY source")
++    assert [row[0] for row in stored] == ["broker", "internal"]
++
++
++def test_loads_post_within_file_duplicate_is_repeat_same_key_different_price_is_conflict(
++    client: TestClient, database_url: str
++):
++    rows = [
++        _row(exec_id="E-1", price="72.5"),
++        _row(exec_id="E-1", price="72.5"),
++        _row(exec_id="E-1", price="73"),
++    ]
++    answer = _post(client, _text(rows))
++    assert answer.status_code == 201
++    load = answer.json()
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (1, 1, 1)
++    assert _count(database_url, "executions") == 1
++    stored = _rows(database_url, "SELECT price FROM executions")
++    assert stored[0][0] == Decimal("72.5")
++    rejections = _rows(database_url, "SELECT line, code FROM load_rejections")
++    assert [tuple(row) for row in rejections] == [(4, "CONFLICT")]
++
++
++def test_loads_post_mixed_records_sum_equals_total(client: TestClient, database_url: str):
++    rows = [
++        _row(exec_id="E-1"),
++        _row(exec_id="E-1"),
++        _row(exec_id="E-1", quantity="9"),
++        _row(exec_id="E-2", order_id="O-2", side="Buy"),
++    ]
++    answer = _post(client, _text(rows))
++    assert answer.status_code == 201
++    load = answer.json()
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (1, 1, 2)
++    assert load["accepted"] + load["repeats"] + load["rejected"] == len(rows)
++    assert _count(database_url, "executions") == 1
++    assert _count(database_url, "load_rejections") == 2
++    stored = _rows(database_url, "SELECT accepted, repeats, rejected FROM loads")
++    assert tuple(stored[0]) == (1, 1, 2)
++
++
++def test_loads_post_days_requested_seq_increments_per_load(
++    client: TestClient, database_url: str
++):
++    first_rows = [
++        _row(exec_id="E-1", trade_date="2026-02-03"),
++        _row(exec_id="E-2", order_id="O-2", trade_date="2026-02-03"),
++        _row(exec_id="E-3", order_id="O-3", trade_date="2026-02-04"),
++    ]
++    first = _post(client, _text(first_rows))
++    assert first.json()["accepted"] == 3
++    days = _rows(
++        database_url,
++        "SELECT trade_date, requested_seq, matched_seq FROM days ORDER BY trade_date",
++    )
++    assert [(row[0].isoformat(), row[1], row[2]) for row in days] == [
++        ("2026-02-03", 1, 0),
++        ("2026-02-04", 1, 0),
++    ]
++
++    second = _post(
++        client, _text([_row(exec_id="E-4", order_id="O-4", trade_date="2026-02-03")])
++    )
++    assert second.json()["accepted"] == 1
++    days = _rows(
++        database_url,
++        "SELECT trade_date, requested_seq, matched_seq FROM days ORDER BY trade_date",
++    )
++    assert [(row[0].isoformat(), row[1], row[2]) for row in days] == [
++        ("2026-02-03", 2, 0),
++        ("2026-02-04", 1, 0),
++    ]
++
++
++def test_loads_post_repeats_only_do_not_change_days(
++    client: TestClient, database_url: str
++):
++    data = _text([_row(exec_id="E-1"), _row(exec_id="E-2", order_id="O-2")])
++    assert _post(client, data).json()["accepted"] == 2
++    before = _rows(
++        database_url, "SELECT broker, trade_date, requested_seq FROM days ORDER BY trade_date"
++    )
++    answer = _post(client, data)
++    assert answer.status_code == 201
++    assert (answer.json()["accepted"], answer.json()["repeats"]) == (0, 2)
++    after = _rows(
++        database_url, "SELECT broker, trade_date, requested_seq FROM days ORDER BY trade_date"
++    )
++    assert after == before
++
++
++def test_loads_post_partial_failure_returns_500_and_rolls_back(
++    settings, database_url: str, monkeypatch
++):
++    calls = {"count": 0}
++    original = ingest._insert_execution
++
++    def failing(conn, load_id, source, record):
++        calls["count"] += 1
++        if calls["count"] == 2:
++            raise RuntimeError("the second execution cannot be stored")
++        original(conn, load_id, source, record)
++
++    monkeypatch.setattr(ingest, "_insert_execution", failing)
++    rows = [_row(exec_id="E-1"), _row(exec_id="E-2", order_id="O-2")]
++    with TestClient(create_app(settings), raise_server_exceptions=False) as failing_client:
++        answer = _post(failing_client, _text(rows))
++    assert answer.status_code == 500
++    assert answer.json()["error"]["code"] == "INTERNAL"
++    assert calls["count"] == 2
++    for table in ("loads", "executions", "load_rejections", "days"):
++        assert _count(database_url, table) == 0, table
++
++
++def test_loads_post_viewer_returns_403(client: TestClient, database_url: str):
++    answer = _post(client, _text([_row()]), auth=VIEWER)
++    assert answer.status_code == 403
++    assert answer.json()["error"]["code"] == "FORBIDDEN"
++    assert _count(database_url, "loads") == 0
++    assert _count(database_url, "executions") == 0
++
++
++def test_loads_post_body_over_max_bytes_returns_413_file_too_large(
++    client: TestClient, database_url: str, monkeypatch
++):
++    monkeypatch.setattr(csvfile, "MAX_BYTES", 100)
++    answer = _post(client, b"x" * 101)
++    assert answer.status_code == 413
++    assert answer.json()["error"]["code"] == "FILE_TOO_LARGE"
++    assert _count(database_url, "loads") == 0
+\ No newline at end of file
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index a0af676..b8d5f4a 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -32,15 +32,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1]
+-    assert _versions(database_url) == [1]
+-    assert migrate.current(database_url) == 1
++    assert migrate.upgrade(database_url) == [1, 2]
++    assert _versions(database_url) == [1, 2]
++    assert migrate.current(database_url) == 2
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1]
++    assert migrate.upgrade(database_url) == [1, 2]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1]
++    assert _versions(database_url) == [1, 2]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+-- 
+2.43.0
+

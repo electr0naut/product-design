@@ -7,7 +7,8 @@ For each story:
 - Set `epic` to the epic ID you were given.
 - Write 2-6 acceptance criteria in Given/When/Then form, including at least one failure or edge case.
 - Fill `depends_on` only with stories that must be finished first (for example the story that creates the data or API this one uses). It may name stories from other epics. Never make a story depend on a later story that depends on it.
-- Fill `components` with the component, endpoint and data entity names used in the technical design.
+- Fill `components` with the component, endpoint and data entity names used in the technical design. A story with nothing to list is not software work: say so under Open Questions instead of inventing a component.
+- Fill `creates` with the names from `components` that this story introduces: the table, endpoint, job or module that does not exist until this story is built. Each name is created by exactly one story in the whole backlog. If the story uses something that another story creates, that story must be in `depends_on`. When the PRD and design do not say which story creates a shared piece (an audit table, a job runner), give it to the earliest story that needs it and note the choice under Open Questions.
 - Estimate S, M or L so one developer can finish the story in 1-3 days. If it is bigger, estimate XL and say in Open Questions how to split it.
 - List 3-8 tasks, each small enough for one pull request, naming the components they change.
 - Do not invent business rules. Anything the PRD or technical design does not settle goes under Open Questions, marked as an assumption.

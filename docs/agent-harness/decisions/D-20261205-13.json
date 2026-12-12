@@ -1,0 +1,8 @@
+{
+  "id": "D-20261205-13",
+  "action": "unblock_once",
+  "repo": "fix-lens",
+  "key": "FXL-72",
+  "card": "t_ee86ef65",
+  "reason": "FXL-72-block-t_ee86ef65-1: the implementer found that Stryker writes `new Function` into the files it mutates and test_worker_offline_wrapper_forwards_and_posts in test/filework.test.js audits that text, so the unmutated run failed and the mutation gate errored twice. That is the harness's to fix, not the ticket's: kit 33b8a32 (J-20261205-6, proof 1017 passed), deployed by Ubay on 2026-12-05 ('deployed') and shown as the kit in STATE.md, leaves test/filework.test.js out of FIX Lens mutation runs only; the gates still run it on the real code. No test is to be changed and nothing in the code needs to change for this. Let the implementer card run once more. If it blocks again, report and stop."
+}

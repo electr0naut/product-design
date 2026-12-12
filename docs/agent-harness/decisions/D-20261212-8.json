@@ -1,0 +1,10 @@
+{
+  "id": "D-20261212-8",
+  "action": "load_tickets",
+  "key": "FXL-92",
+  "tickets": [
+    "FXL-92"
+  ],
+  "commit": "3fc19db747a2a4f02ec6c3f308f7723827054e10",
+  "reason": "Sixth and last ticket of the second fix round of the security gate (technical design section 88.6, PRD v3.3 AC-212 to AC-216), blocked by FXL-91, which is finished. Ticket, limits and permitted test lines approved by Ubay Gonzalez on 2026-12-10 and 2026-12-11, with the lines of test/fxl87-catalog.test.js, test/fxl87-paste-page.test.js and test/fxl89-catalog.test.js added on 2026-12-11 and 2026-12-12; the landed FXL-87 to FXL-91 tests were run on the reference change of FXL-92 and pass with those lines. Loaded alone; copies refreshed from this commit by D-20261212-7. Nothing is held."
+}

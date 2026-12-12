@@ -1,0 +1,334 @@
+From 0e177b08b8e5ca2dfcdc8f1673a7394a0dc3a07a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 15:33:27 +0000
+Subject: [PATCH 1/2] Mutation testing (mutmut): run only the functions the
+ diff touches
+
+mutmut mutates every function of a changed file, so on a large file the time cap
+went on functions the ticket never changed and the mutants on the changed lines
+were cut off (every Recon Desk phase 2 run ended incomplete). The run now names
+the changed functions, and mutants of other functions are no longer shown one by one.
+---
+ src/harness/mutation.py | 41 ++++++++++++++++++++++++++++--
+ tests/test_mutation.py  | 55 +++++++++++++++++++++++++++++++++++------
+ 2 files changed, 86 insertions(+), 10 deletions(-)
+
+diff --git a/src/harness/mutation.py b/src/harness/mutation.py
+index 9549196..afeca4e 100644
+--- a/src/harness/mutation.py
++++ b/src/harness/mutation.py
+@@ -78,9 +78,14 @@ def parse_show(text: str) -> tuple[str, str] | None:
+     return (removed, added) if removed is not None and added is not None else None
+ 
+ 
++def mutant_tail(mutant: str) -> str:
++    """`pkg.a.x_sub__mutmut_3` -> `x_sub`: mutmut's name for the function, without the module."""
++    return mutant.rsplit(".", 1)[-1].split("__mutmut_")[0]
++
++
+ def function_name(mutant: str) -> str:
+     """`pkg.a.x_sub__mutmut_3` -> `sub`; `pkg.a.xǁKlassǁrun__mutmut_1` -> `run`."""
+-    tail = mutant.rsplit(".", 1)[-1].split("__mutmut_")[0]
++    tail = mutant_tail(mutant)
+     return tail.split("ǁ")[-1] if "ǁ" in tail else tail.removeprefix("x_")
+ 
+ 
+@@ -112,6 +117,29 @@ def locate(source: str, func: str, original: str) -> list[int]:
+     return sorted(set(hits))
+ 
+ 
++def changed_functions(source: str, lines: set[int]) -> list[str]:
++    """mutmut's names (`x_func`, `xǁKlassǁmethod`) for the top-level functions and the methods of
++    top-level classes that hold one of `lines`."""
++    try:
++        tree = ast.parse(source)
++    except SyntaxError:
++        return []
++    funcs = ast.FunctionDef | ast.AsyncFunctionDef
++    found = [(n, f"x_{n.name}") for n in tree.body if isinstance(n, funcs)]
++    found += [
++        (n, f"xǁ{c.name}ǁ{n.name}")
++        for c in tree.body
++        if isinstance(c, ast.ClassDef)
++        for n in c.body
++        if isinstance(n, funcs)
++    ]
++    return sorted(
++        name
++        for node, name in found
++        if any(node.lineno <= line <= (node.end_lineno or node.lineno) for line in lines)
++    )
++
++
+ def ac_for_tests(implement: dict) -> dict[str, list[str]]:
+     return {e["ac"]: list(e.get("test_ids", [])) for e in implement.get("ac_tests", [])}
+ 
+@@ -146,6 +174,12 @@ def run_python(
+     )
+     if not src:
+         return {"ran": False, "skipped": "no changed source lines to mutate"}
++    # mutmut mutates every function of a file. Left to itself it spends the time cap on functions
++    # the diff never touched, and the mutants on the changed lines are cut off: name the functions
++    targets = sorted({f for p in src for f in changed_functions((wt / p).read_text(), changed[p])})
++    if not targets:
++        return {"ran": False, "skipped": "no changed line is inside a function"}
++    go += "".join(f" {shlex.quote(f'*.{f}__mutmut_*')}" for f in targets)
+     parents = {Path(p).parent for p in src}
+     # mutmut walks a source folder to the bottom and stops on a file it meets twice, so a folder
+     # under another one named here must not be named itself
+@@ -178,11 +212,14 @@ def run_python(
+         incomplete = code == 124
+         _, listing = run(f"{cmd} results --all true", wt, 60)
+         status = parse_results(listing)
++        if "nothing matches" in out:
++            return {"ran": False, "skipped": "mutmut made no mutant in the changed functions"}
+         if not status:
+             return {"ran": True, ERRORED: True,
+                     "error": f"mutmut produced no results (exit {code}): {out[-300:]}"}  # fmt: skip
++        status = {n: v for n, v in status.items() if mutant_tail(n) in targets}
+         unchecked = sum(1 for v in status.values() if v == "not checked")
+-        if unchecked < len(status):
++        if status and unchecked < len(status):
+             break
+         # mutmut's own first test run failed and nothing was tested. A test that reads the text
+         # of a source file fails on mutmut's rewritten copy of it: leave that test out and go again
+diff --git a/tests/test_mutation.py b/tests/test_mutation.py
+index be1b153..4ec7c28 100644
+--- a/tests/test_mutation.py
++++ b/tests/test_mutation.py
+@@ -77,7 +77,7 @@ class FakeMutmut:
+ 
+     def __call__(self, command, cwd, timeout):
+         self.calls.append(command)
+-        if command.endswith(" run"):
++        if command.split()[1] == "run":
+             return self.run_code, "done"
+         if "results" in command:
+             return 0, self.results
+@@ -110,6 +110,7 @@ IMPL = {
+     ]
+ }  # noqa: E501
+ CHANGED = {"pkg/calc.py": {5, 6, 7, 8}, "tests/t.py": {1, 2}}
++ONLY = " '*.x_clamp__mutmut_*'"  # the run names the one function CHANGED touches
+ 
+ 
+ def fake_for(pkg_):
+@@ -635,7 +636,7 @@ class StatsFailThenPass(FakeMutmut):
+         self.fails, self.line, self.runs = fails, line, 0
+ 
+     def __call__(self, command, cwd, timeout):
+-        if command.endswith(" run"):
++        if command.split()[1] == "run":
+             self.runs += 1
+             self.cfgs = [*getattr(self, "cfgs", []), (cwd / "setup.cfg").read_text()]
+             if self.runs <= self.fails:
+@@ -694,7 +695,7 @@ def test_mutmut_runs_with_the_configured_number_of_workers(pkg):
+     cfg = {**CFG, "mutation": {**CFG["mutation"], "max_children": 2}}
+     rep = run(pkg, fake, cfg=cfg)
+     assert [c for c in fake.runs if " run" in c] == [
+-        f"{CFG['mutation']['cmd']} run --max-children 2"
++        f"{CFG['mutation']['cmd']} run --max-children 2{ONLY}"
+     ]
+     assert rep["killed"] == 1
+ 
+@@ -703,7 +704,7 @@ def test_mutmut_runs_with_its_own_number_of_workers_when_none_is_configured(pkg)
+     base = fake_for(pkg)
+     fake = Recording(shows=base.shows, tests=base.tests)
+     run(pkg, fake)
+-    assert [c for c in fake.runs if c.endswith(" run")] == [f"{CFG['mutation']['cmd']} run"]
++    assert [c for c in fake.runs if " run" in c] == [f"{CFG['mutation']['cmd']} run{ONLY}"]
+ 
+ 
+ @pytest.mark.parametrize("value", [0, -1, "2", 1.5, True])
+@@ -744,7 +745,7 @@ def test_an_errored_mutmut_run_is_retried_with_half_the_workers_and_its_result_u
+     fake, cfg = flaky(heals=True)
+     rep = gate_field(cfg, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
+     runs = [c for c in fake.calls if " run" in c]
+-    assert runs == ["mutmut run --max-children 4", "mutmut run --max-children 2"]
++    assert runs == [f"mutmut run --max-children 4{ONLY}", f"mutmut run --max-children 2{ONLY}"]
+     assert rep.get("error") is None and rep["killed"] == 1 and rep["blocking"] is False
+     assert "failed" not in rep and mutation.ERRORED not in rep
+     assert rep["retried"]["workers"] == 2 and "crash number 1" in rep["retried"]["first_error"]
+@@ -754,7 +755,9 @@ def test_an_errored_mutmut_run_is_retried_with_half_the_workers_and_its_result_u
+ def test_a_mutmut_run_that_errors_twice_fails_with_both_errors(pkg):
+     fake, cfg = flaky(heals=False, max_children=1)
+     rep = gate_field(cfg, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
+-    assert [c for c in fake.calls if " run" in c] == ["mutmut run --max-children 1"] * 2  # min 1
++    assert [c for c in fake.calls if " run" in c] == [
++        f"mutmut run --max-children 1{ONLY}"
++    ] * 2  # min 1
+     assert rep["failed"] is True and rep["blocking"] is True and mutation.ERRORED not in rep
+     assert "errored twice" in rep["error"]
+     assert "crash number 1" in rep["error"] and "crash number 2" in rep["error"]
+@@ -764,14 +767,14 @@ def test_without_max_children_the_retry_takes_half_the_cores(pkg, monkeypatch):
+     monkeypatch.setattr(mutation.os, "cpu_count", lambda: 8)
+     fake = Flaky(heals=False)
+     rep = gate_field(CFG, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
+-    assert fake.calls[0] == "mutmut run" and rep["retried"]["workers"] == 4
++    assert fake.calls[0] == f"mutmut run{ONLY}" and rep["retried"]["workers"] == 4
+ 
+ 
+ def test_a_mutmut_time_cap_with_results_is_not_retried(pkg):
+     fake = fake_for(pkg)
+     fake.run_code = 124
+     rep = gate_field(CFG, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
+-    assert [c for c in fake.calls if c.endswith(" run")] == ["mutmut run"]
++    assert [c for c in fake.calls if " run" in c] == [f"mutmut run{ONLY}"]
+     assert rep["incomplete"] is True and "retried" not in rep and "failed" not in rep
+ 
+ 
+@@ -853,3 +856,39 @@ def test_a_mutation_run_that_errored_twice_fails_the_gates(calc_repo, monkeypatc
+     assert rep["mutation"]["failed"] is True and rep["passed"] is False
+     assert "mutmut crashed 1" in rep["mutation"]["error"]
+     assert "mutmut crashed 2" in rep["mutation"]["error"]
++
++
++# ---- only the changed functions are run ----
++
++
++def test_changed_functions_names_functions_and_methods_that_hold_a_changed_line():
++    source = "def a():\n    return 1\n\n\nclass K:\n    def run(self):\n        return 2\n\n\nasync def b():\n    return 3\n\n\nX = 1\n"
++    assert mutation.changed_functions(source, {2, 7}) == ["x_a", "xǁKǁrun"]
++    assert mutation.changed_functions(source, {11, 14}) == ["x_b"]
++    assert mutation.changed_functions("def (:\n", {1}) == []
++
++
++def test_mutmut_is_told_to_run_only_the_functions_the_diff_touches(pkg):
++    fake = fake_for(pkg)
++    run(pkg, fake)
++    assert fake.calls[0] == f"mutmut run{ONLY}"
++    assert not [c for c in fake.calls if "x_old" in c]  # never shown: its function is unchanged
++
++
++def test_changed_lines_outside_every_function_have_nothing_to_mutate(pkg):
++    (pkg / "pkg" / "calc.py").write_text("LIMIT = 3\n\n\ndef old(a):\n    return a + 1\n")
++    fake = fake_for(pkg)
++    rep = run(pkg, fake, changed={"pkg/calc.py": {1}})
++    assert rep == {"ran": False, "skipped": "no changed line is inside a function"}
++    assert fake.calls == []
++
++
++def test_a_changed_function_mutmut_makes_no_mutant_in_is_skipped_not_an_error(pkg):
++    class Nothing(FakeMutmut):
++        def __call__(self, command, cwd, timeout):
++            if command.split()[1] == "run":
++                return 1, "AssertionError: Filtered for specific mutants, but nothing matches"
++            return super().__call__(command, cwd, timeout)
++
++    rep = run(pkg, Nothing(results=""))
++    assert rep == {"ran": False, "skipped": "mutmut made no mutant in the changed functions"}
+-- 
+2.43.0
+
+
+From 205cddc3d51313d2e46b641d55893ddab27ceae2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 00:29:27 +0000
+Subject: [PATCH 2/2] Hidden suite: a test that passed before and fails once is
+ run again before it counts as a regression
+
+Four landings were held for a slow test on a busy machine. When a test that passed
+before fails, the suite now runs once more; a test that passes there counts as
+passing and is named in the evidence, and one that fails twice is a regression.
+---
+ src/harness/acceptance.py | 17 +++++++++++++++
+ tests/test_d24.py         | 44 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 61 insertions(+)
+
+diff --git a/src/harness/acceptance.py b/src/harness/acceptance.py
+index 4a44766..b32c1d2 100644
+--- a/src/harness/acceptance.py
++++ b/src/harness/acceptance.py
+@@ -157,6 +157,16 @@ def run(
+     status = {tid: s for tid, s in rows if file_of(tid) in names}
+     prev = read_history(history)
+     before = set(prev["passed"])
++    # A test that passed before and fails now may only have lost a race for the machine: the whole
++    # suite runs once more, and a test that passes there is a pass, named in the evidence. One that
++    # fails twice, or that no longer exists, stays a regression.
++    suspects = {t for t in before if t in status and status[t] != "pass"}
++    on_rerun: list[str] = []
++    if suspects:
++        sha2, rows2, _ = isolated.score(cfg, repo, hidden, root)
++        again = {tid for tid, s in rows2 if s == "pass"} if sha2 == sha else set()
++        on_rerun = sorted(suspects & again)
++        status.update(dict.fromkeys(on_rerun, "pass"))
+     now_pass = {tid for tid, s in status.items() if s == "pass"}
+     regressions = sorted(before - now_pass)  # a test that vanished counts: it no longer passes
+     # retired on purpose and not passing: named apart, so it can never hide another regression
+@@ -183,6 +193,7 @@ def run(
+         "total": sum(x["total"] for x in per_file),
+         "newly_passing": sorted(now_pass - before),
+         "regressions": regressions,
++        "passed_on_rerun": on_rerun,
+         "retired": retired,
+         "failing": sorted([t, s] for t, s in status.items() if s != "pass"),
+         # from every result row, not from `status`: two tests of one name must not hide one another
+@@ -230,6 +241,12 @@ def markdown(summary: dict) -> str:
+         out.append("Failing hidden tests, by name:")
+         out.extend([f"- `{t}` ({s})" for t, s in summary["failing"]] or ["- none"])
+         out.append("")
++    if summary.get("passed_on_rerun"):
++        out.append(
++            "Failed in the first run and passed when the suite ran again (counted as passing): "
++            + ", ".join(f"`{r}`" for r in summary["passed_on_rerun"])
++        )
++        out.append("")
+     out.append(
+         f"Newly passing: {len(summary['newly_passing'])}. "
+         + (
+diff --git a/tests/test_d24.py b/tests/test_d24.py
+index f4cc989..03072fd 100644
+--- a/tests/test_d24.py
++++ b/tests/test_d24.py
+@@ -209,3 +209,47 @@ def test_the_reviewed_table_matches_the_order():
+         "FXL-51": ["acc-sessions-step4-page.test.js", "acc-sessions-page.test.js"],
+         "FXL-52": ["acc-resend-early.test.js"],
+     }  # fmt: skip
++
++
++# ---- a test that passed before and fails once is run again before it counts as a regression ----
++
++
++class TwoRuns(Suite):
++    """`later`, when set, is what the scorer reports from its second call of a pass on."""
++
++    later = None
++
++    def score(self, cfg, repo, hidden, root=None):
++        sha, rows, names = super().score(cfg, repo, hidden, root)
++        if self.later is not None and self.scored % 2 == 0:
++            rows = list(self.later)
++        return sha, rows, names
++
++
++def second_landing(w, monkeypatch, later):  # noqa: F811
++    """FXL-17 lands with every hidden test passing; at FXL-14's landing `OTHER > two` fails."""
++    suite = TwoRuns(w, monkeypatch, {})
++    landed(w)
++    finish(suite)
++    assert suite.scored == 1  # nothing failed: one run
++    passing = list(suite.rows)
++    suite.result(f"{OTHER} > two", "fail")
++    suite.scored, suite.later = 0, passing if later == "pass" else list(suite.rows)
++    w.land("FXL-14")
++    finish(suite)
++    return suite
++
++
++def test_a_passed_test_that_fails_once_and_passes_on_the_rerun_is_no_regression(w, monkeypatch):  # noqa: F811
++    suite = second_landing(w, monkeypatch, "pass")
++    result = w.entry("FXL-14")["result"]
++    assert suite.scored == 2 and result["regressions"] == [] and not w.entry("FXL-14")["held"]
++    md = publish.read_outbox(w.root)[-1]["files"]["docs/runs/FXL-14.md"]
++    assert "passed when the suite ran again" in md and f"`test/{OTHER} > two`" in md
++
++
++def test_a_passed_test_that_fails_twice_is_a_regression_and_holds(w, monkeypatch):  # noqa: F811
++    suite = second_landing(w, monkeypatch, "fail")
++    result = w.entry("FXL-14")["result"]
++    assert suite.scored == 2 and result["regressions"] == [f"test/{OTHER} > two"]
++    assert w.entry("FXL-14")["held"]
+-- 
+2.43.0
+

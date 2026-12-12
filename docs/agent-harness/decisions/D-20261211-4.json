@@ -1,0 +1,10 @@
+{
+  "id": "D-20261211-4",
+  "action": "load_tickets",
+  "key": "FXL-88",
+  "tickets": [
+    "FXL-88"
+  ],
+  "commit": "2b3afc0fc2e9cc02785b77cd9fbf596bba4d75ab",
+  "reason": "Second ticket of the second fix round of the security gate (technical design section 88.2, PRD v3.3 AC-207), blocked by FXL-87, which is finished. Ticket and permitted test lines approved by Ubay Gonzalez on 2026-12-11. Loaded alone; copies refreshed from this commit by D-20261211-3. Nothing is held."
+}

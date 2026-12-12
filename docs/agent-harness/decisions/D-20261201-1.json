@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-1",
+  "action": "refresh_copies",
+  "key": "FXL-57",
+  "commit": "2cbbd8a66abb85acc18cc212959a178d4dc121f5",
+  "reason": "Hidden tests for FXL-57 (design section 47 without the checks, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'): acc-orderbook.test.js is new (23 tests); in acc-delimited and acc-sessions the Reading's keys gain orders, and in acc-readers the reader's own read is compared without orders and analyse.js imports orders.js and orderbook.js. Checked in a throwaway container: on the landed FXL-56 build (trusted main a21a96e) the four changed tests fail and the new file cannot be read, with the reference change all 757 pass in 54 files. FXL-56 is finished and the queue is empty, so no card reads the copies while they change. The design file is unchanged."
+}

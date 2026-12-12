@@ -1,0 +1,8 @@
+{
+  "id": "D-20261129-12",
+  "action": "load_tickets",
+  "key": "FXL-38",
+  "tickets": ["FXL-38", "FXL-39", "FXL-40"],
+  "commit": "17a3f4aa60cc7f21bdcb41d6b384972b38433718",
+  "reason": "v2.0 step 3, sessions (PRD v2.0 US-014 and US-015, approved by Ubay Gonzalez on 2026-11-28: 'v2.0 approved, start phase 2'; design sections 25 to 32, approved on 2026-11-29: 'approved', after 'yes, go ahead with theme C'). FXL-38 finds the sessions, FXL-39 follows the sequence numbers per session, FXL-40 marks repeats. FXL-41 and FXL-42 are not loaded: FXL-41 needs the owner's answer on how design section 28 reads 'to the latest'. The copies are refreshed from this commit (D-20261129-11). Each ticket has its expected hidden file in the deployed kit (eafc470; STATE.md shows it; Ubay: 'deployed', 2026-11-29). The board is idle: every loaded ticket is finished."
+}

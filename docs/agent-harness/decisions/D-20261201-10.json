@@ -1,0 +1,8 @@
+{
+  "id": "D-20261201-10",
+  "action": "load_tickets",
+  "key": "FXL-54",
+  "tickets": ["FXL-54"],
+  "commit": "c3c284526e2d35899badf04bb8d8fabd4f4fcde4",
+  "reason": "Theme D, the trading summary on exact decimals (PRD v2.0 AC-097 and AC-045 as reworded on Ubay Gonzalez's answer of 2026-12-01, 'ok on recommended'; design sections 43 and 44, approved by him on 2026-11-30, 'the recommmended is fine'). It is blocked only by FXL-53, which has landed, as have 55 to 59. Nothing is held. The copies are refreshed from this commit by D-20261201-9. FXL-54 is not yet in the kit's expected-hidden table (kit d831dcc); the reviewer checks the twelve rewritten hidden files by hand from the run evidence."
+}

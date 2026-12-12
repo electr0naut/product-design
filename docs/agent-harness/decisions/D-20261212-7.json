@@ -1,0 +1,7 @@
+{
+  "id": "D-20261212-7",
+  "action": "refresh_copies",
+  "key": "FXL-92",
+  "commit": "3fc19db747a2a4f02ec6c3f308f7723827054e10",
+  "reason": "After FXL-91, which landed with no regression (1,348 of 1,348 hidden tests on the runner, no fix pass, no blocking finding; the reviewer applied its patch to FXL-90, found its test-line edits identical to the four permitted lines and the three vendor hash lines identical to the ticket, and ran the repository suite: 1,191 of 1,191, audit exit 0): acc-i18n and acc-caps are replaced by the copies FXL-92 needs, and acc-limit-fields, acc-limit-cells, acc-limit-members and acc-limit-numbers are new (95 files). Checked with the whole hidden suite on the reference change; only the edited tests change result. No FIX Lens card runs: FXL-91 completed."
+}

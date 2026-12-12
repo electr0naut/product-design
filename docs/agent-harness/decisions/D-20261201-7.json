@@ -1,0 +1,8 @@
+{
+  "id": "D-20261201-7",
+  "action": "approve_test_edit",
+  "key": "FXL-59",
+  "head": "3fcad826b254998bc575e57d2200bc15af5ae0f2",
+  "files": ["test/orderbook.test.js"],
+  "reason": "FXL-59-block-t_f57ef50c-1: the fix pass only added one test to test/orderbook.test.js (test_analyse_dont_know_trade_is_not_listed_as_copy_of_execution, 20 lines) and removed nothing. It follows the review's proven finding F1: `also` listed a client message that carries an ExecID as a copy of an execution; the ticket says only reports take part. In the whole ticket's diff of this file no line is removed either; every change is a new test. Gates passed at this head, mutation 89 killed, 29 survived."
+}

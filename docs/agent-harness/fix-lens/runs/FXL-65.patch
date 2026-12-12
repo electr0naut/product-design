@@ -1,0 +1,1087 @@
+From 850e2fe389cc084d15061a7870a4b76dff82aef4 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 2 Dec 2026 21:09:58 +0100
+Subject: [PATCH 1/2] FXL-65: open FIX log files from the page
+
+---
+ index.html                 |  22 +-
+ src/main.js                | 218 +++++++++++++++-
+ styles.css                 |  18 ++
+ test/filepage.test.js      | 502 +++++++++++++++++++++++++++++++++++++
+ test/static-checks.test.js |  45 +++-
+ tools/audit-source.mjs     |  10 +-
+ 6 files changed, 792 insertions(+), 23 deletions(-)
+ create mode 100644 test/filepage.test.js
+
+diff --git a/index.html b/index.html
+index d7eb042..316bc5b 100644
+--- a/index.html
++++ b/index.html
+@@ -17,11 +17,29 @@
+   </header>
+   <p id="not-started">FIX Lens did not start. Open it through a web server, not as a file from disk.</p>
+   <main hidden>
+-    <div class="input-panel">
++    <form class="input-panel">
++      <button id="open-button" type="button">Open a log file</button>
++      <input id="file-input" type="file" multiple hidden>
++      <span class="drop-hint">or drop a file anywhere on this page</span>
++      <div id="file-line" hidden>
++        <span id="file-label"></span>
++        <button id="close-button" type="button" hidden>Close file</button>
++      </div>
++      <div id="progress" hidden>
++        <div id="progress-bar" aria-hidden="true">
++          <span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span>
++          <span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span>
++          <span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span>
++          <span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span>
++        </div>
++        <span id="progress-text" role="status"></span>
++        <button id="cancel-button" type="button">Cancel</button>
++      </div>
++      <p id="file-note" role="status" hidden></p>
+       <label for="paste">Paste FIX log</label>
+       <textarea id="paste" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"></textarea>
+       <button id="decode-button" type="button">Decode</button>
+-    </div>
++    </form>
+     <section id="summary" aria-label="Decode summary" aria-live="polite"></section>
+     <div class="results">
+       <section id="timeline"><h2>Timeline</h2></section>
+diff --git a/src/main.js b/src/main.js
+index 39ec899..4198c28 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -1,5 +1,5 @@
+ import { analyse, reanalyse } from './analyse.js';
+-import { render } from './render.js';
++import { draw, render } from './render.js';
+ 
+ document.querySelector('#not-started').remove();
+ document.querySelector('main').hidden = false;
+@@ -21,21 +21,42 @@ themeButton.addEventListener('click', () => {
+ themeButton.hidden = false;
+ 
+ const input = document.querySelector('#paste');
+-const view = { orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 };
++const decodeButton = document.querySelector('#decode-button');
++const chooser = document.querySelector('#file-input');
++const fileLine = document.querySelector('#file-line');
++const fileLabel = document.querySelector('#file-label');
++const closeButton = document.querySelector('#close-button');
++const progress = document.querySelector('#progress');
++const progressText = document.querySelector('#progress-text');
++const segments = [...document.querySelectorAll('#progress-bar .segment')];
++const fileNote = document.querySelector('#file-note');
++const newView = () => ({ orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 });
++let view = newView();
+ let result;
+ let sessionRules = {};
++let worker;
++let phase = 'empty';
++let sequence = 0;
++let latest;
++// Even superseded views are still queued in the worker. Do not reuse a worker
++// across files while one is outstanding: a failure reply has no request ID.
++const outstanding = new Set();
++const isBusy = () => phase === 'reading' || phase === 'rules';
+ const handlers = {
+   pick(id, number = null) {
++    if (isBusy()) return;
+     view.orderId = id;
+     view.orderMessage = number;
+     renderFirstPage();
+   },
+   clear() {
++    if (isBusy()) return;
+     view.orderId = null;
+     view.orderMessage = null;
+     renderFirstPage();
+   },
+   setFilter(key, value) {
++    if (isBusy()) return;
+     if (key == null) {
+       view.filters = {};
+     } else if (value == null) {
+@@ -47,34 +68,205 @@ const handlers = {
+     renderFirstPage();
+   },
+   setSessionRule(key, rule) {
++    if (isBusy()) return;
+     sessionRules = { ...sessionRules, [key]: rule };
+-    result = reanalyse(result, sessionRules);
+     delete view.filters.session;
++    if (phase === 'ready') {
++      view.orderId = null;
++      view.orderMessage = null;
++      view.page = 1;
++      latest = undefined;
++      phase = 'rules';
++      showProgress();
++      worker.postMessage({ type: 'rules', sessionRules });
++      return;
++    }
++    result = reanalyse(result, sessionRules);
+     handlers.clear();
+   },
+   setPage(page) {
++    if (isBusy()) return;
+     view.page = page;
+-    renderCurrent();
+-    const results = document.querySelector('.results');
+-    if (typeof results?.scrollIntoView === 'function') results.scrollIntoView();
++    renderCurrent(true);
+   },
+   setOrderPage(page) {
++    if (isBusy()) return;
+     view.orderPage = page;
+     renderCurrent();
+   },
+ };
+-const renderCurrent = () => render(result, view, handlers);
++function scrollResults() {
++  document.querySelector('.results').scrollIntoView?.();
++}
++function renderCurrent(scroll = false) {
++  if (phase === 'ready') {
++    const id = ++sequence;
++    latest = { id, scroll };
++    outstanding.add(id);
++    worker.postMessage({ type: 'view', view: { ...view, filters: { ...view.filters } }, id });
++  } else {
++    render(result, view, handlers);
++    if (scroll) scrollResults();
++  }
++}
+ function renderFirstPage() {
+   view.page = 1;
+   renderCurrent();
+ }
+ 
+-document.querySelector('#decode-button').addEventListener('click', () => {
++decodeButton.addEventListener('click', () => {
+   sessionRules = {};
+   result = analyse(input.value);
+-  view.orderId = null;
+-  view.orderMessage = null;
+-  view.filters = {};
+-  view.orderPage = 1;
+-  renderFirstPage();
++  view = newView();
++  renderCurrent();
++});
++
++const sizeText = bytes => {
++  if (bytes < 1024) return `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
++  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
++  return `${(bytes / 1048576).toFixed(1)} MB`;
++};
++const messageText = count => `${count.toLocaleString('en-US')} ${count === 1 ? 'message' : 'messages'}`;
++
++function showProgress({ step, bytesRead, bytesTotal, messages } = {}) {
++  progress.hidden = false;
++  progressText.textContent = step === undefined ? ''
++    : `${step}: ${sizeText(bytesRead)} of ${sizeText(bytesTotal)}, ${messageText(messages)}`;
++  const done = bytesTotal === 0 ? segments.length : Math.floor(segments.length * bytesRead / bytesTotal);
++  segments.forEach((segment, i) => segment.classList.toggle('done', i < done));
++}
++
++function note(text) {
++  fileNote.textContent = text;
++  fileNote.hidden = false;
++}
++function emptyPage() {
++  phase = 'empty';
++  latest = undefined;
++  result = undefined;
++  sessionRules = {};
++  view = newView();
++  chooser.form.reset();
++  input.disabled = false;
++  decodeButton.disabled = false;
++  fileLabel.textContent = '';
++  fileLine.hidden = true;
++  closeButton.hidden = true;
++  progress.hidden = true;
++  progressText.textContent = '';
++  fileNote.textContent = '';
++  fileNote.hidden = true;
++  document.querySelector('#summary').replaceChildren();
++  for (const selector of ['#timeline', '#decode']) {
++    const section = document.querySelector(selector);
++    section.replaceChildren(section.firstElementChild);
++  }
++}
++function endWorker() {
++  const previous = worker;
++  worker = undefined;
++  outstanding.clear();
++  previous?.terminate();
++}
++function onAnswer(answer) {
++  switch (answer.type) {
++    case 'progress':
++      if (isBusy()) showProgress(answer);
++      break;
++    case 'ready':
++      if (!isBusy()) break;
++      phase = 'ready';
++      fileLabel.textContent = `${answer.file}, ${sizeText(answer.bytes)}, ${messageText(answer.messages)}`;
++      closeButton.hidden = false;
++      progress.hidden = true;
++      renderCurrent();
++      break;
++    case 'presented':
++      outstanding.delete(answer.id);
++      if (phase !== 'ready' || latest?.id !== answer.id) break;
++      {
++        const scroll = latest.scroll;
++        latest = undefined;
++        draw(answer.presented, handlers);
++        if (scroll) scrollResults();
++      }
++      break;
++    case 'refused':
++      if (!isBusy()) break;
++      emptyPage();
++      note(answer.reason);
++      break;
++    case 'failed':
++      if (phase === 'empty') break;
++      if (outstanding.size) endWorker();
++      emptyPage();
++      note(answer.text);
++      break;
++  }
++}
++function startWorker() {
++  const current = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
++  current.addEventListener('message', event => {
++    if (current === worker) onAnswer(event.data);
++  });
++  current.addEventListener('error', event => {
++    if (current !== worker) return;
++    endWorker();
++    emptyPage();
++    note(event.message);
++  });
++  return current;
++}
++function openFiles(files) {
++  if (!files?.length) return;
++  if (files.length > 1) {
++    note('FIX Lens reads one file at a time for now');
++    return;
++  }
++  const file = files[0];
++  if (isBusy() || outstanding.size) endWorker();
++  emptyPage();
++  phase = 'reading';
++  input.disabled = true;
++  decodeButton.disabled = true;
++  fileLabel.textContent = `${file.name}, ${sizeText(file.size)}`;
++  fileLine.hidden = false;
++  showProgress();
++  try {
++    worker ??= startWorker();
++    worker.postMessage({ type: 'open', files: [file] });
++  } catch (error) {
++    endWorker();
++    emptyPage();
++    note(error.message);
++  }
++}
++
++document.querySelector('#open-button').addEventListener('click', () => chooser.click());
++chooser.addEventListener('change', () => openFiles(chooser.files));
++document.querySelector('#cancel-button').addEventListener('click', () => {
++  if (!isBusy()) return;
++  endWorker();
++  emptyPage();
++});
++closeButton.addEventListener('click', () => {
++  if (closeButton.hidden) return;
++  endWorker();
++  emptyPage();
++});
++
++const carriesFiles = event => Array.from(event.dataTransfer?.types ?? []).includes('Files');
++document.addEventListener('dragover', event => {
++  if (!carriesFiles(event)) return;
++  event.preventDefault();
++  document.body.classList.add('dragging');
++});
++document.addEventListener('dragleave', event => {
++  if (!event.relatedTarget) document.body.classList.remove('dragging');
++});
++document.addEventListener('drop', event => {
++  document.body.classList.remove('dragging');
++  if (!carriesFiles(event)) return;
++  event.preventDefault();
++  openFiles(event.dataTransfer.files);
+ });
+diff --git a/styles.css b/styles.css
+index fd1cdb6..67dc2e7 100644
+--- a/styles.css
++++ b/styles.css
+@@ -66,6 +66,16 @@ body {
+   font: 1rem/1.5 system-ui, sans-serif;
+ }
+ 
++body.dragging::after {
++  content: '';
++  position: fixed;
++  inset: .5rem;
++  z-index: 1;
++  border: .2rem dashed var(--accent);
++  border-radius: .65rem;
++  pointer-events: none;
++}
++
+ h1, h2, h3, p { margin: 0; }
+ h1 { font-size: clamp(1.9rem, 4vw, 2.75rem); line-height: 1.12; }
+ h2 { margin-bottom: .85rem; font-size: 1.2rem; }
+@@ -87,6 +97,14 @@ h3 { font-size: 1rem; }
+   border-radius: .65rem;
+ }
+ .input-panel { padding: clamp(1rem, 2vw, 1.5rem); }
++.drop-hint { margin-inline-start: .5rem; color: var(--muted); }
++#file-line, #progress, #file-note { margin-top: .75rem; overflow-wrap: anywhere; }
++#file-note { color: var(--warn); }
++#file-line button, #progress button { margin-inline-start: .5rem; }
++#progress-bar { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: .15rem; margin-bottom: .45rem; }
++#progress-bar .segment { height: .55rem; background: var(--soft); border-radius: .1rem; }
++#progress-bar .done { background: var(--accent); }
++label[for="paste"] { margin-top: 1rem; }
+ label { display: block; font-weight: 650; }
+ textarea {
+   display: block;
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+new file mode 100644
+index 0000000..cdf8393
+--- /dev/null
++++ b/test/filepage.test.js
+@@ -0,0 +1,502 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { File } from 'node:buffer';
++import { readFileSync } from 'node:fs';
++import { analyse } from '../src/analyse.js';
++import { createFileWork } from '../src/filework.js';
++import { present } from '../src/present.js';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++const get = selector => document.querySelector(selector);
++const all = selector => [...document.querySelectorAll(selector)];
++const defaultView = () => ({ orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 });
++const frame = (type, fields = []) => buildMessage([[8, 'FIX.4.4'], [35, type], ...fields]);
++const heartbeat = marker => frame('0', [[34, 1], [58, marker]]);
++const file = (name = 'session.log', log = heartbeat('FILE')) => new File([log], name);
++const workers = [];
++let scroll;
++let listeners;
++afterEach(() => {
++  for (const [type, listener] of listeners ?? []) document.removeEventListener(type, listener);
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++});
++
++async function start(real = false) {
++  workers.length = 0;
++  vi.resetModules();
++  document.documentElement.className = '';
++  document.documentElement.innerHTML = html.split('<html lang="en">')[1].split('</html>')[0];
++  const add = document.addEventListener.bind(document);
++  listeners = [];
++  const spy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
++    if (['dragover', 'dragleave', 'drop'].includes(type)) listeners.push([type, listener]);
++    add(type, listener, options);
++  });
++  vi.stubGlobal('Worker', class extends EventTarget {
++    constructor(url, options) {
++      super();
++      Object.assign(this, { url, options, posts: [], pending: [], terminate: vi.fn() });
++      if (real) this.work = createFileWork(data => this.emit(data));
++      workers.push(this);
++    }
++    postMessage(data) {
++      this.posts.push(data);
++      if (this.work) this.pending.push(this.work.handle(data));
++    }
++    emit(data) {
++      const event = new MessageEvent('message', { data });
++      this.dispatchEvent(event);
++      this.onmessage?.(event);
++    }
++    error(message) {
++      const event = new ErrorEvent('error', { message });
++      this.dispatchEvent(event);
++      this.onerror?.(event);
++    }
++    async flush() {
++      while (this.pending.length) await this.pending.shift();
++    }
++  });
++  await import('../src/main.js');
++  spy.mockRestore();
++  scroll = vi.fn(() => get('#summary > .pager .page-info')?.textContent);
++  get('.results').scrollIntoView = scroll;
++}
++function press(selector) {
++  const button = get(selector);
++  expect(button, selector).not.toBeNull();
++  expect(button.disabled, selector).not.toBe(true);
++  button.click();
++}
++function choose(...files) {
++  const chooser = get('#file-input');
++  expect(chooser).not.toBeNull();
++  Object.defineProperty(chooser, 'files', { configurable: true, value: files });
++  chooser.dispatchEvent(new Event('change', { bubbles: true }));
++  delete chooser.files;
++  return workers.at(-1);
++}
++function paste(log) {
++  get('#paste').value = log;
++  press('#decode-button');
++}
++function drag(type, { types = ['Files'], files = [], relatedTarget = null, target = document } = {}) {
++  const event = new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget });
++  Object.defineProperty(event, 'dataTransfer', { value: { types, files } });
++  target.dispatchEvent(event);
++  return event.defaultPrevented;
++}
++function results() {
++  return ['#summary', '#timeline', '#decode'].map(selector => {
++    const node = get(selector);
++    return [node.innerHTML, [...node.querySelectorAll('select, input')].map(control => [control.value, control.checked])];
++  });
++}
++function emptyResults() {
++  expect(results()).toEqual([['', []], ['<h2>Timeline</h2>', []], ['<h2>Decode</h2>', []]]);
++}
++function emptyPage() {
++  emptyResults();
++  expect(get('#paste').value).toBe('');
++  expect(get('#paste').disabled).toBe(false);
++  expect(get('#decode-button').disabled).toBe(false);
++  expect(get('#file-line').hidden).toBe(true);
++  expect(get('#progress').hidden).toBe(true);
++  expect(get('#file-input').files).toHaveLength(0);
++}
++function busy() {
++  expect(get('#progress').hidden).toBe(false);
++  expect(get('#cancel-button').closest('[hidden]')).toBeNull();
++}
++function ready(worker, metadata = {}) {
++  worker.emit({ type: 'ready', file: 'ready.log', bytes: 2048, messages: 1200, ...metadata });
++  const request = worker.posts.at(-1);
++  expect(request).toMatchObject({ type: 'view' });
++  return request;
++}
++function answer(worker, request, log = heartbeat('FILE')) {
++  worker.emit({ type: 'presented', id: request.id, presented: present(analyse(log), request.view) });
++}
++function changeSender(value) {
++  const select = all('.filter').find(label => label.firstElementChild.textContent === 'SenderCompID').querySelector('select');
++  select.value = value;
++  select.dispatchEvent(new Event('change', { bubbles: true }));
++}
++
++const many = () => Array.from({ length: 250 }, (_, i) => {
++  const sender = i < 225 ? 'A' : 'B';
++  const j = i < 225 ? i : i - 225;
++  const common = [[49, sender], [56, 'T'], [52, '20261126-10:00:01.000']];
++  return [
++    frame('D', [...common, [34, j * 2 + 1], [11, `C${i}`], [21, 1], [55, 'ABC'], [54, 1], [38, 1], [40, 1], [60, '20261126-10:00:01.000']]),
++    frame('8', [[49, 'T'], [56, sender], [52, '20261126-10:00:01.000'], [34, j + 1], [11, `C${i}`], [37, `O${i}`], [17, `E${i}`], [150, 0], [39, 0], [55, 'ABC'], [54, 1], [151, 1], [14, 0], [6, 0]]),
++    frame('0', [...common, [34, j * 2 + 2], ...(i % 2 ? [[112, '']] : [])]),
++  ].join('\n');
++}).join('\n');
++const ruleLog = () => {
++  const cli = (type, sub, seq, fields) => frame(type, [[49, 'CLI'], [50, sub], [56, 'BRK'], [34, seq], ...fields]);
++  const brk = (sub, seq, fields) => frame('8', [[49, 'BRK'], [56, 'CLI'], [57, sub], [34, seq], ...fields]);
++  return [cli('A', 'D2', 1, []), cli('A', 'OTHER', 1, []),
++    cli('D', 'D2', 2, [[11, 'BIG'], [55, 'AAA'], [54, 1], [38, 300]]),
++    ...Array.from({ length: 220 }, (_, i) => brk('D2', i + 1, [[11, 'BIG'], [37, 'O1'], [17, `EX${i}`], [150, 0]])),
++  ].join('\n');
++};
++
++test('test_filepage_startup_shows_file_controls_without_creating_worker', async () => {
++  await start();
++  const open = get('#open-button');
++  const chooser = get('#file-input');
++  expect(open?.textContent).toBe('Open a log file');
++  expect(open.type).toBe('button');
++  expect(open.closest('.input-panel')).not.toBeNull();
++  expect(open.compareDocumentPosition(chooser) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++  expect(chooser.type).toBe('file');
++  expect(chooser.multiple).toBe(true);
++  expect(chooser.hidden).toBe(true);
++  const hint = all('.input-panel *').find(node => node.textContent === 'or drop a file anywhere on this page');
++  const ordered = [chooser, hint, get('#file-line'), get('#progress'), get('#file-note'), get('label[for=paste]')];
++  expect(ordered.every(Boolean)).toBe(true);
++  for (let i = 1; i < ordered.length; i++) expect(ordered[i - 1].compareDocumentPosition(ordered[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++  expect(get('#file-line #close-button').textContent).toBe('Close file');
++  expect(get('#progress #cancel-button').textContent).toBe('Cancel');
++  expect(get('#progress #progress-text')).not.toBeNull();
++  expect(all('#progress #progress-bar .segment')).toHaveLength(20);
++  for (const id of ['file-line', 'progress', 'file-note']) expect(get(`#${id}`).hidden).toBe(true);
++  const click = vi.spyOn(chooser, 'click');
++  open.click();
++  expect(click).toHaveBeenCalledOnce();
++  expect(workers).toHaveLength(0);
++});
++
++test('test_filepage_one_chosen_file_clears_paste_and_starts_module_worker', async () => {
++  await start();
++  paste(heartbeat('PASTED'));
++  expect(get('#decode .card').textContent).toContain('PASTED');
++  const original = new Proxy({ name: 'one.log', size: 1 }, {
++    get(target, prop) {
++      expect(['name', 'size']).toContain(prop);
++      return target[prop];
++    },
++  });
++  const worker = choose(original);
++  expect(workers).toHaveLength(1);
++  // Vite adds its module-worker query in the test runtime; check the underlying address.
++  const address = new URL(worker.url);
++  address.search = '';
++  expect(address.href).toBe(new URL('../src/worker.js', import.meta.url).href);
++  expect(worker.options).toEqual({ type: 'module' });
++  expect(worker.posts).toHaveLength(1);
++  expect(worker.posts[0].type).toBe('open');
++  expect(worker.posts[0].files).toHaveLength(1);
++  expect(worker.posts[0].files[0] === original).toBe(true);
++  emptyResults();
++  expect(get('#paste').value).toBe('');
++  expect(get('#paste').disabled).toBe(true);
++  expect(get('#decode-button').disabled).toBe(true);
++  expect(get('#file-line').hidden).toBe(false);
++  expect(get('#file-line').firstElementChild.textContent).toBe('one.log, 1 byte');
++  expect(get('#close-button').hidden).toBe(true);
++  expect(get('#file-note').hidden).toBe(true);
++  busy();
++});
++
++test('test_filepage_progress_formats_counts_and_marks_completed_segments', async () => {
++  await start();
++  const worker = choose(file());
++  for (const [step, bytesRead, bytesTotal, messages, text, done] of [
++    ['Reading', 0, 0, 0, 'Reading: 0 bytes of 0 bytes, 0 messages', 20],
++    ['Reading', 1, 1023, 1, 'Reading: 1 byte of 1023 bytes, 1 message', 0],
++    ['Reading', 1024, 2150, 224000, 'Reading: 1.0 KB of 2.1 KB, 224,000 messages', 9],
++    ['Sessions', 1048575, 1048576, 1, 'Sessions: 1024.0 KB of 1.0 MB, 1 message', 19],
++    ['Orders', 43201331, 100558438, 224000, 'Orders: 41.2 MB of 95.9 MB, 224,000 messages', 8],
++    ['Preparing the page', 1048576, 1048576, 500000, 'Preparing the page: 1.0 MB of 1.0 MB, 500,000 messages', 20],
++  ]) {
++    worker.emit({ type: 'progress', step, bytesRead, bytesTotal, messages });
++    busy();
++    expect(get('#progress-text').textContent).toBe(text);
++    expect(all('.segment').map(node => node.classList.contains('done'))).toEqual(Array.from({ length: 20 }, (_, i) => i < done));
++  }
++});
++
++test('test_filepage_ready_requests_initial_view_and_draws_only_matching_presentation', async () => {
++  await start();
++  const worker = choose(file('chosen.log'));
++  const request = ready(worker);
++  expect(request).toEqual({ type: 'view', view: defaultView(), id: expect.anything() });
++  expect(get('#file-line').firstElementChild.textContent).toBe('ready.log, 2.0 KB, 1,200 messages');
++  expect(get('#close-button').hidden).toBe(false);
++  expect(get('#progress').hidden).toBe(true);
++  answer(worker, { ...request, id: 'wrong' });
++  emptyResults();
++  answer(worker, request);
++  expect(get('#decode .card').textContent).toContain('FILE');
++  expect(scroll).not.toHaveBeenCalled();
++});
++
++test('test_filepage_large_file_control_sequence_matches_paste', async () => {
++  const log = many();
++  const steps = [
++    () => press('#summary > .pager .page-next'),
++    () => press('#decode .page-last'),
++    () => changeSender('A'),
++    () => press('#summary > .pager .page-next'),
++    () => press('.order-list .order-pick'),
++    () => press('#decode .order-link'),
++    () => press('.order-story .show-all'),
++    () => press('.clear-filters'),
++    () => press('.order-pager .page-next'),
++    () => press('.session-pick'),
++    () => press('.session-pick'),
++    () => press('#decode .page-last'),
++    () => press('#decode .page-first'),
++    () => press('.findings-filter input'),
++  ];
++  await start();
++  paste(log);
++  expect(all('#summary .stat').map(node => node.textContent)).toEqual(['750 messages', '750 valid', '0 malformed', '0 sequence gaps', '250 orders']);
++  const expected = [results()];
++  for (const step of steps) { step(); expected.push(results()); }
++  const pasteScroll = scroll.mock.results.map(entry => entry.value);
++  expect(pasteScroll).toHaveLength(5);
++  // Remove page-level listeners before importing main against a fresh DOM.
++  for (const [type, listener] of listeners) document.removeEventListener(type, listener);
++  await start(true);
++  const worker = choose(file('many.log', log));
++  await worker.flush();
++  expect(results()).toEqual(expected[0]);
++  for (const [index, step] of steps.entries()) {
++    step();
++    await worker.flush();
++    expect(results(), `after step ${index + 1}`).toEqual(expected[index + 1]);
++  }
++  expect(workers).toEqual([worker]);
++  expect(worker.posts.filter(message => message.type === 'open')).toHaveLength(1);
++  expect(scroll.mock.results.map(entry => entry.value)).toEqual(pasteScroll);
++}, 30000);
++
++test('test_filepage_overlapping_view_requests_draw_only_latest_answer', async () => {
++  await start();
++  const log = many();
++  const worker = choose(file());
++  answer(worker, ready(worker), log);
++  for (const staleFirst of [true, false]) {
++    press(staleFirst ? '#summary > .pager .page-next' : '.clear-filters');
++    answer(worker, worker.posts.at(-1), log);
++    // Reset any preceding scroll so only the two overlapping questions count.
++    scroll.mockClear();
++    const card = get('#decode .card');
++    press('#decode .page-last');
++    const first = worker.posts.at(-1);
++    changeSender(staleFirst ? 'A' : 'B');
++    const latest = worker.posts.at(-1);
++    expect(first.id).not.toBe(latest.id);
++    expect(first.view.filters).toEqual({});
++    expect(latest.view.filters).toEqual({ senderCompId: staleFirst ? 'A' : 'B' });
++    expect(get('#decode .card')).toBe(card);
++    if (staleFirst) {
++      answer(worker, first, log);
++      expect(get('#decode .card')).toBe(card);
++    }
++    answer(worker, latest, log);
++    const drawn = get('#decode .card');
++    expect(drawn).not.toBe(card);
++    if (!staleFirst) answer(worker, first, log);
++    expect(get('#decode .card')).toBe(drawn);
++    expect(scroll).not.toHaveBeenCalled();
++  }
++}, 15000);
++
++test('test_filepage_rule_round_trip_matches_paste_and_restarts_at_first_page', async () => {
++  const log = ruleLog();
++  const orderPageTwo = () => {
++    press('.session-pick');
++    press('.order-list .order-pick');
++    press('#summary > .pager .page-next');
++  };
++  await start();
++  paste(log);
++  orderPageTwo();
++  const expected = [];
++  for (let i = 0; i < 2; i++) { press('.pair-switch'); expected.push(results()); }
++  for (const [type, listener] of listeners) document.removeEventListener(type, listener);
++  await start(true);
++  const worker = choose(file('rules.log', log));
++  await worker.flush();
++  for (const selector of ['.session-pick', '.order-list .order-pick', '#summary > .pager .page-next']) {
++    press(selector);
++    await worker.flush();
++  }
++  for (const [i, rule] of ['comp', 'sub'].entries()) {
++    expect(get('.order-story') !== null).toBe(i === 0);
++    const before = results();
++    const postIndex = worker.posts.length;
++    press('.pair-switch');
++    busy();
++    expect(worker.posts.slice(postIndex)).toEqual([{ type: 'rules', sessionRules: { '["FIX.4.4","BRK","CLI"]': rule } }]);
++    expect(results()).toEqual(before);
++    await worker.flush();
++    expect(worker.posts.at(-1)).toMatchObject({ type: 'view', view: defaultView() });
++    expect(get('#progress').hidden).toBe(true);
++    expect(results()).toEqual(expected[i]);
++  }
++}, 15000);
++
++test('test_filepage_cancel_during_read_or_rules_ends_worker_and_allows_restart', async () => {
++  await start();
++  const sameFile = file();
++  let worker = choose(sameFile);
++  for (const rules of [false, true]) {
++    if (rules) {
++      answer(worker, ready(worker), ruleLog());
++      press('.pair-switch');
++    }
++    busy();
++    press('#cancel-button');
++    expect(worker.terminate).toHaveBeenCalledOnce();
++    emptyPage();
++    worker.emit({ type: 'ready', file: 'stale', bytes: 1, messages: 1 });
++    worker.error('stale');
++    emptyPage();
++    expect(get('#file-note').hidden).toBe(true);
++    paste(heartbeat('PASTE AFTER CANCEL'));
++    expect(get('#decode .card').textContent).toContain('PASTE AFTER CANCEL');
++    const next = choose(sameFile);
++    expect(next).not.toBe(worker);
++    worker = next;
++  }
++});
++
++test('test_filepage_close_ignores_old_answers_and_allows_paste_and_reopen', async () => {
++  await start();
++  const worker = choose(file());
++  answer(worker, ready(worker), many());
++  press('#decode .page-next');
++  const pending = worker.posts.at(-1);
++  press('#close-button');
++  emptyPage();
++  answer(worker, pending);
++  emptyPage();
++  paste(heartbeat('PASTE AFTER CLOSE'));
++  expect(get('#decode .card').textContent).toContain('PASTE AFTER CLOSE');
++  const next = choose(file('second.log'));
++  const request = ready(next);
++  expect(request.id).not.toBe(pending.id);
++  answer(worker, pending);
++  emptyResults();
++  answer(next, request, heartbeat('SECOND FILE'));
++  expect(get('#decode .card').textContent).toContain('SECOND FILE');
++  expect(scroll).not.toHaveBeenCalled();
++});
++
++test('test_filepage_replacement_during_read_or_display_resets_file_view', async () => {
++  await start();
++  const busyWorker = choose(file());
++  const second = choose(file('second.log'));
++  expect(busyWorker.terminate).toHaveBeenCalledOnce();
++  expect(second).not.toBe(busyWorker);
++  busyWorker.emit({ type: 'ready', file: 'stale', bytes: 1, messages: 1 });
++  expect(second.posts).toHaveLength(1);
++  expect(get('#file-line').textContent).not.toContain('stale');
++  answer(second, ready(second), ruleLog());
++  press('.pair-switch');
++  answer(second, ready(second), ruleLog());
++  press('.session-pick');
++  answer(second, second.posts.at(-1), ruleLog());
++  press('.order-list .order-pick');
++  answer(second, second.posts.at(-1), ruleLog());
++  expect(get('.order-story')).not.toBeNull();
++  const third = choose(file('third.log'));
++  emptyResults();
++  busy();
++  const request = ready(third);
++  expect(request.view).toEqual(defaultView());
++  answer(third, request, ruleLog());
++  press('.pair-switch');
++  expect(third.posts.at(-1)).toEqual({ type: 'rules', sessionRules: { '["FIX.4.4","BRK","CLI"]': 'comp' } });
++});
++
++test('test_filepage_refusal_and_failure_show_literal_text_and_restore_empty_state', async () => {
++  await start();
++  const name = '<mark>name</mark>';
++  const worker = choose(file(name));
++  expect(get('#file-line').textContent).toContain(name);
++  expect(get('#file-line mark')).toBeNull();
++  const reason = '<mark>refusal</mark>';
++  worker.emit({ type: 'refused', reason });
++  emptyPage();
++  expect(get('#file-note').hidden).toBe(false);
++  expect(get('#file-note').textContent).toBe(reason);
++  expect(get('#file-note').children).toHaveLength(0);
++  expect(worker.terminate).not.toHaveBeenCalled();
++  expect(choose(file(name))).toBe(worker);
++  const text = '<mark>failure</mark>';
++  worker.emit({ type: 'failed', text });
++  emptyPage();
++  expect(get('#file-note').hidden).toBe(false);
++  expect(get('#file-note').textContent).toBe(text);
++  expect(get('#file-note').children).toHaveLength(0);
++});
++
++test('test_filepage_worker_error_displays_message_and_recreates_worker', async () => {
++  await start();
++  const worker = choose(file());
++  const message = '<mark>worker error</mark>';
++  worker.error(message);
++  emptyPage();
++  expect(get('#file-note').hidden).toBe(false);
++  expect(get('#file-note').textContent).toBe(message);
++  expect(get('#file-note').children).toHaveLength(0);
++  expect(worker.terminate).toHaveBeenCalledOnce();
++  expect(choose(file())).not.toBe(worker);
++});
++
++test('test_filepage_multiple_or_zero_files_preserve_current_view', async () => {
++  await start();
++  const worker = choose(file());
++  answer(worker, ready(worker));
++  const before = results();
++  const unchanged = () => {
++    expect(results()).toEqual(before);
++    expect(get('#file-line').firstElementChild.textContent).toBe('ready.log, 2.0 KB, 1,200 messages');
++    expect(workers).toEqual([worker]);
++    expect(worker.posts.map(post => post.type)).toEqual(['open', 'view']);
++    expect(worker.terminate).not.toHaveBeenCalled();
++  };
++  choose();
++  unchanged();
++  expect(get('#file-note').hidden).toBe(true);
++  choose(file(), file());
++  unchanged();
++  expect(get('#file-note').hidden).toBe(false);
++  expect(get('#file-note').textContent).toBe('FIX Lens reads one file at a time for now');
++  expect(drag('drop', { files: [file(), file(), file()] })).toBe(true);
++  unchanged();
++  expect(drag('drop')).toBe(true);
++  choose();
++  unchanged();
++  expect(get('#file-note').textContent).toBe('FIX Lens reads one file at a time for now');
++});
++
++test('test_filepage_file_drag_toggles_dashed_frame_without_intercepting_text', async () => {
++  await start();
++  expect(drag('dragover')).toBe(true);
++  expect(document.body.classList.contains('dragging')).toBe(true);
++  expect(readFileSync('styles.css', 'utf8')).toMatch(/body\.dragging[^{}]*\{[^}]*dashed/);
++  press('#theme-button');
++  expect(document.body.classList.contains('dragging')).toBe(true);
++  drag('dragleave', { relatedTarget: get('#paste') });
++  expect(document.body.classList.contains('dragging')).toBe(true);
++  drag('dragleave');
++  expect(document.body.classList.contains('dragging')).toBe(false);
++  expect(drag('dragover', { types: ['text/plain', 'text/uri-list'] })).toBe(false);
++  expect(drag('drop', { types: ['text/plain', 'text/uri-list'] })).toBe(false);
++  expect(document.body.classList.contains('dragging')).toBe(false);
++  expect(workers).toHaveLength(0);
++  const original = file();
++  expect(drag('dragover', { target: get('#paste') })).toBe(true);
++  expect(drag('drop', { target: get('#paste'), files: [original] })).toBe(true);
++  expect(document.body.classList.contains('dragging')).toBe(false);
++  expect(workers[0].posts[0].files[0]).toBe(original);
++});
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index b347691..9016281 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -31,14 +31,14 @@ test('test_static_checks_ignore_comments_and_pass_delivered_sources', () => {
+   expect(auditSource(readFileSync('index.html', 'utf8'))).toHaveLength(0);
+   const files = sources('src');
+   expect(files.length).toBeGreaterThan(0);
+-  for (const file of files) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
++  for (const file of files) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
+ });
+ 
+ test('test_static_checks_src_json_imports_rejected', () => {
+   expect(auditSource(`import data from './dictionary/fix42.json' with { type: 'json' };`)).not.toHaveLength(0);
+   expect(auditSource(`const data = import("./dictionary/fix44.json")`)).not.toHaveLength(0);
+   expect(auditSource(`// import data from './dictionary/fix42.json'\n/* import('./x.json') */`)).toHaveLength(0);
+-  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
++  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
+ });
+ 
+ test('test_static_checks_forbidden_js_imports_and_assignments_are_rejected', () => {
+@@ -51,7 +51,7 @@ test('test_static_checks_forbidden_js_imports_and_assignments_are_rejected', ()
+   for (const snippet of [`import data from './data.js'`, 'node.title === input', 'node.src == input', 'node.id => input']) {
+     expect(auditSource(snippet), snippet).toHaveLength(0);
+   }
+-  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
++  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
+ });
+ 
+ test('test_static_checks_inline_html_code_and_attributes_are_rejected', () => {
+@@ -84,7 +84,7 @@ test('test_static_checks_render_uses_only_safe_element_writes', () => {
+   const source = readFileSync('src/render.js', 'utf8');
+   // Also run the unchanged FXL-9 audit on the presentation entry point and renderer.
+   expect(auditSource(source)).toEqual([]);
+-  expect(auditSource(readFileSync('src/main.js', 'utf8'))).toEqual([]);
++  expect(auditSource(readFileSync('src/main.js', 'utf8'), 'src/main.js')).toEqual([]);
+   expect(auditPage(readFileSync('index.html', 'utf8'))).toBe(true);
+   expect(source).not.toMatch(/\bsetAttribute\b/);
+   const writes = [...source.matchAll(/\.\s*(\w+)\s*=(?!=|>)/g)].map(match => match[1]);
+@@ -239,7 +239,7 @@ test('test_static_checks_fix_modules_do_not_import_reader_core_or_page', () => {
+ test('test_static_checks_source_discovery_includes_readers', () => {
+   const files = sources('src');
+   expect(files).toEqual(expect.arrayContaining(['src/readers/fix.js', 'src/readers/index.js']));
+-  for (const file of files) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
++  for (const file of files) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
+ });
+ 
+ 
+@@ -247,3 +247,38 @@ test('test_static_checks_worker_and_filework_respect_import_boundaries', () => {
+   expect(moduleSpecifiers('src/worker.js')).toEqual(['./filework.js']);
+   expect(moduleSpecifiers('src/filework.js').sort()).toEqual(['./analyse.js', './core.js', './pieces.js', './present.js']);
+ });
++
++
++const fileWorker = "new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })";
++
++test('test_static_checks_worker_exception_is_single_and_main_only', () => {
++  const allowed = `const worker = ${fileWorker};`;
++  expect(auditSource(allowed, 'src/main.js')).toEqual([]);
++  for (const [source, path] of [
++    [allowed, undefined], [allowed, 'src/worker.js'], [allowed, 'src/nested/main.js'],
++    [allowed, 'main.js'], [allowed, 'src/readers/../main.js'],
++    [`${allowed}\n${fileWorker};`, 'src/main.js'],
++    [allowed.replace('./worker.js', './another.js'), 'src/main.js'],
++    [allowed.replace("'module'", "'classic'"), 'src/main.js'],
++    ['new Worker(source)', 'src/main.js'], ['new window.Worker(source)', 'src/main.js'],
++    ['new (Worker)(source)', 'src/main.js'],
++  ]) expect(auditSource(source, path), `${path}: ${source}`).not.toEqual([]);
++  const html = readFileSync('index.html', 'utf8');
++  expect(html.split('\n')[3]).toBe(`  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'">`);
++  expect(auditPage(html)).toBe(true);
++});
++
++test('test_static_checks_file_policy_rejects_forbidden_apis_in_all_source_paths', () => {
++  for (const path of ['src/main.js', 'src/worker.js', 'src/readers/fix.js']) {
++    for (const snippet of [
++      'new SharedWorker(url)', 'navigator.serviceWorker.register(url)', 'importScripts(url)',
++      'fetch(url)', 'new XMLHttpRequest()', 'new WebSocket(url)', 'new EventSource(url)',
++      'navigator.sendBeacon(url)', 'new FileReader()', 'URL.createObjectURL(blob)',
++      'localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'cookieStore',
++      'caches', 'openDatabase', 'navigator.storage', 'node.style = a', 'node.value = a',
++    ]) {
++      const source = path === 'src/main.js' ? `${fileWorker};\n${snippet}` : snippet;
++      expect(auditSource(source, path), `${path}: ${snippet}`).not.toEqual([]);
++    }
++  }
++});
+diff --git a/tools/audit-source.mjs b/tools/audit-source.mjs
+index e5450d7..164dac3 100644
+--- a/tools/audit-source.mjs
++++ b/tools/audit-source.mjs
+@@ -6,7 +6,8 @@ const forbidden = [
+   /\bwindow\s*\.\s*open\b/, /(?:\blocation\b|\.\s*href)\s*=(?!=)/, /\bsetAttribute\s*\(/,
+   /\blocalStorage\b/, /\bsessionStorage\b/, /\bindexedDB\b/, /\bdocument\s*\.\s*cookie\b/,
+   /\bcookieStore\b/, /\bcaches\b/, /\bopenDatabase\b/, /\bnavigator\s*\.\s*storage\b/,
+-  /\bserviceWorker\b/, /\bWorker\s*\(/, /\bSharedWorker\b/,
++  /\bserviceWorker\b/, /\bWorker\b/, /\bSharedWorker\b/, /\bimportScripts\b/,
++  /\bFileReader\b/, /\bcreateObjectURL\b/,
+   /\bconsole\b/, /\binnerHTML\b/, /\bouterHTML\b/, /\binsertAdjacentHTML\b/,
+   /\bdocument\s*\.\s*write\b/, /\bDOMParser\b/, /\bcreateContextualFragment\b/,
+   /\bsetHTMLUnsafe\b/, /\bsrcdoc\b/, /\beval\b/, /\bnew\s+Function\b/,
+@@ -21,8 +22,11 @@ const sourcePatterns = [
+   /\b(?:from\s*|import\s*)['"][^'"\r\n]+\.json['"]/,
+   /\.\s*(?:id|name|title|src|value|style|cssText)\s*(?:=(?![=>])|(?:\*\*|>>>|>>|<<|&&|\|\||\?\?|[+\-*/%&^|])=)/,
+ ];
+-export function auditSource(source) {
+-  const code = stripComments(source);
++// Only this same-origin module constructor is allowed, and only once in the page entry point.
++const fileWorker = "new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })";
++export function auditSource(source, path) {
++  let code = stripComments(source);
++  if (path === 'src/main.js') code = code.replace(fileWorker, ' ');
+   return sourcePatterns.filter(pattern => pattern.test(code)).map(String);
+ }
+ export function auditPage(source) {
+-- 
+2.43.0
+
+
+From 247a115f729cd6f2a10a7922e04a96a88827cc69 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 2 Dec 2026 21:26:50 +0100
+Subject: [PATCH 2/2] FXL-65: preserve the one-argument source audit
+
+---
+ test/static-checks.test.js | 16 +++++++++++-----
+ tools/audit-source.mjs     |  9 ++++++++-
+ 2 files changed, 19 insertions(+), 6 deletions(-)
+
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 9016281..2fd581c 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -31,14 +31,14 @@ test('test_static_checks_ignore_comments_and_pass_delivered_sources', () => {
+   expect(auditSource(readFileSync('index.html', 'utf8'))).toHaveLength(0);
+   const files = sources('src');
+   expect(files.length).toBeGreaterThan(0);
+-  for (const file of files) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
++  for (const file of files) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
+ });
+ 
+ test('test_static_checks_src_json_imports_rejected', () => {
+   expect(auditSource(`import data from './dictionary/fix42.json' with { type: 'json' };`)).not.toHaveLength(0);
+   expect(auditSource(`const data = import("./dictionary/fix44.json")`)).not.toHaveLength(0);
+   expect(auditSource(`// import data from './dictionary/fix42.json'\n/* import('./x.json') */`)).toHaveLength(0);
+-  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
++  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
+ });
+ 
+ test('test_static_checks_forbidden_js_imports_and_assignments_are_rejected', () => {
+@@ -51,7 +51,7 @@ test('test_static_checks_forbidden_js_imports_and_assignments_are_rejected', ()
+   for (const snippet of [`import data from './data.js'`, 'node.title === input', 'node.src == input', 'node.id => input']) {
+     expect(auditSource(snippet), snippet).toHaveLength(0);
+   }
+-  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
++  for (const file of sources('src')) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
+ });
+ 
+ test('test_static_checks_inline_html_code_and_attributes_are_rejected', () => {
+@@ -84,7 +84,7 @@ test('test_static_checks_render_uses_only_safe_element_writes', () => {
+   const source = readFileSync('src/render.js', 'utf8');
+   // Also run the unchanged FXL-9 audit on the presentation entry point and renderer.
+   expect(auditSource(source)).toEqual([]);
+-  expect(auditSource(readFileSync('src/main.js', 'utf8'), 'src/main.js')).toEqual([]);
++  expect(auditSource(readFileSync('src/main.js', 'utf8'))).toEqual([]);
+   expect(auditPage(readFileSync('index.html', 'utf8'))).toBe(true);
+   expect(source).not.toMatch(/\bsetAttribute\b/);
+   const writes = [...source.matchAll(/\.\s*(\w+)\s*=(?!=|>)/g)].map(match => match[1]);
+@@ -239,7 +239,7 @@ test('test_static_checks_fix_modules_do_not_import_reader_core_or_page', () => {
+ test('test_static_checks_source_discovery_includes_readers', () => {
+   const files = sources('src');
+   expect(files).toEqual(expect.arrayContaining(['src/readers/fix.js', 'src/readers/index.js']));
+-  for (const file of files) expect(auditSource(readFileSync(file, 'utf8'), file), file).toHaveLength(0);
++  for (const file of files) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
+ });
+ 
+ 
+@@ -254,6 +254,12 @@ const fileWorker = "new Worker(new URL('./worker.js', import.meta.url), { type:
+ test('test_static_checks_worker_exception_is_single_and_main_only', () => {
+   const allowed = `const worker = ${fileWorker};`;
+   expect(auditSource(allowed, 'src/main.js')).toEqual([]);
++  for (const file of sources('src')) {
++    expect(auditSource(readFileSync(file, 'utf8'), file), file).toEqual([]);
++  }
++  const mainSource = readFileSync('src/main.js', 'utf8');
++  expect(mainSource).toContain(fileWorker);
++  expect(auditSource(mainSource, 'src/readers/main.js')).not.toEqual([]);
+   for (const [source, path] of [
+     [allowed, undefined], [allowed, 'src/worker.js'], [allowed, 'src/nested/main.js'],
+     [allowed, 'main.js'], [allowed, 'src/readers/../main.js'],
+diff --git a/tools/audit-source.mjs b/tools/audit-source.mjs
+index 164dac3..04be063 100644
+--- a/tools/audit-source.mjs
++++ b/tools/audit-source.mjs
+@@ -1,4 +1,5 @@
+ // Offline policy checks. Kept separate from both Vitest and the browser bundle.
++import { readFileSync } from 'node:fs';
+ import { JSDOM } from 'jsdom';
+ 
+ const forbidden = [
+@@ -24,9 +25,15 @@ const sourcePatterns = [
+ ];
+ // Only this same-origin module constructor is allowed, and only once in the page entry point.
+ const fileWorker = "new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })";
++const mainPath = 'src/main.js';
++const mainFile = new URL(`../${mainPath}`, import.meta.url);
+ export function auditSource(source, path) {
+   let code = stripComments(source);
+-  if (path === 'src/main.js') code = code.replace(fileWorker, ' ');
++  if (code.includes(fileWorker)) {
++    // Legacy callers supply only text; recognize the entry point by its full on-disk source.
++    const isMain = path === undefined ? source === readFileSync(mainFile, 'utf8') : path === mainPath;
++    if (isMain) code = code.replace(fileWorker, ' ');
++  }
+   return sourcePatterns.filter(pattern => pattern.test(code)).map(String);
+ }
+ export function auditPage(source) {
+-- 
+2.43.0
+

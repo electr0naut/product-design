@@ -1,0 +1,506 @@
+From b6f6031df36800276b2add7f16950c00c9c846ab Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sat, 12 Dec 2026 04:28:14 +0100
+Subject: [PATCH] FXL-91: Harden page CSP and verify dictionary inputs
+
+---
+ index.html                    |   2 +-
+ src/dictionary/SOURCE.md      |   3 +
+ test/fxl85-policy.test.js     |   2 +-
+ test/fxl85-release.test.js    |   2 +-
+ test/fxl91-dictionary.test.js | 166 ++++++++++++++++++++++++++++++++++
+ test/fxl91-policy.test.js     | 100 ++++++++++++++++++++
+ test/page.test.js             |   2 +-
+ test/static-checks.test.js    |   2 +-
+ tools/audit-source.mjs        |   2 +-
+ tools/build-dictionary.mjs    |  35 +++++--
+ tools/build-release.mjs       |  10 ++
+ vendor/orchestra/SOURCE.md    |   3 +
+ 12 files changed, 317 insertions(+), 12 deletions(-)
+ create mode 100644 test/fxl91-dictionary.test.js
+ create mode 100644 test/fxl91-policy.test.js
+
+diff --git a/index.html b/index.html
+index 43ab91a..f66aa31 100644
+--- a/index.html
++++ b/index.html
+@@ -1,7 +1,7 @@
+ <!doctype html>
+ <html lang="en">
+ <head>
+-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
++  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+   <meta charset="utf-8">
+   <meta name="referrer" content="no-referrer">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+diff --git a/src/dictionary/SOURCE.md b/src/dictionary/SOURCE.md
+index 17a653f..e7cf904 100644
+--- a/src/dictionary/SOURCE.md
++++ b/src/dictionary/SOURCE.md
+@@ -4,3 +4,6 @@ Generated from FIX Orchestra files.
+ 
+ - Commit: ed111f1bd84bb4e7209e52f939aefe83b86cbc7f
+ - Source: vendor/orchestra/SOURCE.md
++- SHA-256 OrchestraFIX42.xml: a64db207c0510eb98b7e4950a055abeb9acb372ce0e847695428bfee2e499091
++- SHA-256 OrchestraFIX44.xml: a36262895e90bbcad2948e0c98072173a571a253ba63107a89617441c67a9f86
++- SHA-256 LICENSE: b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1
+diff --git a/test/fxl85-policy.test.js b/test/fxl85-policy.test.js
+index 4b9b1e2..71e10a2 100644
+--- a/test/fxl85-policy.test.js
++++ b/test/fxl85-policy.test.js
+@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
+ import { auditPage } from '../tools/audit-source.mjs';
+ 
+ const html = readFileSync('index.html', 'utf8');
+-const policy = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
++const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+ 
+ test('test_auditPage_entry_policy_requires_exact_hardened_value', () => {
+   const { window } = new JSDOM(html);
+diff --git a/test/fxl85-release.test.js b/test/fxl85-release.test.js
+index d26b28a..4e43561 100644
+--- a/test/fxl85-release.test.js
++++ b/test/fxl85-release.test.js
+@@ -13,7 +13,7 @@ src/i18n/en.js src/i18n/es.js src/i18n/index.js src/limits.js src/main.js src/or
+ src/orders.js src/paging.js src/pieces.js src/present.js src/readers/delimited.js
+ src/readers/fix.js src/readers/index.js src/render.js src/sessions.js src/summary.js
+ src/timeline.js src/validate.js src/worker.js`.split(/\s+/);
+-const policy = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
++const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+ const headers = `/*
+   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+   Strict-Transport-Security: max-age=31536000; includeSubDomains
+diff --git a/test/fxl91-dictionary.test.js b/test/fxl91-dictionary.test.js
+new file mode 100644
+index 0000000..82dec90
+--- /dev/null
++++ b/test/fxl91-dictionary.test.js
+@@ -0,0 +1,166 @@
++import { spawnSync } from 'node:child_process';
++import { createHash } from 'node:crypto';
++import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { expect, test } from 'vitest';
++
++const names = ['OrchestraFIX42.xml', 'OrchestraFIX44.xml', 'LICENSE'];
++const commit = '0123456789abcdef0123456789abcdef01234567';
++const xml = (fieldName) => Buffer.from(`<repository>
++  <codeSets/>
++  <fields><field id="8" name="${fieldName}" type="String"/></fields>
++  <components><component name="StandardHeader"/><component name="StandardTrailer"/></components>
++  <groups/>
++  <messages/>
++</repository>\n`);
++const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
++const record = (name, hash) => `SHA-256 ${name}: ${hash}`;
++const missing = (name) => `vendor/orchestra/SOURCE.md records no SHA-256 for ${name}`;
++const mismatch = (name, actual, recorded) =>
++  `vendor/orchestra/${name} is not the file recorded in vendor/orchestra/SOURCE.md: its SHA-256 is ${actual}, recorded is ${recorded}`;
++
++function withFixture(run) {
++  const dir = mkdtempSync(join(tmpdir(), 'fxl91-dictionary-'));
++  try {
++    const tools = join(dir, 'tools');
++    const vendor = join(dir, 'vendor/orchestra');
++    const out = join(dir, 'src/dictionary');
++    const builder = join(tools, 'build-dictionary.mjs');
++    mkdirSync(tools);
++    mkdirSync(vendor, { recursive: true });
++    copyFileSync('tools/build-dictionary.mjs', builder);
++    const inputs = [xml('Alpha'), xml('Beta'), Buffer.from([0, 0xff, 13, 10])];
++    const hashes = inputs.map(digest);
++    const records = names.map((name, i) => record(name, hashes[i]));
++    const writeVendor = (name, bytes) => writeFileSync(join(vendor, name), bytes);
++    const writeRecords = (lines, newline = '\n') => writeVendor('SOURCE.md', [`Commit: ${commit}`, ...lines, ''].join(newline));
++    names.forEach((name, i) => writeVendor(name, inputs[i]));
++    writeRecords(records);
++    function build() {
++      const result = spawnSync(process.execPath, [builder], { encoding: 'utf8' });
++      expect(result.error).toBeUndefined();
++      expect(result.signal).toBeNull();
++      return result;
++    }
++    run({ out, inputs, hashes, records, writeVendor, writeRecords, build });
++  } finally {
++    rmSync(dir, { recursive: true, force: true });
++  }
++}
++
++function expectFailure(fixture, message) {
++  const result = fixture.build();
++  expect(result.status, message).not.toBe(0);
++  expect(result.stderr.split('\n').filter((line) => /^\w*Error: /.test(line))).toEqual([`Error: ${message}`]);
++  expect(existsSync(fixture.out)).toBe(false);
++}
++
++function expectSuccess(fixture) {
++  const result = fixture.build();
++  expect(result.status, result.stderr).toBe(0);
++}
++
++function expectField(out, file, name) {
++  const data = readFileSync(join(out, file), 'utf8');
++  expect(data).toMatch(/^export default .+;\n$/);
++  expect(JSON.parse(data.slice('export default '.length, -2))).toMatchObject({
++    commit,
++    fields: { '8': { name, type: 'String' } },
++  });
++}
++
++test('test_dictionary_cli_with_valid_records_writes_provenance', () => {
++  withFixture((f) => {
++    const [fix42, fix44, license] = f.records;
++    f.writeRecords([`* ${license}\t `, `${fix44} `, `- ${fix42}\t`], '\r\n');
++    expectSuccess(f);
++    expectField(f.out, 'fix42.js', 'Alpha');
++    expectField(f.out, 'fix44.js', 'Beta');
++    expect(readFileSync(join(f.out, 'LICENSE'))).toEqual(f.inputs[2]);
++    const tail = [`- Commit: ${commit}`, '- Source: vendor/orchestra/SOURCE.md', ...f.records.map((line) => `- ${line}`), ''];
++    expect(readFileSync(join(f.out, 'SOURCE.md'), 'utf8').endsWith(tail.join('\n'))).toBe(true);
++  });
++});
++
++test('test_dictionary_cli_with_duplicate_records_uses_first', () => {
++  const wrongHash = '0'.repeat(64);
++  const wrongRecord = record(names[0], wrongHash);
++  withFixture((f) => {
++    f.writeRecords([...f.records, wrongRecord]);
++    expectSuccess(f);
++  });
++  withFixture((f) => {
++    f.writeRecords([wrongRecord, ...f.records]);
++    expectFailure(f, mismatch(names[0], f.hashes[0], wrongHash));
++  });
++});
++
++test('test_dictionary_cli_with_changed_vendor_bytes_requires_updated_hash', () => {
++  for (const [i, name] of names.entries()) {
++    withFixture((f) => {
++      const changed = Buffer.from(f.inputs[i]);
++      if (i === 2) changed[0] = 1;
++      else changed[changed.indexOf(i === 0 ? 'Alpha' : 'Beta')] = 'Z'.charCodeAt(0);
++      const actual = digest(changed);
++      f.writeVendor(name, changed);
++      expectFailure(f, mismatch(name, actual, f.hashes[i]));
++      f.records[i] = record(name, actual);
++      f.writeRecords(f.records);
++      expectSuccess(f);
++      if (i === 2) expect(readFileSync(join(f.out, name))).toEqual(changed);
++      else expectField(f.out, i === 0 ? 'fix42.js' : 'fix44.js', i === 0 ? 'Zlpha' : 'Zeta');
++    });
++  }
++});
++
++test('test_dictionary_cli_with_each_record_missing_writes_nothing', () => {
++  for (const [i, name] of names.entries()) {
++    withFixture((f) => {
++      f.writeRecords(f.records.filter((_, j) => i !== j));
++      expectFailure(f, missing(name));
++    });
++  }
++});
++
++test('test_dictionary_cli_with_malformed_records_treats_them_as_missing', () => {
++  withFixture((f) => {
++    const [name] = names;
++    const [line, ...others] = f.records;
++    const [hash] = f.hashes;
++    for (const invalid of [
++      record(name, hash.slice(1)),
++      record(name, `${hash}0`),
++      record(name, `A${hash.slice(1)}`),
++      `${line} trailing text`,
++      `leading text ${line}`,
++      record('OrchestraFIX42xxml', hash),
++    ]) {
++      f.writeRecords([invalid, ...others]);
++      expectFailure(f, missing(name));
++    }
++  });
++});
++
++test('test_dictionary_cli_with_bad_xml_checks_hashes_before_parsing', () => {
++  withFixture((f) => {
++    const junk = Buffer.from('not XML');
++    f.writeVendor(names[0], junk);
++    expectFailure(f, mismatch(names[0], digest(junk), f.hashes[0]));
++    f.records[0] = record(names[0], digest(junk));
++    const wrongHash = '0'.repeat(64);
++    f.records[2] = record(names[2], wrongHash);
++    f.writeRecords(f.records);
++    expectFailure(f, mismatch(names[2], f.hashes[2], wrongHash));
++  });
++});
++
++test('test_dictionary_source_files_end_with_pinned_vendor_hashes', () => {
++  const pins = `- SHA-256 OrchestraFIX42.xml: a64db207c0510eb98b7e4950a055abeb9acb372ce0e847695428bfee2e499091
++- SHA-256 OrchestraFIX44.xml: a36262895e90bbcad2948e0c98072173a571a253ba63107a89617441c67a9f86
++- SHA-256 LICENSE: b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1
++`;
++  for (const file of ['vendor/orchestra/SOURCE.md', 'src/dictionary/SOURCE.md']) {
++    expect(readFileSync(file, 'utf8').endsWith(pins), file).toBe(true);
++  }
++});
+diff --git a/test/fxl91-policy.test.js b/test/fxl91-policy.test.js
+new file mode 100644
+index 0000000..400b29e
+--- /dev/null
++++ b/test/fxl91-policy.test.js
+@@ -0,0 +1,100 @@
++import { spawnSync } from 'node:child_process';
++import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { JSDOM } from 'jsdom';
++import { expect, test } from 'vitest';
++import { auditPage, cspValue } from '../tools/audit-source.mjs';
++import * as builder from '../tools/build-release.mjs';
++
++const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
++const headerPolicy = `${policy}; frame-ancestors 'none'; upgrade-insecure-requests`;
++const previousPolicy = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
++const omitted = ['frame-ancestors', 'report-uri', 'sandbox', 'upgrade-insecure-requests'];
++const tag = (value) => `<meta http-equiv="Content-Security-Policy" content="${value}">`;
++const cspTag = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/;
++const html = readFileSync('index.html', 'utf8');
++
++function withReleaseFixture(run) {
++  const dir = mkdtempSync(join(tmpdir(), 'fxl91-release-'));
++  try {
++    mkdirSync(join(dir, 'tools'));
++    for (const path of ['tools/build-release.mjs', 'index.html', 'styles.css', 'src']) {
++      cpSync(path, join(dir, path), { recursive: true });
++    }
++    run(dir);
++  } finally {
++    rmSync(dir, { recursive: true, force: true });
++  }
++}
++
++function build(dir, out) {
++  const result = spawnSync(process.execPath, [join(dir, 'tools/build-release.mjs'), out], { encoding: 'utf8' });
++  expect(result.error).toBeUndefined();
++  expect(result.signal).toBeNull();
++  return result;
++}
++
++test('test_meta_policy_from_header_matches_audit_exactly', () => {
++  const [, header] = builder.HEADERS.find(([name]) => name === 'Content-Security-Policy');
++  expect(header).toBe(headerPolicy);
++  expect(builder.META_POLICY).toBe(policy);
++  expect(cspValue).toBe(policy);
++  const inMeta = builder.META_POLICY.split('; ');
++  const nameOf = (directive) => directive.split(' ')[0];
++  expect(inMeta).toEqual(header.split('; ').filter((directive) => !omitted.includes(nameOf(directive))));
++  for (const name of omitted) expect(inMeta.map(nameOf)).not.toContain(name);
++  const source = readFileSync('tools/build-release.mjs', 'utf8');
++  expect(source.match(/default-src 'none'/g)).toHaveLength(1);
++});
++
++test('test_audit_page_with_alternate_policies_rejects_them', () => {
++  expect(auditPage(html)).toBe(true);
++  for (const alternative of [previousPolicy, "default-src 'self'; connect-src 'none'; form-action 'none'", headerPolicy]) {
++    expect(auditPage(html.replace(cspTag, tag(alternative))), alternative).toBe(false);
++  }
++});
++
++test('test_release_cli_with_exact_meta_preserves_policies', () => {
++  withReleaseFixture((dir) => {
++    const out = join(dir, 'release');
++    const result = build(dir, out);
++    expect(result.status, result.stderr).toBe(0);
++    expect(html.split('\n')[3]).toBe(`  ${tag(policy)}`);
++    const { window } = new JSDOM(readFileSync(join(out, 'index.html'), 'utf8'));
++    try {
++      const { document } = window;
++      const metas = document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]');
++      expect(metas).toHaveLength(1);
++      expect(metas[0]).toBe(document.head.firstElementChild);
++      expect(metas[0].content).toBe(policy);
++      expect(document.head.querySelector('meta[name="referrer"]').content).toBe('no-referrer');
++    } finally {
++      window.close();
++    }
++    const headers = readFileSync(join(out, '_headers'), 'utf8').split('\n');
++    expect(headers.filter((line) => line.startsWith('  Content-Security-Policy:'))).toEqual([
++      `  Content-Security-Policy: ${headerPolicy}`,
++    ]);
++  });
++});
++
++test('test_release_cli_with_invalid_meta_refuses_output', () => {
++  withReleaseFixture((dir) => {
++    for (const [label, replacement] of [
++      ['old', tag(previousPolicy)],
++      ['extra-source', tag(policy.replace("img-src 'self'", "img-src 'self' data:"))],
++      ['missing-directive', tag(policy.replace("worker-src 'self'; ", ''))],
++      ['missing-tag', ''],
++      ['duplicate', `${tag(policy)}\n  ${tag(policy)}`],
++    ]) {
++      writeFileSync(join(dir, 'index.html'), html.replace(cspTag, replacement));
++      const out = join(dir, label);
++      const result = build(dir, out);
++      expect(result.status, label).toBe(1);
++      expect(result.stdout, label).toBe('');
++      expect(result.stderr, label).toBe(`Expected exactly one ${tag(policy)} in index.html\n`);
++      expect(existsSync(out), label).toBe(false);
++    }
++  });
++});
+diff --git a/test/page.test.js b/test/page.test.js
+index 7d05255..226187f 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -11,7 +11,7 @@ test('test_page_markup_has_csp_input_sections_and_external_assets', () => {
+   expect(head.firstElementChild.outerHTML).toContain('Content-Security-Policy');
+   const csp = head.querySelectorAll('meta[http-equiv="Content-Security-Policy"]');
+   expect(csp).toHaveLength(1);
+-  expect(csp[0].getAttribute('content')).toBe("default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
++  expect(csp[0].getAttribute('content')).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+   const input = doc.querySelector('textarea');
+   for (const [key, value] of Object.entries({ autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', translate: 'no' })) expect(input.getAttribute(key)).toBe(value);
+   const header = doc.querySelector('body > header');
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 41bac35..e09c6d0 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -270,7 +270,7 @@ test('test_static_checks_worker_exception_is_single_and_main_only', () => {
+     ['new (Worker)(source)', 'src/main.js'],
+   ]) expect(auditSource(source, path), `${path}: ${source}`).not.toEqual([]);
+   const html = readFileSync('index.html', 'utf8');
+-  expect(html.split('\n')[3]).toBe(`  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`);
++  expect(html.split('\n')[3]).toBe(`  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`);
+   expect(auditPage(html)).toBe(true);
+ });
+ 
+diff --git a/tools/audit-source.mjs b/tools/audit-source.mjs
+index 380d96f..1b04bad 100644
+--- a/tools/audit-source.mjs
++++ b/tools/audit-source.mjs
+@@ -13,7 +13,7 @@ const forbidden = [
+   /\bdocument\s*\.\s*write\b/, /\bDOMParser\b/, /\bcreateContextualFragment\b/,
+   /\bsetHTMLUnsafe\b/, /\bsrcdoc\b/, /\beval\b/, /\bnew\s+Function\b/,
+ ];
+-export const cspValue = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
++export const cspValue = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+ function stripComments(source) {
+   return source.replace(/<!--[^]*?-->|\/\*[^]*?\*\/|(^|[^:])\/\/[^\r\n]*/gm, (_match, prefix = '') => prefix + ' ');
+ }
+diff --git a/tools/build-dictionary.mjs b/tools/build-dictionary.mjs
+index 50312d3..7f84bec 100644
+--- a/tools/build-dictionary.mjs
++++ b/tools/build-dictionary.mjs
+@@ -1,4 +1,5 @@
+-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'fs';
++import { createHash } from 'node:crypto';
++import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+ import { join, dirname } from 'path';
+ import { fileURLToPath } from 'url';
+ 
+@@ -14,6 +15,25 @@ if (!commitMatch) {
+ }
+ const commit = commitMatch[1];
+ 
++const recordedHashes = new Map();
++const hashRecord = /^(?:[-*] )?SHA-256 (OrchestraFIX42\.xml|OrchestraFIX44\.xml|LICENSE): ([0-9a-f]{64})[ \t\r]*$/;
++for (const line of sourceMd.split('\n')) {
++  const match = hashRecord.exec(line);
++  if (match && !recordedHashes.has(match[1])) recordedHashes.set(match[1], match[2]);
++}
++
++// Verify every input before parsing or writing, then reuse the checked bytes.
++const verified = ['OrchestraFIX42.xml', 'OrchestraFIX44.xml', 'LICENSE'].map((name) => {
++  const hash = recordedHashes.get(name);
++  if (!hash) throw new Error(`vendor/orchestra/SOURCE.md records no SHA-256 for ${name}`);
++  const bytes = readFileSync(join(root, 'vendor/orchestra', name));
++  const actual = createHash('sha256').update(bytes).digest('hex');
++  if (actual !== hash) {
++    throw new Error(`vendor/orchestra/${name} is not the file recorded in vendor/orchestra/SOURCE.md: its SHA-256 is ${actual}, recorded is ${hash}`);
++  }
++  return { name, hash, bytes };
++});
++
+ // Read the small subset of Orchestra XML needed for dictionary generation.
+ // Attribute values can contain XML entities and either kind of quote.
+ function attributes(tag) {
+@@ -149,13 +169,14 @@ function structureDictionary(repository) {
+   return { header, trailer, messages: sortedObject(messages), groups: sortedObject(groups, numeric) };
+ }
+ 
+-function parseOrchestra(xmlPath) {
+-  const repository = parseElements(readFileSync(xmlPath, 'utf-8'));
++function parseOrchestra(bytes) {
++  const repository = parseElements(bytes.toString('utf-8'));
+   return { fields: fieldDictionary(repository), ...structureDictionary(repository), commit };
+ }
+ 
+-const output42 = parseOrchestra(join(root, 'vendor/orchestra/OrchestraFIX42.xml'));
+-const output44 = parseOrchestra(join(root, 'vendor/orchestra/OrchestraFIX44.xml'));
++const [fix42, fix44, license] = verified;
++const output42 = parseOrchestra(fix42.bytes);
++const output44 = parseOrchestra(fix44.bytes);
+ 
+ // Create output directory
+ const dictDir = process.argv[2] || join(root, 'src/dictionary');
+@@ -166,15 +187,17 @@ writeFileSync(join(dictDir, 'fix42.js'), 'export default ' + JSON.stringify(outp
+ writeFileSync(join(dictDir, 'fix44.js'), 'export default ' + JSON.stringify(output44) + ';\n');
+ 
+ // Copy LICENSE
+-copyFileSync(join(root, 'vendor/orchestra/LICENSE'), join(dictDir, 'LICENSE'));
++writeFileSync(join(dictDir, 'LICENSE'), license.bytes);
+ 
+ // Create SOURCE.md
++const hashLines = verified.map(({ name, hash }) => `- SHA-256 ${name}: ${hash}`).join('\n');
+ const sourceContent = `# Dictionary Source
+ 
+ Generated from FIX Orchestra files.
+ 
+ - Commit: ${commit}
+ - Source: vendor/orchestra/SOURCE.md
++${hashLines}
+ `;
+ writeFileSync(join(dictDir, 'SOURCE.md'), sourceContent);
+ 
+diff --git a/tools/build-release.mjs b/tools/build-release.mjs
+index 346437d..259e8dc 100644
+--- a/tools/build-release.mjs
++++ b/tools/build-release.mjs
+@@ -59,6 +59,15 @@ export const HEADERS = [
+   ['Cross-Origin-Resource-Policy', 'same-origin'],
+ ];
+ 
++// The first three directives are ignored in a meta tag. Keep upgrades header-only
++// as well, so standalone pages can still load their assets over plain HTTP.
++const headerOnly = new Set(['frame-ancestors', 'report-uri', 'sandbox', 'upgrade-insecure-requests']);
++const [, headerPolicy] = HEADERS.find(([name]) => name === 'Content-Security-Policy');
++export const META_POLICY = headerPolicy.split('; ')
++  .filter((directive) => !headerOnly.has(directive.split(' ')[0]))
++  .join('; ');
++const metaTag = `<meta http-equiv="Content-Security-Policy" content="${META_POLICY}">`;
++
+ function readRepoFile(path) {
+   const file = join(repo, path);
+   if (!lstatSync(file).isFile()) throw new Error(`Not a regular source file: ${path}`);
+@@ -83,6 +92,7 @@ function checkSourceFiles(remaining, dir) {
+ function releasePage(files) {
+   // Latin-1 maps each byte to one character, preserving all bytes outside the two edits.
+   let page = readRepoFile('index.html').toString('latin1');
++  if (page.split(metaTag).length !== 2) throw new Error(`Expected exactly one ${metaTag} in index.html`);
+   for (const [asset, tag] of entryTags) {
+     const parts = page.split(tag);
+     if (parts.length !== 2) throw new Error(`Expected exactly one ${tag} in index.html`);
+diff --git a/vendor/orchestra/SOURCE.md b/vendor/orchestra/SOURCE.md
+index 3e4e188..59b596d 100644
+--- a/vendor/orchestra/SOURCE.md
++++ b/vendor/orchestra/SOURCE.md
+@@ -8,3 +8,6 @@
+   - FIX Standard/OrchestraFIX44.xml (sha256 a36262895e90bbcad2948e0c98072173a571a253ba63107a89617441c67a9f86)
+ - LICENSE: the repository's top-level LICENSE (Apache License 2.0), unchanged. The repository has no NOTICE file.
+ - Retrieved on 2026-11-26 by the operator, at the current commit of the default branch.
++- SHA-256 OrchestraFIX42.xml: a64db207c0510eb98b7e4950a055abeb9acb372ce0e847695428bfee2e499091
++- SHA-256 OrchestraFIX44.xml: a36262895e90bbcad2948e0c98072173a571a253ba63107a89617441c67a9f86
++- SHA-256 LICENSE: b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1
+-- 
+2.43.0
+

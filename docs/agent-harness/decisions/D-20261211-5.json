@@ -1,0 +1,7 @@
+{
+  "id": "D-20261211-5",
+  "action": "refresh_copies",
+  "key": "FXL-89",
+  "commit": "5c81ddda3110871832b9f36966a7c743c89e67ef",
+  "reason": "After FXL-88, which landed with no regression (1,241 of 1,241 hidden tests on the runner, no fix pass, no blocking finding; the reviewer applied its patch to FXL-87, found its test-line edits identical to the 19 permitted lines, and ran the repository suite: 1,146 of 1,146): acc-i18n is replaced by the copy FXL-89 needs and acc-resend-runs is new (88 files). Checked with the whole hidden suite on the reference change; only the edited tests change result. No FIX Lens card runs: FXL-88 completed."
+}

@@ -5,6 +5,7 @@ epic: E00
 traces_to: [BR-000]
 depends_on: []
 components: []
+creates: []
 priority: Must
 estimate: M
 status: Draft

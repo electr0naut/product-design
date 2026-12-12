@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-10",
+  "action": "release",
+  "repo": "fix-lens",
+  "key": "FXL-72",
+  "reason": "The hold before FXL-72 (D-20261205-7) made a gap for the deploy. Ubay deployed kit f24841a at 2026-12-05 ('deployed: host kit f24841afb477, container f24841afb477') and wrote the per-repository trusted-main copies (fix-lens 76a22a4406, recon-desk 6e4e344f24), so FXL-72 may start."
+}

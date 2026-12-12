@@ -1,0 +1,7 @@
+{
+  "id": "D-20261211-1",
+  "action": "refresh_copies",
+  "key": "FXL-87",
+  "commit": "38178c311848557bfba136f41288fdfa749de465",
+  "reason": "Before FXL-87, first ticket of the second fix round (technical design section 88.1, PRD v3.3 AC-206, approved by Ubay Gonzalez on 2026-12-11): acc-i18n, acc-i18n-logic, acc-i18n-page and acc-i18n-present are replaced by the copies FXL-87 needs, and acc-paste-bytes is new (85 files). Checked with the whole hidden suite on the reference change; only the edited tests change result. No FIX Lens card runs: FXL-86 completed and nothing is loaded."
+}

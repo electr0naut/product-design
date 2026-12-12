@@ -1,0 +1,508 @@
+From 6bfb1c4328ab18b055d18576ab50e8b55c433791 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 14:50:58 +0100
+Subject: [PATCH] FXL-39 Track sequence numbers by FIX session and direction
+
+---
+ src/analyse.js        |  16 +++-
+ src/timeline.js       |  73 +++++++++++--------
+ test/analyse.test.js  |  66 ++++++++++++++++-
+ test/timeline.test.js | 166 ++++++++++++++++++++++++++++++++++--------
+ 4 files changed, 257 insertions(+), 64 deletions(-)
+
+diff --git a/src/analyse.js b/src/analyse.js
+index df8224c..f115093 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -21,12 +21,24 @@ export function analyse(text, chosen) {
+   const decoded = messages.map(message => ({
+     ...decode(message, text), findings: validate(message), groups: readGroups(message).rows,
+   }));
+-  return reanalyse({ ok: true, limit, messages, errors, decoded, timeline: timeline(messages) }, chosen);
++  return reanalyse({ ok: true, limit, messages, errors, decoded }, chosen);
+ }
+ 
++const sessionCounts = {
++  SequenceGap: 'gaps', SequenceTooLow: 'tooLow', ResendRequest: 'resends',
++  SessionReject: 'rejects', BusinessReject: 'rejects',
++};
++
+ export function reanalyse(result, chosen) {
+   if (!result.ok) return result;
+   const composition = sessions(result.messages, chosen);
+   const decoded = result.decoded.map(message => ({ ...message, ...composition.of.get(message.number) }));
+-  return { ...result, decoded, pairs: composition.pairs, sessions: composition.sessions };
++  const events = timeline(result.messages, composition);
++  const byId = new Map(composition.sessions.map(session => [session.id, session]));
++  for (const event of events) {
++    if (event.repeats === null && Object.hasOwn(sessionCounts, event.name)) {
++      byId.get(event.session)[sessionCounts[event.name]] += 1;
++    }
++  }
++  return { ...result, decoded, timeline: events, pairs: composition.pairs, sessions: composition.sessions };
+ }
+diff --git a/src/timeline.js b/src/timeline.js
+index 06b3682..c812667 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -1,4 +1,5 @@
+ import { executionKind } from './execution.js';
++import { sessions } from './sessions.js';
+ 
+ // Keep timeline labels independent of dictionary enum names.
+ const SESSION_NAMES = {
+@@ -11,51 +12,65 @@ const ORDER_NAMES = {
+ };
+ 
+ function integer(value) {
+-  if (value === null || !/^\d+$/.test(value)) return null;
+-  const number = Number(value);
+-  return Number.isSafeInteger(number) ? number : null;
++  return !value || /\D/.test(value) ? null : BigInt(value);
+ }
+ 
+-/** Build ordered FIX events from splitMessages candidates, with local directional state. */
+-export function timeline(messages) {
++/** Build ordered FIX events with sequence state local to each session and direction. */
++export function timeline(messages, found = sessions(messages)) {
+   const events = [];
+-  const expectedByDirection = new Map();
++  const streams = new Map();
+   for (const message of messages) {
+     const value = tag => message.fields.find(field => field.tag === tag)?.value ?? null;
+     const type = value(35);
+-    const sender = value(49);
+-    const target = value(56);
+     const seqNum = value(34);
+     const seq = integer(seqNum);
++    const { session, direction } = found.of.get(message.number);
+     const common = {
+-      number: message.number, sendingTime: value(52), sender, target, seqNum,
+-      clOrdId: null, orderId: null, origClOrdId: null, execRefId: null,
++      number: message.number, sendingTime: value(52), sender: value(49), target: value(56), seqNum,
++      clOrdId: null, orderId: null, origClOrdId: null, execRefId: null, session, repeats: null,
+     };
+-    const direction = JSON.stringify([sender ?? '', target ?? '']);
+-    let gap = null;
++    const isGapFill = type === '4' && value(123) === 'Y';
++    let repeats = null;
++    let detail = null;
+ 
+-    if (seq !== null && value(43) !== 'Y') {
+-      // A valid resetting Logon starts a new sequence before its own check.
+-      if (type === 'A' && (value(141) === 'Y' || seq === 1) && expectedByDirection.has(direction)) {
+-        expectedByDirection.set(direction, 1);
++    if (seq !== null) {
++      const key = `${session}:${direction}`;
++      if (!streams.has(key)) streams.set(key, { expected: undefined, carried: new Map() });
++      const stream = streams.get(key);
++      const possDup = value(43) === 'Y';
++      const seen = stream.expected !== undefined;
++      if (!possDup && type === 'A' && (seq === 1n || value(141) === 'Y')) {
++        if (seen) stream.expected = 1n;
++        stream.carried.clear();
+       }
+-      const expected = expectedByDirection.get(direction);
+-      const isReset = type === '4' && value(123) !== 'Y';
+-      if (!isReset && expected !== undefined && seq > expected) {
+-        gap = `expected ${expected}, received ${seq}`;
+-      }
+-      if (type === '4') {
+-        const next = integer(value(36));
+-        expectedByDirection.set(direction, next !== null && next > 0 ? next : seq + 1);
+-      } else if (expected === undefined || seq >= expected) {
+-        expectedByDirection.set(direction, seq + 1);
++      const { expected, carried } = stream;
++      const compare = seen && (type !== '4' || isGapFill);
++      const sequenceEvent = (name, detail) => events.push({ ...common, kind: 'session', name, detail });
++      if (compare && seq < expected) {
++        if (possDup) {
++          const first = carried.get(seq);
++          if (first && first.type === type) repeats = first.number;
++          sequenceEvent('Resent', repeats === null ? `number ${seq} is not in this log before it` : `repeats #${repeats}`);
++        } else {
++          sequenceEvent('SequenceTooLow', `expected ${expected}, received ${seq}`);
++        }
++      } else {
++        if (compare && seq > expected) sequenceEvent('SequenceGap', `expected ${expected}, received ${seq}`);
++        const next = type === '4' ? integer(value(36)) : null;
++        if (next === null || next <= 0n) {
++          stream.expected = seq + 1n;
++        } else if (!seen || next > expected) {
++          stream.expected = next;
++        } else {
++          detail = `NewSeqNo ${next} is not above the expected ${expected}; the expected number does not move`;
++        }
+       }
++      if (!carried.has(seq)) carried.set(seq, { type, number: message.number });
+     }
+ 
+-    if (gap !== null) events.push({ ...common, kind: 'session', name: 'SequenceGap', detail: gap });
+     const isOrder = type === '8' || Object.hasOwn(ORDER_NAMES, type);
+     let name = null;
+-    if (type === '4') name = value(123) === 'Y' ? 'GapFill' : 'Reset';
++    if (type === '4') name = isGapFill ? 'GapFill' : 'Reset';
+     else if (type === '8') name = executionKind(message);
+     else if (isOrder) name = ORDER_NAMES[type];
+     else if (Object.hasOwn(SESSION_NAMES, type)) name = SESSION_NAMES[type];
+@@ -66,7 +81,7 @@ export function timeline(messages) {
+         orderId: isOrder ? value(37) : null,
+         origClOrdId: isOrder ? value(41) : null,
+         execRefId: name === 'TradeCancel' || name === 'TradeCorrect' ? value(19) : null,
+-        detail: null,
++        detail, repeats,
+       });
+     }
+   }
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index de2f314..e4d745c 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -2,6 +2,8 @@ import { orderGroups } from '../src/orders.js';
+ import { tradeSummary } from '../src/summary.js';
+ import { validate } from '../src/validate.js';
+ import { test, expect } from 'vitest';
++import { sessions } from '../src/sessions.js';
++import { timeline } from '../src/timeline.js';
+ import { analyse, reanalyse } from '../src/analyse.js';
+ import { decode } from '../src/decode.js';
+ import { readGroups } from '../src/groups.js';
+@@ -97,7 +99,7 @@ test('test_analyse_mixed_log_findings_do_not_change_other_results', () => {
+   expect(result.errors).toEqual([
+     { number: 4, position: 271, rule: 'checksum', text: 'Message 4: CheckSum mismatch at position 271' },
+   ]);
+-  const detail = { origClOrdId: null, execRefId: null, detail: null };
++  const detail = { origClOrdId: null, execRefId: null, detail: null, session: 1, repeats: null };
+   expect(result.timeline).toEqual([
+     { ...detail, number: 1, sendingTime, sender: 'A', target: 'B', seqNum: '1',
+       clOrdId: null, orderId: null, kind: 'session', name: 'Heartbeat' },
+@@ -231,3 +233,65 @@ test('test_reanalyse_failed_analysis_returns_same_result', () => {
+   expect(reanalyse(result, { '["FIX.4.4","A","B"]': 'sub' })).toBe(result);
+   expect(result).toEqual(snapshot);
+ });
++
++
++const deskLog = [1, 2, 3].flatMap(seq => ['X', 'Y'].map(desk =>
++  frame(seq === 1 ? 'A' : '0', seq, 'A', 'B', [[50, desk]])
++)).join('');
++
++test('test_analyse_interleaved_desk_logons_keep_sequences_separate', () => {
++  const result = analyse(deskLog);
++  expect(result.errors).toEqual([]);
++  expect(result.pairs).toMatchObject([{ rule: 'sub', basis: 'logons' }]);
++  expect(result.sessions).toHaveLength(2);
++  expect(result.timeline.map(e => [e.name, e.session])).toEqual([
++    ['Logon', 1], ['Logon', 2], ['Heartbeat', 1], ['Heartbeat', 2], ['Heartbeat', 1], ['Heartbeat', 2],
++  ]);
++});
++
++test('test_analyse_chosen_comp_reports_low_numbers_across_desks', () => {
++  const inferred = analyse(deskLog);
++  const chosen = { [inferred.pairs[0].key]: 'comp' };
++  const result = analyse(deskLog, chosen);
++  expect(result.sessions).toMatchObject([{ id: 1, gaps: 0, tooLow: 2 }]);
++  expect(result.timeline.map(e => [e.number, e.name, e.detail])).toEqual([
++    [1, 'Logon', null], [2, 'Logon', null], [3, 'Heartbeat', null],
++    [4, 'SequenceTooLow', 'expected 3, received 2'], [4, 'Heartbeat', null],
++    [5, 'Heartbeat', null], [6, 'SequenceTooLow', 'expected 4, received 3'], [6, 'Heartbeat', null],
++  ]);
++  expect(result.timeline.every(e => e.session === 1)).toBe(true);
++  expect(reanalyse(inferred, chosen)).toEqual(result);
++  expect(reanalyse(result)).toEqual(inferred);
++});
++
++test('test_analyse_session_counts_exclude_repeats_and_stay_local', () => {
++  const primary = [['0', 1], ['2', 3], ['3', 4], ['j', 5], ['0', 2],
++    ['2', 3, [[43, 'Y']]], ['3', 4, [[43, 'Y']]], ['j', 5, [[43, 'Y']]]];
++  const text = primary.map(([type, seq, fields = []], index) =>
++    frame(type, seq, 'A', 'B', fields) + frame('0', index + 1, 'C', 'D', [])
++  ).join('');
++  const result = analyse(text);
++  expect(result.errors).toEqual([]);
++  expect(result.sessions).toMatchObject([
++    { id: 1, gaps: 1, tooLow: 1, resends: 1, rejects: 2 },
++    { id: 2, gaps: 0, tooLow: 0, resends: 0, rejects: 0 },
++  ]);
++  expect(result.timeline.filter(e => e.repeats !== null).map(e => [e.number, e.name, e.repeats])).toEqual([
++    [11, 'ResendRequest', 3], [13, 'SessionReject', 5], [15, 'BusinessReject', 7],
++  ]);
++});
++
++test('test_analyse_default_timeline_matches_direct_timeline', () => {
++  const result = analyse(deskLog);
++  expect(timeline(result.messages)).toEqual(result.timeline);
++  expect(result.timeline.map(e => e.session)).toEqual([1, 2, 1, 2, 1, 2]);
++  expect(timeline([])).toEqual([]);
++});
++
++test('test_analyse_chosen_timeline_matches_explicit_composition', () => {
++  const inferred = analyse(deskLog);
++  const chosen = { [inferred.pairs[0].key]: 'comp' };
++  const result = analyse(deskLog, chosen);
++  expect(timeline(result.messages, sessions(result.messages, chosen))).toEqual(result.timeline);
++  expect(result.timeline).not.toEqual(inferred.timeline);
++});
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index 2e1a808..f28056e 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -3,6 +3,7 @@ import { analyse } from "../src/analyse.js";
+ import { splitMessages } from "../src/framing.js";
+ import { buildMessage } from "./helpers/fix.js";
+ import { executionKind } from "../src/execution.js";
++import { sessions } from "../src/sessions.js";
+ import { timeline } from "../src/timeline.js";
+ 
+ function messages(specs) {
+@@ -12,13 +13,23 @@ function messages(specs) {
+ }
+ const names = events => events.map(e => e.name);
+ const gaps = events => events.filter(e => e.name === "SequenceGap");
++const eventKeys = [
++  "clOrdId", "detail", "execRefId", "kind", "name", "number", "orderId", "origClOrdId",
++  "repeats", "sender", "sendingTime", "seqNum", "session", "target"
++];
++const eventLinks = events => events.map(e => [e.number, e.name, e.detail, e.repeats]);
++const possDup = [[43, "Y"]];
+ 
+ test("test_timeline_split_candidates_have_exact_event_keys", () => {
+-  const events = timeline(messages([["A", 1], ["D", 2, [[11, "C1"]]], ["8", 4, [[150, "0"]]]]));
+-  expect(names(events)).toEqual(["Logon", "NewOrder", "SequenceGap", "Acknowledgement"]);
+-  for (const e of events) expect(Object.keys(e).sort()).toEqual([
+-    "number", "kind", "name", "sendingTime", "sender", "target", "seqNum", "clOrdId", "orderId", "origClOrdId", "execRefId", "detail"
+-  ].sort());
++  const candidates = messages([["A", 1], ["D", 2, [[11, "C1"]]], ["8", 4, [[150, "0"]]], ["0", 3], ["D", 2, possDup]]);
++  const found = sessions(candidates);
++  const events = timeline(candidates, found);
++  expect(names(events)).toEqual(["Logon", "NewOrder", "SequenceGap", "Acknowledgement", "SequenceTooLow", "Heartbeat", "Resent", "NewOrder"]);
++  for (const [index, event] of events.entries()) {
++    expect(Object.keys(event).sort()).toEqual(eventKeys);
++    expect(event.session).toBe(found.of.get(event.number).session);
++    expect(event.repeats).toBe(index === 7 ? 2 : null);
++  }
+ });
+ 
+ test("test_timeline_new_order_events_keep_the_exact_public_shape", () => {
+@@ -29,13 +40,9 @@ test("test_timeline_new_order_events_keep_the_exact_public_shape", () => {
+   expect(executionKind(candidates[5])).toBe("TradeCorrect");
+   const events = timeline(candidates);
+   expect(names(events)).toEqual([
+-    "Logon", "NewOrder", "CancelRequest", "ReplaceRequest", "CancelReject", "SequenceGap", "TradeCorrect"
++    "Logon", "NewOrder", "CancelRequest", "ReplaceRequest", "CancelReject", "TradeCorrect"
+   ]);
+-  const keys = [
+-    "number", "kind", "name", "sendingTime", "sender", "target", "seqNum",
+-    "clOrdId", "orderId", "origClOrdId", "execRefId", "detail"
+-  ].sort();
+-  for (const event of events) expect(Object.keys(event).sort(), event.name).toEqual(keys);
++  for (const event of events) expect(Object.keys(event).sort(), event.name).toEqual(eventKeys);
+ });
+ 
+ test("test_timeline_out_of_order_sending_times_preserve_log_order", () => {
+@@ -106,8 +113,13 @@ test("test_timeline_first_direction_message_never_emits_gap", () => {
+ });
+ 
+ test("test_timeline_lower_sequence_does_not_reduce_expected", () => {
+-  const events = timeline(messages([8, 9, 5, 10].map(n => ["0", n])));
+-  expect(names(events)).toEqual(["Heartbeat", "Heartbeat", "Heartbeat", "Heartbeat"]);
++  const events = timeline(messages([1, 2, 3, 2, 4].map(n => ["0", n])));
++  expect(eventLinks(events)).toEqual([
++    [1, "Heartbeat", null, null], [2, "Heartbeat", null, null], [3, "Heartbeat", null, null],
++    [4, "SequenceTooLow", "expected 4, received 2", null], [4, "Heartbeat", null, null],
++    [5, "Heartbeat", null, null]
++  ]);
++  expect(events[3].kind).toBe("session");
+ });
+ 
+ test("test_timeline_missing_or_invalid_seqnum_preserves_expected", () => {
+@@ -116,9 +128,12 @@ test("test_timeline_missing_or_invalid_seqnum_preserves_expected", () => {
+ });
+ 
+ test("test_timeline_possdup_ignores_gap_and_sequence_reset_state", () => {
+-  const events = timeline(messages([["0", 1], ["0", 5, [[43, "Y"]]], ["4", 20, [[43, "Y"], [36, "50"]]], ["0", 2], ["0", 3]]));
+-  expect(gaps(events)).toHaveLength(0);
+-  expect(names(events)).toEqual(["Heartbeat", "Heartbeat", "Reset", "Heartbeat", "Heartbeat"]);
++  const events = timeline(messages([["0", 1], ["0", 2, possDup], ["0", 5, possDup], ["0", 6]]));
++  expect(eventLinks(events)).toEqual([
++    [1, "Heartbeat", null, null], [2, "Heartbeat", null, null],
++    [3, "SequenceGap", "expected 3, received 5", null], [3, "Heartbeat", null, null],
++    [4, "Heartbeat", null, null]
++  ]);
+ });
+ 
+ test("test_timeline_sequence_reset_newseqno_sets_expected_without_gap", () => {
+@@ -151,11 +166,13 @@ test("test_timeline_kind_is_session_or_order", () => {
+ });
+ 
+ test("test_timeline_gapfill_above_expected_emits_gap_before_event", () => {
+-  const events = timeline(messages([["0", 1], ["4", 5, [[123, "Y"], [36, "10"]]], ["0", 10]]));
+-  expect(events.map(e => [e.number, e.name, e.detail])).toEqual([
+-    [1, "Heartbeat", null], [2, "SequenceGap", "expected 2, received 5"],
+-    [2, "GapFill", null], [3, "Heartbeat", null]
+-  ]);
++  for (const flag of [[], possDup]) {
++    const events = timeline(messages([["0", 1], ["4", 5, [[123, "Y"], [36, "10"], ...flag]], ["0", 10]]));
++    expect(eventDetails(events)).toEqual([
++      [1, "Heartbeat", null], [2, "SequenceGap", "expected 2, received 5"],
++      [2, "GapFill", null], [3, "Heartbeat", null]
++    ]);
++  }
+ });
+ 
+ 
+@@ -166,8 +183,9 @@ test("test_timeline_cancel_replace_events_preserve_sequence_rules", () => {
+   ]));
+   expect(events.map(e => [e.name, e.seqNum, e.detail])).toEqual([
+     ["Heartbeat", "7", null], ["Logon", "1", null], ["NewOrder", "2", null],
+-    ["CancelRequest", "8", null], ["SequenceGap", "5", "expected 3, received 5"],
+-    ["GapFill", "5", null], ["ReplaceRequest", "10", null],
++    ["SequenceGap", "8", "expected 3, received 8"], ["CancelRequest", "8", null],
++    ["SequenceTooLow", "5", "expected 9, received 5"], ["GapFill", "5", null],
++    ["SequenceGap", "10", "expected 9, received 10"], ["ReplaceRequest", "10", null],
+     ["SequenceGap", "12", "expected 11, received 12"], ["CancelReject", "12", null]
+   ]);
+ });
+@@ -293,7 +311,7 @@ test("test_timeline_execution_reports_use_execution_kind_names", () => {
+     reportSpec(version, execType, transType, index + 1)
+   ));
+   expect(candidates).toHaveLength(reportCases.length);
+-  expect(timeline(candidates).map(e => [e.number, e.kind, e.name])).toEqual(
++  expect(timeline(candidates).filter(e => e.kind === "order").map(e => [e.number, e.kind, e.name])).toEqual(
+     candidates.map(candidate => [candidate.number, "order", executionKind(candidate)])
+   );
+ });
+@@ -303,7 +321,7 @@ test("test_timeline_order_reference_ids_respect_event_kind", () => {
+   const reports = timeline(messages(reportCases.map(([version, execType, transType], index) =>
+     reportSpec(version, execType, transType, index + 1, refs)
+   )));
+-  expect(reports.map(e => [e.name, e.origClOrdId, e.execRefId])).toEqual(reportCases.map(([, , , name]) =>
++  expect(reports.filter(e => e.kind === "order").map(e => [e.name, e.origClOrdId, e.execRefId])).toEqual(reportCases.map(([, , , name]) =>
+     [name, "ORIG-41", ["TradeCancel", "TradeCorrect"].includes(name) ? "EXEC-19" : null]
+   ));
+ 
+@@ -314,7 +332,7 @@ test("test_timeline_order_reference_ids_respect_event_kind", () => {
+   expect(events.map(e => [e.name, e.origClOrdId, e.execRefId])).toEqual([
+     ["Logon", null, null], ["SequenceGap", null, null], ["NewOrder", "ORIG-41", null],
+     ["CancelRequest", "ORIG-41", null], ["ReplaceRequest", "ORIG-41", null], ["CancelReject", "ORIG-41", null],
+-    ["TradeCancel", null, null], ["TradeCorrect", null, null], ["NewOrder", null, null]
++    ["TradeCancel", null, null], ["SequenceGap", null, null], ["TradeCorrect", null, null], ["NewOrder", null, null]
+   ]);
+ });
+ 
+@@ -323,11 +341,6 @@ const eventDetails = events => events.map(e => [e.number, e.name, e.detail]);
+ const gapDetails = specs => eventDetails(gaps(timeline(messages(specs))));
+ 
+ function expectLogonOneRestart(version) {
+-  expect(timeline.length).toBe(1);
+-  const keys = [
+-    "number", "kind", "name", "sendingTime", "sender", "target", "seqNum",
+-    "clOrdId", "orderId", "origClOrdId", "execRefId", "detail"
+-  ].sort();
+   for (const restartSeq of ["1", "01"]) {
+     const specs = [["A", 1], ["0", 2], ["0", 3], ["A", restartSeq], ["0", 2], ["0", 4]];
+     const events = timeline(messages(specs.map(([type, seq]) => [type, seq, [], version])));
+@@ -337,7 +350,7 @@ function expectLogonOneRestart(version) {
+       [6, "SequenceGap", "expected 3, received 4"], [6, "Heartbeat", null]
+     ]);
+     expect(events[3].seqNum).toBe(restartSeq);
+-    for (const event of events) expect(Object.keys(event).sort()).toEqual(keys);
++    for (const event of events) expect(Object.keys(event).sort()).toEqual(eventKeys);
+   }
+ }
+ 
+@@ -434,3 +447,92 @@ test("test_timeline_two_logon_one_restarts_each_expect_two", () => {
+     [7, "Heartbeat", null]
+   ]);
+ });
++
++
++test("test_timeline_lower_possdup_repeats_first_matching_carrier", () => {
++  const events = timeline(messages([
++    ["0", 2, [], "FIX.4.2", "SELL", "BUY"], ["0", 1], ["0", "02"], ["0", 3],
++    ["0", 2], ["0", 2, possDup], ["0", 4]
++  ]));
++  expect(eventLinks(events)).toEqual([
++    [1, "Heartbeat", null, null], [2, "Heartbeat", null, null], [3, "Heartbeat", null, null],
++    [4, "Heartbeat", null, null], [5, "SequenceTooLow", "expected 4, received 2", null],
++    [5, "Heartbeat", null, null], [6, "Resent", "repeats #3", null], [6, "Heartbeat", null, 3],
++    [7, "Heartbeat", null, null]
++  ]);
++  expect(events.filter(e => e.name === "SequenceTooLow" || e.name === "Resent").map(e => e.kind))
++    .toEqual(["session", "session"]);
++  for (const event of events) {
++    expect(Object.keys(event).sort()).toEqual(eventKeys);
++    expect(event.session).toBe(1);
++  }
++});
++
++test("test_timeline_unseen_lower_possdup_has_no_repeat", () => {
++  const events = timeline(messages([["0", 1], ["0", 4], ["0", 2, possDup]]));
++  expect(eventLinks(events.filter(e => e.number === 3))).toEqual([
++    [3, "Resent", "number 2 is not in this log before it", null], [3, "Heartbeat", null, null]
++  ]);
++});
++
++test("test_timeline_lower_possdup_with_different_first_type_has_no_repeat", () => {
++  const events = timeline(messages([["0", 1], ["1", 2], ["0", 3], ["0", 2], ["0", 2, possDup]]));
++  expect(eventLinks(events.filter(e => e.number === 5))).toEqual([
++    [5, "Resent", "number 2 is not in this log before it", null], [5, "Heartbeat", null, null]
++  ]);
++});
++
++test("test_timeline_possdup_can_start_and_advance_a_direction", () => {
++  const events = timeline(messages([["0", 8, possDup], ["0", 9, possDup], ["0", 12, possDup], ["0", 13]]));
++  expect(eventLinks(events)).toEqual([
++    [1, "Heartbeat", null, null], [2, "Heartbeat", null, null],
++    [3, "SequenceGap", "expected 10, received 12", null], [3, "Heartbeat", null, null],
++    [4, "Heartbeat", null, null]
++  ]);
++});
++
++test("test_timeline_reset_nonincreasing_newseqno_leaves_expected_unchanged", () => {
++  for (const next of [3, 2]) {
++    const events = timeline(messages([["0", 1], ["0", 2], ["4", 99, [[36, next]]], ["0", 3]]));
++    expect(eventDetails(events)).toEqual([
++      [1, "Heartbeat", null], [2, "Heartbeat", null],
++      [3, "Reset", `NewSeqNo ${next} is not above the expected 3; the expected number does not move`],
++      [4, "Heartbeat", null]
++    ]);
++  }
++});
++
++test("test_timeline_reset_possdup_with_higher_newseqno_advances_expected", () => {
++  const events = timeline(messages([["0", 1], ["0", 2], ["4", 1, [...possDup, [36, 7]]], ["0", 7]]));
++  expect(eventLinks(events)).toEqual([
++    [1, "Heartbeat", null, null], [2, "Heartbeat", null, null], [3, "Reset", null, null],
++    [4, "Heartbeat", null, null]
++  ]);
++});
++
++test("test_timeline_lower_gapfills_leave_expected_unchanged", () => {
++  const gapFill = (next, flag = []) => ["4", 5, [[123, "Y"], [36, next], ...flag]];
++  const events = timeline(messages([["0", 1], gapFill(10), gapFill(90), gapFill(100, possDup), ["0", 10]]));
++  expect(eventLinks(events)).toEqual([
++    [1, "Heartbeat", null, null], [2, "SequenceGap", "expected 2, received 5", null], [2, "GapFill", null, null],
++    [3, "SequenceTooLow", "expected 10, received 5", null], [3, "GapFill", null, null],
++    [4, "Resent", "repeats #2", null], [4, "GapFill", null, 2], [5, "Heartbeat", null, null]
++  ]);
++});
++
++test("test_timeline_interleaved_fix_versions_keep_sequences_separate", () => {
++  const specs = [1, 2, 3].flatMap(seq => ["FIX.4.2", "FIX.4.4"].map(version => [seq === 1 ? "A" : "0", seq, [], version]));
++  expect(timeline(messages(specs)).map(e => [e.number, e.name, e.session])).toEqual([
++    [1, "Logon", 1], [2, "Logon", 2], [3, "Heartbeat", 1], [4, "Heartbeat", 2],
++    [5, "Heartbeat", 1], [6, "Heartbeat", 2]
++  ]);
++});
++
++test("test_timeline_logon_one_clears_only_its_direction_carriers", () => {
++  const reverse = (extras = []) => ["0", 2, extras, "FIX.4.2", "SELL", "BUY"];
++  const events = timeline(messages([["0", 2], reverse(), ["A", 1], ["0", 4], ["0", 2, possDup], reverse(possDup)]));
++  expect(eventLinks(events.filter(e => e.number >= 5))).toEqual([
++    [5, "Resent", "number 2 is not in this log before it", null], [5, "Heartbeat", null, null],
++    [6, "Resent", "repeats #2", null], [6, "Heartbeat", null, 2]
++  ]);
++});
+-- 
+2.43.0
+

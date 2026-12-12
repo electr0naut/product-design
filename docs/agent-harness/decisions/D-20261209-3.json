@@ -1,0 +1,8 @@
+{
+  "id": "D-20261209-3",
+  "action": "unblock_once",
+  "repo": "fix-lens",
+  "key": "FXL-84",
+  "card": "t_fad3b3ca",
+  "reason": "The reviewer card of fix 1 was attempted once and did not finish; the gates of fix 1 passed on head 8cdf74a2 with no missing ACs. A different card from the implementer card unblocked by D-20261209-2; this is its first and only unblock."
+}

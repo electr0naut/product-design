@@ -1,0 +1,649 @@
+From a9f1419a126a49e179a4c88fd65b2af0fcade8f5 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Sat, 5 Dec 2026 20:39:16 +0100
+Subject: [PATCH] RCD-14: Add audited per-broker price tolerances
+
+---
+ src/recondesk/api/brokers.py                | 148 ++++++++++++
+ src/recondesk/app.py                        |   3 +-
+ src/recondesk/ingest.py                     |   5 +
+ src/recondesk/matching.py                   |  43 +++-
+ src/recondesk/migrations/0008_tolerance.sql |  16 ++
+ tests/test_brokers.py                       | 236 ++++++++++++++++++++
+ tests/test_migrate.py                       |  20 +-
+ tests/test_openapi.py                       |   3 +
+ 8 files changed, 455 insertions(+), 19 deletions(-)
+ create mode 100644 src/recondesk/api/brokers.py
+ create mode 100644 src/recondesk/migrations/0008_tolerance.sql
+ create mode 100644 tests/test_brokers.py
+
+diff --git a/src/recondesk/api/brokers.py b/src/recondesk/api/brokers.py
+new file mode 100644
+index 0000000..23e7a38
+--- /dev/null
++++ b/src/recondesk/api/brokers.py
+@@ -0,0 +1,148 @@
++"""Read brokers and update their price tolerances (technical design, section 20)."""
++
++from __future__ import annotations
++
++from decimal import Decimal
++from typing import Any
++
++import psycopg
++from fastapi import APIRouter, Depends, Request
++from starlette.concurrency import run_in_threadpool
++
++from recondesk import db, matching, values
++from recondesk.api import paging
++from recondesk.api.days import _broker
++from recondesk.auth import authenticate
++from recondesk.errors import ApiError
++
++router = APIRouter(prefix="/api/v1/brokers")
++TOLERANCE_INVALID = "TOLERANCE_INVALID"
++
++
++@router.get("")
++def list_brokers(
++    request: Request,
++    page: str | None = None,
++    page_size: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Page through brokers known from a day, a setting, or both."""
++    number, size = paging.parse_page(page), paging.parse_page_size(page_size)
++    offset, limit = paging.slice_for(number, size)
++    with db.connect(request.app.state.settings.database_url) as conn:
++        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
++        (total,) = conn.execute(
++            "SELECT count(*) FROM (SELECT broker FROM days UNION SELECT broker FROM broker_settings)"
++            " AS known_brokers"
++        ).fetchone()
++        rows = conn.execute(
++            "SELECT known.broker, COALESCE(settings.price_tolerance, 0)"
++            " FROM (SELECT broker FROM days UNION SELECT broker FROM broker_settings) AS known"
++            " LEFT JOIN broker_settings AS settings USING (broker)"
++            " ORDER BY known.broker LIMIT %s OFFSET %s",
++            (limit, offset),
++        ).fetchall()
++    items = [
++        {"broker": broker, "price_tolerance": values.write_decimal(tolerance)}
++        for broker, tolerance in rows
++    ]
++    return paging.answer(items, total, number, size)
++
++
++@router.get("/{broker}")
++def get_broker(
++    request: Request, broker: str, account: str = Depends(authenticate)
++) -> dict[str, Any]:
++    """Return the setting and audit history; an unknown valid name defaults to zero."""
++    broker = _broker(broker)
++    with db.connect(request.app.state.settings.database_url) as conn:
++        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
++        return _detail(conn, broker, matching.read_price_tolerance(conn, broker))
++
++
++@router.put(
++    "/{broker}/tolerance",
++    openapi_extra={
++        "requestBody": {
++            "required": True,
++            "content": {
++                "application/json": {
++                    "schema": {
++                        "type": "object",
++                        "required": ["price_tolerance"],
++                        "properties": {"price_tolerance": {"type": "string"}},
++                    },
++                },
++            },
++        },
++    },
++)
++async def put_tolerance(
++    request: Request, broker: str, account: str = Depends(authenticate)
++) -> dict[str, Any]:
++    """Set a broker's tolerance (operator only, enforced by AuthMiddleware)."""
++    broker = _broker(broker)
++    invalid = ApiError(422, TOLERANCE_INVALID, "price_tolerance must be a nonnegative decimal string.")
++    try:
++        body = await request.json()
++    except ValueError:
++        raise invalid from None
++    raw = body.get("price_tolerance") if isinstance(body, dict) else None
++    tolerance = values.parse_decimal(raw) if isinstance(raw, str) else None
++    if tolerance is None:
++        raise invalid
++    detail, changed = await run_in_threadpool(
++        _store, request.app.state.settings.database_url, broker, account, tolerance
++    )
++    worker = request.app.state.worker
++    if changed and worker is not None:
++        worker.wake()
++    return detail
++
++
++def _store(
++    database_url: str, broker: str, account: str, tolerance: Decimal
++) -> tuple[dict[str, Any], bool]:
++    with db.connect(database_url) as conn:
++        matching.lock_broker_tolerance(conn, broker, shared=False)
++        old = matching.read_price_tolerance(conn, broker)
++        changed = old != tolerance
++        if changed:
++            conn.execute(
++                "INSERT INTO broker_settings (broker, price_tolerance) VALUES (%s, %s)"
++                " ON CONFLICT (broker) DO UPDATE SET price_tolerance = EXCLUDED.price_tolerance",
++                (broker, tolerance),
++            )
++            conn.execute(
++                "INSERT INTO tolerance_changes (broker, old_tolerance, new_tolerance, changed_by)"
++                " VALUES (%s, %s, %s, %s)",
++                (broker, old, tolerance, account),
++            )
++            # Matching locks only its day and reads the committed setting without
++            # taking the advisory lock. If it sees the old value, this requeues it.
++            conn.execute(
++                "UPDATE days SET requested_seq = requested_seq + 1 WHERE broker = %s",
++                (broker,),
++            )
++        return _detail(conn, broker, tolerance), changed
++
++
++def _detail(conn: psycopg.Connection, broker: str, tolerance: Decimal) -> dict[str, Any]:
++    rows = conn.execute(
++        "SELECT old_tolerance, new_tolerance, changed_by, changed_at FROM tolerance_changes"
++        " WHERE broker = %s ORDER BY changed_at, id",
++        (broker,),
++    ).fetchall()
++    return {
++        "broker": broker,
++        "price_tolerance": values.write_decimal(tolerance),
++        "changes": [
++            {
++                "old_tolerance": values.write_decimal(old),
++                "new_tolerance": values.write_decimal(new),
++                "changed_by": account,
++                "changed_at": values.write_time(at),
++            }
++            for old, new, account, at in rows
++        ],
++    }
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index b225ae0..f6ccefa 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.types import ASGIApp, Message, Receive, Scope, Send
+ 
+ from recondesk import migrate
+-from recondesk.api import breaks, days, executions, health, loads, pairs, whoami
++from recondesk.api import breaks, brokers, days, executions, health, loads, pairs, whoami
+ from recondesk.auth import CHALLENGE, VIEWER, authenticate
+ from recondesk.errors import (
+     FORBIDDEN,
+@@ -210,6 +210,7 @@ def create_app(settings: Settings) -> FastAPI:
+     app.include_router(breaks.router)
+     app.include_router(days.router)
+     app.include_router(pairs.router)
++    app.include_router(brokers.router)
+ 
+     @app.get(OPENAPI_PATH)
+     def openapi_document(account: str = Depends(authenticate)) -> JSONResponse:
+diff --git a/src/recondesk/ingest.py b/src/recondesk/ingest.py
+index 4a6de5d..b0624e7 100644
+--- a/src/recondesk/ingest.py
++++ b/src/recondesk/ingest.py
+@@ -15,6 +15,7 @@ from typing import Any, Literal
+ import psycopg
+ 
+ from recondesk.csvfile import FileResult, Record, Rejection
++from recondesk.matching import lock_broker_tolerance
+ from recondesk.values import write_time
+ 
+ #: The code of a record that clashes with a stored execution it does not repeat.
+@@ -39,6 +40,10 @@ def store(
+     repeats = 0
+     rejections: list[Rejection] = []
+     days: set[tuple[str, date]] = set()
++    # Do not publish a new day while an uncommitted tolerance change might have
++    # missed it in its requeue. Take these shared locks before any day locks.
++    for broker in sorted({record.broker for record in result.records}):
++        lock_broker_tolerance(conn, broker, shared=True)
+     _lock_load_days(conn, result.records)
+     for record in result.records:
+         outcome = _process_record(conn, load_id, source, record)
+diff --git a/src/recondesk/matching.py b/src/recondesk/matching.py
+index 91d5ecf..1192c47 100644
+--- a/src/recondesk/matching.py
++++ b/src/recondesk/matching.py
+@@ -37,11 +37,31 @@ ACTOR = "service"
+ _EXECUTION_COLUMNS = "exec_id, order_id, side, symbol, quantity, price, currency, id"
+ 
+ 
+-def compare(broker_execution: Any, internal_execution: Any) -> list[dict[str, str]]:
++def lock_broker_tolerance(conn: psycopg.Connection, broker: str, *, shared: bool) -> None:
++    """Coordinate tolerance updates with loads, including brokers without days or settings."""
++    # Two-integer advisory keys are separate from the bigint keys of loads and migrations.
++    if shared:
++        conn.execute("SELECT pg_advisory_xact_lock_shared(1, hashtext(%s))", (broker,))
++    else:
++        conn.execute("SELECT pg_advisory_xact_lock(1, hashtext(%s))", (broker,))
++
++
++def read_price_tolerance(conn: psycopg.Connection, broker: str) -> Decimal:
++    """The broker's exact tolerance, or zero when it has no setting."""
++    row = conn.execute(
++        "SELECT price_tolerance FROM broker_settings WHERE broker = %s", (broker,)
++    ).fetchone()
++    return Decimal(0) if row is None else row[0]
++
++
++def compare(
++    broker_execution: Any, internal_execution: Any, price_tolerance: Decimal = Decimal(0)
++) -> list[dict[str, str]]:
+     """The fields that differ, in the design's order, as the two values in text.
+ 
+     Decimals are compared by value and written as section 3 writes them; text is
+-    compared exactly, case included. ``executed_at`` and ``id`` are not compared.
++    compared exactly, case included. Price differences within tolerance are ignored.
++    ``executed_at`` and ``id`` are not compared.
+     """
+     differences: list[dict[str, str]] = []
+     for field in FIELDS:
+@@ -50,7 +70,10 @@ def compare(broker_execution: Any, internal_execution: Any) -> list[dict[str, st
+         if field in DECIMAL_FIELDS:
+             broker_decimal = _as_decimal(broker_value)
+             internal_decimal = _as_decimal(internal_value)
+-            if broker_decimal == internal_decimal:
++            if field == "price":
++                if abs(broker_decimal - internal_decimal) <= price_tolerance:
++                    continue
++            elif broker_decimal == internal_decimal:
+                 continue
+             differences.append(
+                 {
+@@ -69,6 +92,7 @@ def compare(broker_execution: Any, internal_execution: Any) -> list[dict[str, st
+ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
+     """Match in the caller's transaction; report a pair set change or any break event."""
+     requested_seq = _lock_day(conn, broker, trade_date)
++    price_tolerance = read_price_tolerance(conn, broker)
+     broker_executions = _executions(conn, "broker", broker, trade_date)
+     internal_executions = _executions(conn, "internal", broker, trade_date)
+     open_keys = {
+@@ -82,12 +106,13 @@ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
+     for exec_id in sorted(broker_executions.keys() | internal_executions.keys() | open_keys):
+         broker_execution = broker_executions.get(exec_id)
+         internal_execution = internal_executions.get(exec_id)
+-        outcome, fields = _outcome(broker_execution, internal_execution)
++        outcome, fields = _outcome(broker_execution, internal_execution, price_tolerance)
+         if _apply(conn, broker, trade_date, exec_id, outcome, fields):
+             break_changed = True
+         if outcome == AGREE and broker_execution is not None and internal_execution is not None:
+-            key = (broker_execution["id"], internal_execution["id"], "EXACT")
+-            pairs[key] = broker_execution["price"] - internal_execution["price"]
++            difference = broker_execution["price"] - internal_execution["price"]
++            basis = "EXACT" if difference == 0 else "TOLERANCE"
++            pairs[broker_execution["id"], internal_execution["id"], basis] = difference
+     pairs_changed = _replace_pairs(conn, broker, trade_date, pairs)
+     conn.execute(
+         "UPDATE days SET matched_seq = %s, last_matched_at = now()"
+@@ -193,7 +218,9 @@ def _executions(
+ 
+ 
+ def _outcome(
+-    broker_execution: dict[str, Any] | None, internal_execution: dict[str, Any] | None
++    broker_execution: dict[str, Any] | None,
++    internal_execution: dict[str, Any] | None,
++    price_tolerance: Decimal,
+ ) -> tuple[str, list[dict[str, str]]]:
+     """The outcome for one key and the fields that differ, if any."""
+     if broker_execution is None and internal_execution is None:
+@@ -203,7 +230,7 @@ def _outcome(
+         return MISSING_BROKER, []
+     if internal_execution is None:
+         return MISSING_INTERNAL, []
+-    fields = compare(broker_execution, internal_execution)
++    fields = compare(broker_execution, internal_execution, price_tolerance)
+     if fields:
+         return MISMATCH, fields
+     return AGREE, []
+diff --git a/src/recondesk/migrations/0008_tolerance.sql b/src/recondesk/migrations/0008_tolerance.sql
+new file mode 100644
+index 0000000..f8ca99c
+--- /dev/null
++++ b/src/recondesk/migrations/0008_tolerance.sql
+@@ -0,0 +1,16 @@
++-- Broker-specific price tolerance and the history of operator changes (section 17).
++CREATE TABLE broker_settings (
++    broker TEXT PRIMARY KEY,
++    price_tolerance NUMERIC(26,8) NOT NULL CHECK (price_tolerance >= 0)
++);
++
++CREATE TABLE tolerance_changes (
++    id BIGSERIAL PRIMARY KEY,
++    broker TEXT NOT NULL REFERENCES broker_settings (broker),
++    old_tolerance NUMERIC(26,8) NOT NULL,
++    new_tolerance NUMERIC(26,8) NOT NULL,
++    changed_by TEXT NOT NULL,
++    changed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
++);
++
++CREATE INDEX tolerance_changes_broker_history ON tolerance_changes (broker, changed_at, id);
+diff --git a/tests/test_brokers.py b/tests/test_brokers.py
+new file mode 100644
+index 0000000..936b404
+--- /dev/null
++++ b/tests/test_brokers.py
+@@ -0,0 +1,236 @@
++"""Per-broker price tolerances (RCD-14)."""
++
++from concurrent.futures import ThreadPoolExecutor
++from threading import Event
++from time import monotonic, sleep
++
++import psycopg
++
++from recondesk import matching, values
++from test_breaks import OPERATOR, VIEWER, _post, _row
++
++BROKERS = "/api/v1/brokers"
++BREAKS = "/api/v1/breaks"
++PAIRS = "/api/v1/pairs"
++DAYS = "/api/v1/days"
++
++
++def _get(client, url, **params):
++    response = client.get(url, params=params, auth=VIEWER)
++    assert response.status_code == 200, response.text
++    return response.json()
++
++
++def _put(client, tolerance, broker="BRK1"):
++    response = client.put(
++        f"{BROKERS}/{broker}/tolerance", json={"price_tolerance": tolerance}, auth=OPERATOR
++    )
++    assert response.status_code == 200, response.text
++    return response.json()
++
++
++def _load(client, *rows, source="broker"):
++    response = _post(client, list(rows), source=source)
++    assert response.status_code == 201, response.text
++    assert response.json()["accepted"] == len(rows), response.text
++
++
++def _assert_break(item, field):
++    assert (item["state"], item["type"], item["close_reason"]) == ("OPEN", "MISMATCH", None)
++    assert [difference["field"] for difference in item["fields"]] == [field]
++
++
++def test_pairs_at_tolerance_boundary_return_signed_differences(client, database_url):
++    _put(client, "0.01")
++    _load(client, _row(price="72.51"), _row(exec_id="E-2", price="72.50"))
++    _load(client, _row(price="72.50"), _row(exec_id="E-2", price="72.51"), source="internal")
++    assert matching.run_pending(database_url) == 1
++    pairs = _get(client, PAIRS)["items"]
++    assert {
++        item["broker_execution"]["exec_id"]: (item["basis"], item["price_difference"])
++        for item in pairs
++    } == {"E-1": ("TOLERANCE", "0.01"), "E-2": ("TOLERANCE", "-0.01")}
++
++
++def test_break_above_tolerance_lists_price(client, database_url):
++    _put(client, "0.01")
++    _load(client, _row(price="72.52"))
++    _load(client, _row(price="72.50"), source="internal")
++    assert matching.run_pending(database_url) == 1
++    assert _get(client, PAIRS)["items"] == []
++    (item,) = _get(client, BREAKS)["items"]
++    _assert_break(item, "price")
++
++
++def test_break_with_tolerated_price_and_different_quantity_lists_only_quantity(client, database_url):
++    _put(client, "0.01")
++    _load(client, _row(price="72.51", quantity="99"))
++    _load(client, _row(price="72.50"), source="internal")
++    assert matching.run_pending(database_url) == 1
++    assert _get(client, PAIRS)["items"] == []
++    (item,) = _get(client, BREAKS)["items"]
++    _assert_break(item, "quantity")
++
++
++def test_tolerance_put_requeues_only_broker_days_and_reconciles_breaks(client, database_url):
++    first, second = "2026-02-03", "2026-02-04"
++    control = _row(broker="BRK2")
++    _load(client, _row(price="72.51"), _row(trade_date=second, price="72.51"), control)
++    _load(client, _row(), _row(trade_date=second), control, source="internal")
++    assert matching.run_pending(database_url) == 3
++    original_breaks = _get(client, BREAKS, broker="BRK1")["items"]
++    assert {item["trade_date"] for item in original_breaks} == {first, second}
++    for item in original_breaks:
++        _assert_break(item, "price")
++    control_day = _get(client, f"{DAYS}/BRK2/{first}")
++    control_pairs = _get(client, PAIRS, broker="BRK2")
++    (exact,) = control_pairs["items"]
++    assert (exact["basis"], exact["price_difference"]) == ("EXACT", "0")
++
++    detail = _put(client, "0.01")
++    assert (detail["broker"], detail["price_tolerance"]) == ("BRK1", "0.01")
++    assert detail == _get(client, f"{BROKERS}/BRK1")
++    assert {
++        (item["broker"], item["trade_date"])
++        for item in _get(client, DAYS)["items"] if item["matching"]
++    } == {("BRK1", first), ("BRK1", second)}
++    assert matching.run_pending(database_url) == 2
++    for original in original_breaks:
++        item = _get(client, f"{BREAKS}/{original['id']}")
++        assert (item["state"], item["close_reason"]) == ("CLOSED", "RESOLVED_BY_DATA")
++    assert {(item["trade_date"], item["basis"]) for item in _get(client, PAIRS, broker="BRK1")["items"]} == {
++        (first, "TOLERANCE"), (second, "TOLERANCE")
++    }
++
++    _put(client, "0")
++    assert matching.run_pending(database_url) == 2
++    for original in original_breaks:
++        _assert_break(_get(client, f"{BREAKS}/{original['id']}"), "price")
++    assert _get(client, PAIRS, broker="BRK1")["total"] == 0
++    assert _get(client, f"{DAYS}/BRK2/{first}") == control_day
++    assert _get(client, PAIRS, broker="BRK2") == control_pairs
++
++
++def test_broker_detail_after_two_changes_returns_oldest_first_audit(client):
++    url = f"{BROKERS}/BRK1"
++    assert _get(client, url) == {"broker": "BRK1", "price_tolerance": "0", "changes": []}
++    _put(client, "0.0100")
++    _put(client, "0.002000")
++    detail = _get(client, url)
++    assert detail["broker"] == "BRK1"
++    assert detail["price_tolerance"] == "0.002"
++    first, second = detail["changes"]
++    for change, old, new in ((first, "0", "0.01"), (second, "0.01", "0.002")):
++        assert change == {
++            "old_tolerance": old, "new_tolerance": new, "changed_by": "operator",
++            "changed_at": change["changed_at"],
++        }
++    times = [values.parse_time(change["changed_at"]) for change in (first, second)]
++    assert all(time is not None for time in times)
++    assert times[0] <= times[1]
++
++
++def test_tolerance_put_with_equal_value_does_not_audit_or_requeue(client, database_url):
++    _load(client, _row())
++    detail = _put(client, "0.01")
++    assert matching.run_pending(database_url) == 1
++    assert _put(client, "0.01000") == detail
++    assert _get(client, f"{BROKERS}/BRK1") == detail
++    assert not _get(client, f"{DAYS}/BRK1/2026-02-03")["matching"]
++    assert matching.run_pending(database_url) == 0
++
++
++def test_tolerance_put_with_invalid_value_returns_tolerance_invalid(client):
++    uri = f"{BROKERS}/BRK1"
++    before = _put(client, "0.02")
++    for body in [{"price_tolerance": value} for value in ("-1", "abc", "1e3", 0.01)] + [{}]:
++        response = client.put(f"{uri}/tolerance", json=body, auth=OPERATOR)
++        assert response.status_code == 422, response.text
++        assert response.json()["error"]["code"] == "TOLERANCE_INVALID"
++    assert _get(client, uri) == before
++
++
++def test_broker_routes_with_lowercase_name_return_parameter_invalid(client):
++    uri = f"{BROKERS}/BrK1"
++    for response in (
++        client.get(uri, auth=VIEWER),
++        client.put(f"{uri}/tolerance", json={"price_tolerance": "0.01"}, auth=OPERATOR),
++    ):
++        assert response.status_code == 422, response.text
++        assert response.json()["error"]["code"] == "PARAMETER_INVALID"
++
++
++def test_broker_routes_for_viewer_allow_reads_and_refuse_put(client):
++    uri = f"{BROKERS}/BRK1"
++    before = _put(client, "0.02")
++    response = client.put(f"{uri}/tolerance", json={"price_tolerance": "0.01"}, auth=VIEWER)
++    assert response.status_code == 403, response.text
++    assert response.json()["error"]["code"] == "FORBIDDEN"
++    assert _get(client, uri) == before
++    assert _get(client, BROKERS)["items"] == [{"broker": "BRK1", "price_tolerance": "0.02"}]
++
++
++def test_broker_list_with_days_and_settings_returns_sorted_unique_page(client):
++    _load(client, _row(broker="BRK3"), _row(), _row(trade_date="2026-02-04"))
++    _put(client, "0.0300", broker="BRK3")
++    _put(client, "0.0250", broker="BRK2")
++    assert _get(client, BROKERS, page=1, page_size=2) == {
++        "items": [
++            {"broker": "BRK1", "price_tolerance": "0"},
++            {"broker": "BRK2", "price_tolerance": "0.025"},
++        ],
++        "total": 3, "page": 1, "page_size": 2,
++    }
++    assert _get(client, BROKERS, page=2, page_size=2) == {
++        "items": [{"broker": "BRK3", "price_tolerance": "0.03"}],
++        "total": 3, "page": 2, "page_size": 2,
++    }
++
++
++def test_day_loaded_during_tolerance_write_cannot_stay_matched_at_old_tolerance(
++    client, database_url, monkeypatch
++):
++    _put(client, "0")
++    from recondesk.api import brokers
++
++    requeued = Event()
++    allow_commit = Event()
++    original_detail = brokers._detail
++
++    def pause_before_commit(*args):
++        requeued.set()
++        assert allow_commit.wait(10), "tolerance transaction was not released"
++        return original_detail(*args)
++
++    def load_new_day():
++        _load(client, _row(price="72.51"))
++        _load(client, _row(), source="internal")
++        matching.run_pending(database_url)
++
++    monkeypatch.setattr(brokers, "_detail", pause_before_commit)
++    with ThreadPoolExecutor(max_workers=2) as pool:
++        setting = pool.submit(_put, client, "0.01")
++        try:
++            assert requeued.wait(5), "tolerance update did not reach its commit boundary"
++            load = pool.submit(load_new_day)
++            # Keep the transaction unpublished until the load has either matched
++            # under the old setting or is observably waiting for the update.
++            deadline = monotonic() + 5
++            with psycopg.connect(database_url, autocommit=True) as conn:
++                while not load.done():
++                    (waiting,) = conn.execute(
++                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity"
++                        " WHERE datname = current_database() AND wait_event = 'advisory')"
++                    ).fetchone()
++                    if waiting:
++                        break
++                    assert monotonic() < deadline, "load neither finished nor waited for the update"
++                    sleep(0.01)
++        finally:
++            allow_commit.set()
++        setting.result(timeout=5)
++        load.result(timeout=5)
++
++    matching.run_pending(database_url)
++    (pair,) = _get(client, PAIRS)["items"]
++    assert (pair["basis"], pair["price_difference"]) == ("TOLERANCE", "0.01")
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index 92f79ce..1198dea 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -47,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7]
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7]
+-    assert migrate.current(database_url) == 7
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
++    assert migrate.current(database_url) == 8
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7]
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -122,9 +122,9 @@ def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
+     assert migrate.upgrade(database_url, tmp_path) == [1, 2]
+ 
+     _insert_execution(database_url, "SELL")
+-    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7]
+-    assert migrate.current(database_url) == 7
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7]
++    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7, 8]
++    assert migrate.current(database_url) == 8
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8]
+     with psycopg.connect(database_url, autocommit=True) as conn:
+         kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
+     assert [tuple(row) for row in kept] == [("E-1", "SELL")]
+@@ -153,7 +153,7 @@ def test_upgrade_v4_with_stored_executions_backfills_version_one(tmp_path, setti
+     _insert_execution(database_url, "SELL_SHORT")
+     with psycopg.connect(database_url) as conn:
+         execution_id, load_id = conn.execute("SELECT id, load_id FROM executions").fetchone()
+-    assert migrate.upgrade(database_url) == [5, 6, 7]
++    assert migrate.upgrade(database_url) == [5, 6, 7, 8]
+     uri = f"/api/v1/executions/{execution_id}"
+     auth = ("operator", settings.operator_password)
+     with TestClient(create_app(settings)) as client:
+@@ -212,7 +212,7 @@ def test_upgrade_v5_with_existing_load_defaults_held_to_zero(tmp_path, settings,
+             "INSERT INTO loads (source, filename, loaded_by, loaded_at, accepted, repeats, rejected)"
+             " VALUES ('internal', 'old.csv', 'tester', '2026-02-03T14:30:00Z', 2, 1, 3) RETURNING id"
+         ).fetchone()
+-    assert migrate.upgrade(database_url) == [6, 7]
++    assert migrate.upgrade(database_url) == [6, 7, 8]
+     auth = ("viewer", settings.viewer_password)
+     with TestClient(create_app(settings)) as client:
+         load = client.get(f"/api/v1/loads/{load_id}", auth=auth)
+diff --git a/tests/test_openapi.py b/tests/test_openapi.py
+index 43df06f..b34eb07 100644
+--- a/tests/test_openapi.py
++++ b/tests/test_openapi.py
+@@ -30,6 +30,9 @@ EXPECTED_PATHS = {
+     "/api/v1/breaks": {"get"},
+     "/api/v1/breaks/{id}": {"get"},
+     "/api/v1/pairs": {"get"},
++    "/api/v1/brokers": {"get"},
++    "/api/v1/brokers/{broker}": {"get"},
++    "/api/v1/brokers/{broker}/tolerance": {"put"},
+ }
+ 
+ 
+-- 
+2.43.0
+

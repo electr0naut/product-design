@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-29",
+  "action": "release",
+  "repo": "recon-desk",
+  "key": "RCD-6",
+  "reason": "The hold of D-20261201-28 was a pause for Codex sign-ins. Ubay Gonzalez signed the planner in again on 2026-12-01; the implementer sign-in and the other model changes now wait on his answer to a researched change list, which may take until tomorrow. RCD-1 to RCD-5 passed their gates and reviews on the same fallbacks, so the queue goes on meanwhile rather than standing idle. A new hold is placed before the next untriaged ticket once he approves a profile change, so that no live profile is changed while a card uses it."
+}

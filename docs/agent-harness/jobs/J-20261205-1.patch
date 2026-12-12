@@ -1,0 +1,1202 @@
+From f9e86568d329cee4ac6b4c05d62c68cd1932e20a Mon Sep 17 00:00:00 2001
+From: ref <ref@localhost>
+Date: Sat, 5 Dec 2026 11:36:27 +0000
+Subject: [PATCH 1/4] Review: a finding that contradicts an acceptance
+ criterion blocks
+
+---
+ schemas/findings.json   |  3 +-
+ src/harness/reviewer.py | 28 ++++++++++---
+ src/harness/risk.py     |  9 ++++-
+ tests/test_reviewer.py  | 87 +++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 119 insertions(+), 8 deletions(-)
+
+diff --git a/schemas/findings.json b/schemas/findings.json
+index f72b18d..f6251ef 100644
+--- a/schemas/findings.json
++++ b/schemas/findings.json
+@@ -13,7 +13,8 @@
+           "line": {"type": "integer"},
+           "claim": {"type": "string"},
+           "failure": {"type": "string"},
+-          "test_idea": {"type": "string"}
++          "test_idea": {"type": "string"},
++          "contradicts_ac": {"type": ["string", "null"], "pattern": "^(AC-[0-9]{3,}|AC[0-9]+)$"}
+         },
+         "required": ["id", "severity", "confidence", "file", "line", "claim", "failure", "test_idea"],
+         "additionalProperties": false
+diff --git a/src/harness/reviewer.py b/src/harness/reviewer.py
+index 9faa217..ae08527 100644
+--- a/src/harness/reviewer.py
++++ b/src/harness/reviewer.py
+@@ -321,8 +321,12 @@ def parse_json_object(text: str) -> dict:
+ 
+ 
+ def validate(value, schema: dict, path: str = "$") -> None:
+-    """Minimal JSON Schema check for the kit's schemas (type, required, enum, range, additionalProperties)."""  # noqa: E501
++    """Minimal JSON Schema check for the kit's schemas (type, required, enum, range, additionalProperties, pattern)."""  # noqa: E501
+     t = schema.get("type")
++    if isinstance(t, list):  # a nullable field: ["string", "null"]
++        if value is None and "null" in t:
++            return
++        t = next((k for k in t if k != "null"), None)
+     kinds = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool}
+     if t in kinds and (
+         not isinstance(value, kinds[t]) or (t == "integer" and isinstance(value, bool))
+@@ -330,6 +334,8 @@ def validate(value, schema: dict, path: str = "$") -> None:
+         raise HarnessError(f"{path}: expected {t}, got {type(value).__name__}")
+     if "enum" in schema and value not in schema["enum"]:
+         raise HarnessError(f"{path}: {value!r} not in {schema['enum']}")
++    if t == "string" and "pattern" in schema and not re.search(schema["pattern"], value):
++        raise HarnessError(f"{path}: {value!r} does not match {schema['pattern']}")
+     if t == "integer":
+         if "minimum" in schema and value < schema["minimum"]:
+             raise HarnessError(f"{path}: {value} below {schema['minimum']}")
+@@ -664,7 +670,12 @@ def over_limit(kept: list[dict], cfg: dict) -> list[str]:
+         return []
+     if type(limit) is not int or limit < 1:
+         raise HarnessError(f"[review] max_findings must be a whole number above 0: {limit!r}")
+-    ranked = sorted(kept, key=lambda f: (SEVERITY_ORDER.get(f["severity"], 3), -f["confidence"]))
++
++    def rank(f: dict) -> tuple[int, int]:  # a contradicted criterion ranks as high at least
++        order = SEVERITY_ORDER.get(f["severity"], 3)
++        return (min(order, 1) if f.get("contradicts_ac") else order, -f["confidence"])
++
++    ranked = sorted(kept, key=rank)
+     return [f["id"] for f in ranked[limit:]]
+ 
+ 
+@@ -696,13 +707,15 @@ def excerpt(repo: Path, head: str, file: str, line: int, radius: int = 20) -> st
+ 
+ 
+ def decide(findings, refutations, proofs, cfg) -> dict:
+-    """6.2 step 5. `proofs` maps finding id -> {"proven": bool|None}; None = no test was written."""
++    """6.2 step 5. `proofs` maps finding id -> {"proven": bool|None}; None = no test was written.
++    A finding that names a contradicted acceptance criterion is decided like a high one, whatever
++    its severity (`risk.serious`)."""
+     block_conf = int(cfg.get("review", {}).get("confidence_block", 80))
+     out = {"blocking": [], "blocking_unproven": [], "notes": []}
+     for f in findings:
+         ref = refutations.get(f["id"], {}).get("verdict", "unsure")
+         proof = proofs.get(f["id"], {}).get("proven")
+-        if f["severity"] == "medium":
++        if not risk.serious(f):
+             out["notes"].append(f["id"])
+         elif proof is True:
+             out["blocking"].append(f["id"])
+@@ -1064,6 +1077,9 @@ class Runner:
+             prompt = (
+                 f"Review this diff against the acceptance criteria.\n\n{criteria}\n\n"
+                 f"Diff{part}:\n{chunk}{note}\n\n"
++                "When a finding means the code contradicts a numbered acceptance criterion, a "
++                "ticket criterion such as AC3 or a PRD criterion such as AC-054 named above, put "
++                "that id in `contradicts_ac`; otherwise set it to null.\n\n"
+                 f"Output ONLY one JSON object that matches this schema:\n{json.dumps(find_schema)}"
+             )
+             tag = f"c{i}-" if n_chunks > 1 else ""
+@@ -1092,7 +1108,7 @@ class Runner:
+                 skipped.append(f["id"])  # degrade: no more paid calls for this finding
+         for f in kept:
+             r = refutations.get(f["id"])
+-            if r and f["severity"] in ("critical", "high") and r["verdict"] != "refuted":
++            if r and risk.serious(f) and r["verdict"] != "refuted":
+                 try:
+                     proofs[f["id"]] = self.prove(f)
+                 except BudgetError:
+@@ -1101,7 +1117,7 @@ class Runner:
+         decision = decide(kept_ok, refutations, proofs, self.cfg)
+         by_id = {f["id"]: f for f in kept}
+         for fid in skipped:  # budget degradation never approves a serious finding unreviewed
+-            if by_id[fid]["severity"] in ("critical", "high"):
++            if risk.serious(by_id[fid]):
+                 decision["blocking_unproven"].append(fid)
+             else:
+                 decision["notes"].append(fid)
+diff --git a/src/harness/risk.py b/src/harness/risk.py
+index 639e817..a17d486 100644
+--- a/src/harness/risk.py
++++ b/src/harness/risk.py
+@@ -52,6 +52,13 @@ DEFAULT_LOW_RISK_GLOBS = ["docs/*", "*.md"]
+ SERIOUS = ("critical", "high")
+ 
+ 
++def serious(f: dict) -> bool:
++    """Critical or high, or a finding of any severity that names an acceptance criterion the code
++    contradicts (`contradicts_ac`): that one is refuted and proved like a serious one, and blocks
++    when it survives."""
++    return f["severity"] in SERIOUS or bool(f.get("contradicts_ac"))
++
++
+ def matches(path: str, pattern: str) -> bool:
+     if "/" in pattern:
+         return fnmatch.fnmatch(path, pattern)
+@@ -137,4 +144,4 @@ def enabled(cfg: dict) -> bool:
+ 
+ def skip_refuter(tier: str, kept: list[dict], on: bool = True) -> bool:
+     """Only the low tier skips the Claude refuter, and only with nothing serious reported."""
+-    return on and tier == "low" and not any(f["severity"] in SERIOUS for f in kept)
++    return on and tier == "low" and not any(serious(f) for f in kept)
+diff --git a/tests/test_reviewer.py b/tests/test_reviewer.py
+index 1ff11bf..828d824 100644
+--- a/tests/test_reviewer.py
++++ b/tests/test_reviewer.py
+@@ -203,6 +203,93 @@ def test_decide_table(sev, ref, proof, conf, expect):
+     assert out[expect] == ["F1"]
+ 
+ 
++# ---- a finding that names a contradicted acceptance criterion ----
++
++
++def test_the_findings_schema_takes_an_optional_nullable_contradicted_criterion():
++    schema = json.loads((KIT_SRC / "schemas" / "findings.json").read_text())
++    for value in ("AC-054", "AC3", "AC12", None):
++        validate({"findings": [{**FINDING, "contradicts_ac": value}]}, schema)
++    validate({"findings": [FINDING]}, schema)  # an old finding without the field
++    assert "contradicts_ac" not in schema["properties"]["findings"]["items"]["required"]
++    for bad in ("AC-54", "ac3", "AC", "see AC3", "", 54, ["AC1"]):
++        with pytest.raises(HarnessError, match="contradicts_ac"):
++            validate({"findings": [{**FINDING, "contradicts_ac": bad}]}, schema)
++
++
++@pytest.mark.parametrize(
++    ("ac", "ref", "proof", "conf", "expect"),
++    [
++        ("AC-054", "stands", True, 90, "blocking"),
++        ("AC2", "stands", True, 60, "blocking"),
++        ("AC-054", "stands", None, 90, "blocking_unproven"),
++        ("AC-054", "stands", None, 60, "notes"),
++        ("AC-054", "stands", False, 90, "notes"),
++        ("AC-054", "refuted", None, 95, "notes"),
++        (None, "stands", True, 95, "notes"),
++        ("absent", "stands", True, 95, "notes"),
++    ],
++)
++def test_a_medium_finding_that_contradicts_a_criterion_is_decided_like_a_high_one(
++    ac, ref, proof, conf, expect
++):
++    f = {**FINDING, "severity": "medium", "confidence": conf}
++    if ac != "absent":
++        f["contradicts_ac"] = ac
++    out = decide(
++        [f],
++        {"F1": {"verdict": ref}},
++        {"F1": {"proven": proof}},
++        {"review": {"confidence_block": 80}},
++    )
++    assert out[expect] == ["F1"]
++
++
++def test_a_proven_medium_finding_on_a_criterion_blocks_the_card(world):
++    medium = {**FINDING, "severity": "medium", "contradicts_ac": "AC-054"}
++    seen = []
++    r, k, run = runner(world, [medium])
++    r.find = lambda prompt: seen.append(prompt) or json.dumps({"findings": [medium]})
++    assert r.run_once() == "blocked t_9"
++    report = json.loads((run / "review.json").read_text())
++    assert report["decision"]["blocking"] == ["F1"] and report["proofs"][0]["proven"] is True
++    assert report["findings"][0]["contradicts_ac"] == "AC-054"
++    assert "`contradicts_ac`" in seen[0]
++
++
++@pytest.mark.parametrize("extra", [{}, {"contradicts_ac": None}])
++def test_a_medium_finding_without_a_criterion_is_still_a_note(world, extra):
++    r, k, run = runner(world, [{**FINDING, "severity": "medium", **extra}])
++    assert r.run_once() == "completed t_9"
++    report = json.loads((run / "review.json").read_text())
++    assert report["decision"]["notes"] == ["F1"] and report["proofs"] == []
++
++
++def test_a_refuted_finding_on_a_criterion_does_not_block(world):
++    medium = {**FINDING, "severity": "medium", "contradicts_ac": "AC1"}
++    r, k, run = runner(world, [medium], claude=fake_claude(verdict="refuted"))
++    assert r.run_once() == "completed t_9"
++    report = json.loads((run / "review.json").read_text())
++    assert report["decision"]["notes"] == ["F1"] and report["proofs"] == []
++
++
++def test_a_finding_on_a_criterion_keeps_the_low_tier_from_skipping_the_refuter():
++    from harness import risk
++
++    medium = {**FINDING, "severity": "medium"}
++    assert risk.skip_refuter("low", [medium]) is True
++    assert risk.skip_refuter("low", [{**medium, "contradicts_ac": "AC-054"}]) is False
++    assert risk.skip_refuter("low", [{**medium, "contradicts_ac": None}]) is True
++
++
++def test_a_finding_on_a_criterion_is_not_the_first_one_over_the_limit():
++    cfg = {"review": {"max_findings": 1}}
++    high = {**FINDING, "id": "F1", "confidence": 99}
++    on_ac = {**FINDING, "id": "F2", "severity": "medium", "contradicts_ac": "AC2"}
++    plain = {**FINDING, "id": "F3", "severity": "medium", "confidence": 99}
++    assert reviewer.over_limit([plain, on_ac, high], cfg) == ["F2", "F3"]
++
++
+ def test_proven_finding_blocks_the_card(world):
+     r, k, run = runner(world, [FINDING])
+     assert r.run_once() == "blocked t_9"
+-- 
+2.43.0
+
+
+From d80d6a6bcb2956810a45378c7fd77bd74605084e Mon Sep 17 00:00:00 2001
+From: ref <ref@localhost>
+Date: Sat, 5 Dec 2026 11:38:08 +0000
+Subject: [PATCH 2/4] Mutation testing: an errored run is retried once, then
+ fails the gate
+
+---
+ harness.host.toml        |   3 +-
+ harness.toml             |   3 +-
+ src/harness/gates.py     |   3 +-
+ src/harness/mutation.py  |  76 +++++++++++++++++----
+ src/harness/statefile.py |   2 +-
+ tests/test_d19.py        |   3 +-
+ tests/test_d22.py        |   1 +
+ tests/test_d25.py        |   4 +-
+ tests/test_mutation.py   | 142 +++++++++++++++++++++++++++++++++++++++
+ 9 files changed, 216 insertions(+), 21 deletions(-)
+
+diff --git a/harness.host.toml b/harness.host.toml
+index c89f9b7..be0201d 100644
+--- a/harness.host.toml
++++ b/harness.host.toml
+@@ -51,7 +51,8 @@ test_globs = ["tests/*"]
+ max_per_ac = 3
+ 
+ [mutation]
+-# D3: mutation testing on the changed lines, a report-only gate field (it never changes `passed`).
++# D3: mutation testing on the changed lines, a report-only gate field. A run that errors is retried
++# once with half the workers; a second error fails the gates.
+ # The gates run it inside the container with the mutmut installed in `.venv-mutation`.
+ enabled = false
+ # "mutmut" (Python) or "stryker" (JavaScript with Vitest); `js_cmd` runs from the worktree root.
+diff --git a/harness.toml b/harness.toml
+index 7255a97..1901d62 100644
+--- a/harness.toml
++++ b/harness.toml
+@@ -39,7 +39,8 @@ test_globs = ["tests/*"]
+ max_per_ac = 3
+ 
+ [mutation]
+-# D3: mutation testing on the changed lines, a report-only gate field (it never changes `passed`).
++# D3: mutation testing on the changed lines, a report-only gate field. A run that errors is retried
++# once with half the workers; a second error fails the gates.
+ # The gates run it inside the container with the mutmut installed in `.venv-mutation`.
+ enabled = true
+ # "mutmut" (Python) or "stryker" (JavaScript with Vitest); `js_cmd` runs from the worktree root.
+diff --git a/src/harness/gates.py b/src/harness/gates.py
+index 62a84b4..55f4ce6 100644
+--- a/src/harness/gates.py
++++ b/src/harness/gates.py
+@@ -315,7 +315,7 @@ def run_gates(
+         typecheck = _step(commands.get("typecheck", ""), head_wt, timeout_s)
+         p2p_cmd = commands.get("test_affected") or commands["test_full"]
+         pass_to_pass = _step(p2p_cmd, head_wt, timeout_s)
+-        mutation_field = mutation.gate_field(  # report-only: never changes `passed`
++        mutation_field = mutation.gate_field(  # only a run that errored twice changes `passed`
+             cfg, head_wt, changed_line_map(repo, base, head), implement, test_globs, is_test_file
+         )
+ 
+@@ -349,6 +349,7 @@ def run_gates(
+         and not fails_on_head
+         and not missing_acs
+         and pass_to_pass["passed"]
++        and not mutation_field.get("failed")
+     )
+     return {
+         "base": base,
+diff --git a/src/harness/mutation.py b/src/harness/mutation.py
+index 29d82e3..9549196 100644
+--- a/src/harness/mutation.py
++++ b/src/harness/mutation.py
+@@ -1,4 +1,4 @@
+-"""D3: mutation testing on the changed lines, as a gate field that reports and never blocks.
++"""D3: mutation testing on the changed lines, as a gate field that reports and blocks only an error.
+ 
+ For Python the engine is mutmut: it mutates the changed source files, runs the tests per mutant, and
+ the survivors are then filtered to the lines the diff changed. Each survivor is attributed to the
+@@ -6,7 +6,9 @@ acceptance criteria whose tests *cover* it (mutmut's `tests-for-mutant`), so the
+ tests execute this line and still pass when it is mutated". A survivor no test covers is reported
+ separately. The whole run has a time cap; a partial run is marked `incomplete`.
+ 
+-The gate field never changes `passed`: it is report-only until the reviewer decides otherwise.
++The counts never change `passed`: they are report-only until the reviewer decides otherwise. A run
++that errors (no result at all) is retried once with half the workers; if the retry errors too, the
++field is `failed` and the gates fail (`gate_field`).
+ """
+ 
+ from __future__ import annotations
+@@ -29,6 +31,9 @@ from pathlib import Path
+ from . import HarnessError
+ 
+ Run = Callable[[str, Path, int], tuple[int, str]]
++# An engine's result carries this key when the run errored and gave no mutation result at all;
++# `gate_field` takes it out and retries once
++ERRORED = "_errored"
+ STATUS = re.compile(r"^\s+(\S+): (.+?)\s*$")
+ 
+ 
+@@ -119,15 +124,20 @@ def run_python(
+     run: Run,
+     test_globs: list[str],
+     is_test: Callable[[str, list[str]], bool],
++    workers: int | None = None,
+ ) -> dict:
++    """`workers`, when given, replaces `[mutation] max_children` (the retry of an errored run)."""
+     m = cfg.get("mutation", {})
+     cmd = m.get("cmd")
+     if not cmd:
+         raise HarnessError("mutation.cmd is not set")
+     cap = int(m.get("time_cap_s", 300))
+-    workers = m.get("max_children")
+-    if workers is not None and (type(workers) is not int or workers < 1):
+-        raise HarnessError(f"[mutation] max_children must be a whole number above 0: {workers!r}")
++    configured = m.get("max_children")
++    if configured is not None and (type(configured) is not int or configured < 1):
++        raise HarnessError(
++            f"[mutation] max_children must be a whole number above 0: {configured!r}"
++        )
++    workers = configured if workers is None else workers
+     # mutmut starts one worker per CPU core. When every test session starts its own database, that
+     # many at once miss mutmut's time limit and the mutants count as timeouts, not as measured
+     go = f"{cmd} run" if workers is None else f"{cmd} run --max-children {workers}"
+@@ -169,7 +179,8 @@ def run_python(
+         _, listing = run(f"{cmd} results --all true", wt, 60)
+         status = parse_results(listing)
+         if not status:
+-            return {"ran": True, "error": f"mutmut produced no results (exit {code}): {out[-300:]}"}
++            return {"ran": True, ERRORED: True,
++                    "error": f"mutmut produced no results (exit {code}): {out[-300:]}"}  # fmt: skip
+         unchecked = sum(1 for v in status.values() if v == "not checked")
+         if unchecked < len(status):
+             break
+@@ -180,7 +191,7 @@ def run_python(
+             tail = " ".join(out.strip().splitlines()[-3:])[:300]
+             error = f"mutmut checked no mutant ({unchecked} not checked): {tail}"
+             return {"ran": True, "engine": "mutmut", "blocking": False, "incomplete": incomplete,
+-                    "error": error}  # fmt: skip
++                    ERRORED: True, "error": error}  # fmt: skip
+         aside += failed
+     left_out = {"source_text_tests_left_out": aside} if aside else {}
+     by_ac = ac_for_tests(implement)
+@@ -318,6 +329,7 @@ def set_aside(wt: Path, names: list[str]) -> Iterator[None]:
+ # only the tests that loaded it, even when others would kill it. So with this on, a static mutant
+ # that "survived" has not been measured (D23). Off would run every test per static mutant: untimed.
+ IGNORE_STATIC = True
++STRYKER_CONCURRENCY = 6  # Stryker's `concurrency`; the retry of an errored run uses half
+ 
+ 
+ def summary(counts: dict) -> str:
+@@ -337,8 +349,10 @@ def run_stryker(
+     run: Run,
+     test_globs: list[str],
+     is_test: Callable[[str, list[str]], bool],
++    workers: int | None = None,
+ ) -> dict:
+-    """Stryker with the Vitest runner, `mutate` limited to the changed line ranges."""
++    """Stryker with the Vitest runner, `mutate` limited to the changed line ranges. `workers`, when
++    given, replaces the concurrency (the retry of an errored run)."""
+     m = cfg.get("mutation", {})
+     cmd = m.get("js_cmd")
+     if not cmd:
+@@ -364,7 +378,7 @@ def run_stryker(
+                 "jsonReporter": {"fileName": report},
+                 "coverageAnalysis": "perTest",
+                 "timeoutMS": int(m.get("mutant_timeout_ms", 20000)),
+-                "concurrency": 6,
++                "concurrency": STRYKER_CONCURRENCY if workers is None else workers,
+                 # must stay off: when on, Stryker adds `// @ts-nocheck` to every copied JS file,
+                 # so a test that compares committed bytes fails the unmutated run (FXL-8)
+                 "disableTypeChecks": False,
+@@ -384,7 +398,7 @@ def run_stryker(
+             return {"ran": True, "engine": "stryker", "incomplete": True, "blocking": False,
+                     OUTPUT: out, **left_out,
+                     "error": f"stryker hit the {cap}s cap before it wrote a report"}  # fmt: skip
+-        return {"ran": True, OUTPUT: out, **left_out,
++        return {"ran": True, OUTPUT: out, **left_out, ERRORED: True,
+                 "error": f"stryker wrote no report (exit {code}): {out[-300:]}"}  # fmt: skip
+     by_ac = ac_for_tests(implement)
+     ac_of: dict[tuple[str, str], list[str]] = {}
+@@ -452,6 +466,16 @@ def run_stryker(
+     }  # fmt: skip
+ 
+ 
++def configured_workers(cfg: dict) -> int:
++    """The workers a first run uses: Stryker's concurrency, or mutmut's `max_children` (one per CPU
++    core when it is not set)."""
++    m = cfg.get("mutation", {})
++    if m.get("engine", "mutmut") == "stryker":
++        return STRYKER_CONCURRENCY
++    n = m.get("max_children")
++    return n if type(n) is int and n >= 1 else (os.cpu_count() or 1)
++
++
+ def gate_field(
+     cfg: dict,
+     wt: Path,
+@@ -461,17 +485,43 @@ def gate_field(
+     is_test: Callable[[str, list[str]], bool],
+     run: Run = run_full,
+ ) -> dict:
+-    """The `mutation` field of the gates report. Never raises, never blocks."""
++    """The `mutation` field of the gates report. Never raises. A run that errored is retried once
++    with half the workers; when the retry errors too, the field is `failed` and fails the gates."""
+     m = cfg.get("mutation", {})
+     if not m.get("enabled", False):
+         return {"ran": False, "skipped": "mutation testing is off ([mutation] enabled = false)"}
++    name = m.get("engine", "mutmut")
+     try:
+-        engine = {"mutmut": run_python, "stryker": run_stryker}.get(m.get("engine", "mutmut"))
++        engine = {"mutmut": run_python, "stryker": run_stryker}.get(name)
+         if engine is None:
+             raise HarnessError(f"unknown mutation engine {m.get('engine')!r}")
+-        return engine(cfg, wt, changed, implement, run, test_globs, is_test)
++        first = engine(cfg, wt, changed, implement, run, test_globs, is_test)
+     except (HarnessError, OSError, ValueError) as exc:
+         return {"ran": False, "error": str(exc)[:300], "blocking": False}
++    if not first.pop(ERRORED, False):
++        return first
++    workers = max(1, configured_workers(cfg) // 2)
++    retried = {"workers": workers, "first_error": first["error"]}
++    try:
++        again = engine(cfg, wt, changed, implement, run, test_globs, is_test, workers=workers)
++    except (HarnessError, OSError, ValueError) as exc:
++        again = {"ran": True, ERRORED: True, "error": str(exc)[:300]}
++    if OUTPUT in first or OUTPUT in again:
++        again[OUTPUT] = (
++            f"{first.get(OUTPUT, '')}\n--- retry with {workers} worker(s) ---\n"
++            f"{again.get(OUTPUT, '')}"
++        )
++    if not again.pop(ERRORED, False):
++        if "summary" in again:
++            again["summary"] += f"; retried once with {workers} worker(s) after an errored run"
++        return {**again, "retried": retried}
++    return {
++        **again, "engine": name, "retried": retried, "failed": True, "blocking": True,
++        "error": (
++            f"{name} errored twice, the retry with {workers} worker(s) as well. "
++            f"First: {first['error']} | Retry: {again['error']}"
++        ),
++    }  # fmt: skip
+ 
+ 
+ def main(argv: list[str] | None = None) -> int:
+diff --git a/src/harness/statefile.py b/src/harness/statefile.py
+index 46d11bb..426e36b 100644
+--- a/src/harness/statefile.py
++++ b/src/harness/statefile.py
+@@ -221,7 +221,7 @@ def markdown(state: dict, events: list[str], now: str) -> str:
+             out.append(f"  - **{t['claude_wait']}**")
+         if t.get("mutation_error"):
+             text = t["mutation_error"].replace("`", "'")
+-            out.append(f"  - **mutation run errored** (report-only, no result): {text}")
++            out.append(f"  - **mutation run errored** (no result): {text}")
+     out += ["" if state["tickets"] else "- none loaded", "## Blocks"]
+     out += [
+         f"- {b['card']} (`{b['id']}`), head `{b['head']}`: {' '.join(b['reason'].split())}"
+diff --git a/tests/test_d19.py b/tests/test_d19.py
+index e5ac638..0766f62 100644
+--- a/tests/test_d19.py
++++ b/tests/test_d19.py
+@@ -381,7 +381,8 @@ def test_the_whole_engine_output_is_kept_in_the_run_folder(tmp_path, report):
+     field, _ = stryker(wt, {"src/a.js": {1}}, [], output=text, report=report)
+     kept = mutation.keep_output(field, run_dir)
+     assert kept["log"] == "mutation-output.log" and mutation.OUTPUT not in kept
+-    assert (run_dir / "mutation-output.log").read_text() == text
++    retried = f"{text}\n--- retry with 3 worker(s) ---\n{text}"  # no report: retried once
++    assert (run_dir / "mutation-output.log").read_text() == (text if report else retried)
+ 
+ 
+ def test_keeping_the_output_replaces_a_planted_link(tmp_path):
+diff --git a/tests/test_d22.py b/tests/test_d22.py
+index 5b4e608..2dd4160 100644
+--- a/tests/test_d22.py
++++ b/tests/test_d22.py
+@@ -186,6 +186,7 @@ class World:
+ def test_without_the_list_the_reduced_fxl9_case_fails_as_it_did(tmp_path):
+     field = World(tmp_path, listed=()).field()
+     assert "stryker wrote no report (exit 1)" in field["error"]
++    assert "errored twice" in field["error"] and field["failed"] is True  # retried, then failed
+     assert "new Function" in field[mutation.OUTPUT]
+     assert "initial test run" in field[mutation.OUTPUT]
+ 
+diff --git a/tests/test_d25.py b/tests/test_d25.py
+index 859d49d..468cdc1 100644
+--- a/tests/test_d25.py
++++ b/tests/test_d25.py
+@@ -395,9 +395,7 @@ def test_a_rerun_decision_is_refused_while_a_card_runs_and_not_retried(tmp_path,
+ def test_a_rerun_that_errors_is_applied_and_says_so(tmp_path, monkeypatch):
+     _, p = mutation_decision(tmp_path, monkeypatch, listed=())
+     (line,) = p.run()
+-    assert (
+-        line.startswith("applied") and "the mutation run errored: stryker wrote no report" in line
+-    )
++    assert line.startswith("applied") and "the mutation run errored: stryker errored twice" in line
+ 
+ 
+ def test_the_new_actions_take_no_other_fields():
+diff --git a/tests/test_mutation.py b/tests/test_mutation.py
+index 110613b..be1b153 100644
+--- a/tests/test_mutation.py
++++ b/tests/test_mutation.py
+@@ -711,3 +711,145 @@ def test_a_worker_count_that_is_not_a_whole_number_above_zero_is_refused(pkg, va
+     cfg = {**CFG, "mutation": {**CFG["mutation"], "max_children": value}}
+     with pytest.raises(HarnessError, match="max_children"):
+         run(pkg, fake_for(pkg), cfg=cfg)
++
++
++# ---- an errored run is retried once, with half the workers, then fails the gate ----
++
++
++class Flaky(FakeMutmut):
++    """mutmut that gives no results on the first `results` call and RESULTS after (when `heals`)."""
++
++    def __init__(self, heals, **kw):
++        super().__init__(**kw)
++        self.heals, self.runs = heals, 0
++
++    def __call__(self, command, cwd, timeout):
++        if " run" in command:
++            self.runs += 1
++            self.calls.append(command)
++            return 1, f"crash number {self.runs}"
++        if "results" in command and not (self.heals and self.runs > 1):
++            return 0, ""
++        return super().__call__(command, cwd, timeout)
++
++
++def flaky(heals, max_children=4):
++    f = Flaky(heals)
++    f.shows, f.tests = fake_for(None).shows, fake_for(None).tests
++    cfg = {"mutation": {**CFG["mutation"], "max_children": max_children}}
++    return f, cfg
++
++
++def test_an_errored_mutmut_run_is_retried_with_half_the_workers_and_its_result_used(pkg):
++    fake, cfg = flaky(heals=True)
++    rep = gate_field(cfg, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
++    runs = [c for c in fake.calls if " run" in c]
++    assert runs == ["mutmut run --max-children 4", "mutmut run --max-children 2"]
++    assert rep.get("error") is None and rep["killed"] == 1 and rep["blocking"] is False
++    assert "failed" not in rep and mutation.ERRORED not in rep
++    assert rep["retried"]["workers"] == 2 and "crash number 1" in rep["retried"]["first_error"]
++    assert "retried once with 2 worker(s)" in rep["summary"]
++
++
++def test_a_mutmut_run_that_errors_twice_fails_with_both_errors(pkg):
++    fake, cfg = flaky(heals=False, max_children=1)
++    rep = gate_field(cfg, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
++    assert [c for c in fake.calls if " run" in c] == ["mutmut run --max-children 1"] * 2  # min 1
++    assert rep["failed"] is True and rep["blocking"] is True and mutation.ERRORED not in rep
++    assert "errored twice" in rep["error"]
++    assert "crash number 1" in rep["error"] and "crash number 2" in rep["error"]
++
++
++def test_without_max_children_the_retry_takes_half_the_cores(pkg, monkeypatch):
++    monkeypatch.setattr(mutation.os, "cpu_count", lambda: 8)
++    fake = Flaky(heals=False)
++    rep = gate_field(CFG, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
++    assert fake.calls[0] == "mutmut run" and rep["retried"]["workers"] == 4
++
++
++def test_a_mutmut_time_cap_with_results_is_not_retried(pkg):
++    fake = fake_for(pkg)
++    fake.run_code = 124
++    rep = gate_field(CFG, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=fake)
++    assert [c for c in fake.calls if c.endswith(" run")] == ["mutmut run"]
++    assert rep["incomplete"] is True and "retried" not in rep and "failed" not in rep
++
++
++def test_a_config_error_is_not_retried_and_does_not_fail(pkg):
++    calls = []
++    boom = lambda *a: calls.append(a) or (_ for _ in ()).throw(OSError("no mutmut"))  # noqa: E731
++    out = gate_field(CFG, pkg, CHANGED, IMPL, ["tests/*"], is_test_file, run=boom)
++    assert len(calls) == 1 and out["ran"] is False and "failed" not in out
++
++
++def js_sequence(*writes):
++    """Stryker that writes a report or not, run by run; records each run's concurrency."""
++    seen = []
++
++    def run(command, cwd, timeout):
++        seen.append(__import__("json").loads((Path(cwd) / "stryker.config.json").read_text()))
++        write, code = writes[len(seen) - 1]
++        if write:
++            out = Path(cwd) / "reports" / "mutation"
++            out.mkdir(parents=True, exist_ok=True)
++            (out / "mutation.json").write_text(__import__("json").dumps(STRYKER_REPORT))
++        return code, f"stryker output {len(seen)}"
++
++    return run, seen
++
++
++def js_field(tmp_path, fake):
++    return gate_field(
++        {"mutation": {**JS_CFG["mutation"]}}, tmp_path, JS_CHANGED, JS_IMPL, ["test/*"],
++        is_test_file, run=fake,
++    )  # fmt: skip
++
++
++def test_an_errored_stryker_run_is_retried_with_half_the_concurrency(tmp_path):
++    fake, seen = js_sequence((False, 1), (True, 0))
++    rep = js_field(tmp_path, fake)
++    assert [c["concurrency"] for c in seen] == [6, 3]
++    assert rep.get("error") is None and rep["killed"] == 1 and "failed" not in rep
++    assert rep["retried"] == {
++        "workers": 3,
++        "first_error": "stryker wrote no report (exit 1): stryker output 1",
++    }
++    assert "retried once with 3 worker(s)" in rep["summary"]
++    assert "stryker output 1" in rep[mutation.OUTPUT] and "stryker output 2" in rep[mutation.OUTPUT]
++
++
++def test_a_stryker_run_that_errors_twice_fails_with_both_tails(tmp_path):
++    fake, seen = js_sequence((False, 1), (False, 2))
++    rep = js_field(tmp_path, fake)
++    assert len(seen) == 2 and rep["failed"] is True and rep["blocking"] is True
++    assert rep["error"].startswith("stryker errored twice")
++    assert "(exit 1): stryker output 1" in rep["error"]
++    assert "(exit 2): stryker output 2" in rep["error"]
++
++
++def test_a_stryker_time_cap_keeps_its_report_only_incomplete_result(tmp_path):
++    fake, seen = js_sequence((False, 124))
++    rep = js_field(tmp_path, fake)
++    assert len(seen) == 1 and rep["incomplete"] is True and rep["blocking"] is False
++    assert "cap" in rep["error"] and "failed" not in rep and "retried" not in rep
++
++
++def test_a_mutation_run_that_errored_twice_fails_the_gates(calc_repo, monkeypatch):
++    r, base = calc_repo
++    head = commit(r, {"pkg/calc.py": CALC, "tests/test_calc.py": STRONG}, "head")
++    calls = []
++
++    def errors(*a, **k):
++        calls.append(k.get("workers"))
++        return {"ran": True, mutation.ERRORED: True, "error": f"mutmut crashed {len(calls)}"}
++
++    monkeypatch.setattr(mutation, "run_python", errors)
++    impl = {
++        "ac_tests": [{"ac": "AC1", "test_ids": ["tests/test_calc.py::test_inside"]}],
++        "extra_tests": [],
++    }
++    rep = _run_gates(gates_cfg(), r, base, head, impl, ["AC1"])
++    assert len(calls) == 2 and calls[0] is None and calls[1] >= 1
++    assert rep["mutation"]["failed"] is True and rep["passed"] is False
++    assert "mutmut crashed 1" in rep["mutation"]["error"]
++    assert "mutmut crashed 2" in rep["mutation"]["error"]
+-- 
+2.43.0
+
+
+From 98d8c277857cf026e2c5e5aeb68ddcd7e7557e2d Mon Sep 17 00:00:00 2001
+From: ref <ref@localhost>
+Date: Sat, 5 Dec 2026 11:45:58 +0000
+Subject: [PATCH 3/4] Review: a failed step is retried once
+
+---
+ src/harness/reviewer.py | 72 +++++++++++++++++++++++++++---
+ tests/test_d27.py       | 11 +++--
+ tests/test_reviewer.py  | 99 +++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 173 insertions(+), 9 deletions(-)
+
+diff --git a/src/harness/reviewer.py b/src/harness/reviewer.py
+index ae08527..0c47575 100644
+--- a/src/harness/reviewer.py
++++ b/src/harness/reviewer.py
+@@ -24,6 +24,7 @@ import tomllib
+ import xml.etree.ElementTree as ET
+ from collections.abc import Callable
+ from pathlib import Path
++from typing import TypeVar
+ 
+ from . import (
+     HarnessError,
+@@ -57,6 +58,7 @@ CODE_ROOT = (
+ Kanban = Callable[[list[str]], str]
+ Find = Callable[[str], str]
+ Claude = Callable[[str, dict, Path | None, list[str] | None], tuple[dict, float]]
++T = TypeVar("T")
+ 
+ 
+ class RunFileError(HarnessError):
+@@ -67,6 +69,24 @@ class BudgetError(HarnessError):
+     """The next paid call would push the card over its spending cap."""
+ 
+ 
++# A reviewer step that fails with one of these (the finder's process errored or timed out, a
++# model's output does not validate) is run once more at once (`Runner.retry_once`). A limit, the
++# budget and an untrusted input are not failures of the step and are never retried here. A
++# `claude -p` fault already has its own retry, the whole review after five minutes (D27), and the
++# second model its own re-ask and call limit (D27 part 2): those keep their policy.
++STEP_FAILURES = (HarnessError, OSError, ValueError, KeyError, subprocess.SubprocessError)
++NOT_RETRIED = (
++    claude_wait.ClaudeLimit,
++    claude_wait.ClaudeFault,
++    fallback.FallbackFault,
++    BudgetError,
++    RunFileError,
++    specs.SpecInputError,
++    copies.CopyError,
++    fixloop.StillBroken,
++)
++
++
+ # ---------- small helpers ----------
+ 
+ 
+@@ -755,6 +775,34 @@ class Runner:
+         self.repo, self.default_repo, self.kit = repo, repo, kit
+         self.code_root = code_root or CODE_ROOT  # schemas and overlays: never from the work folder
+         self.cost = 0.0
++        self.retries: list[dict] = []  # this review run's retried steps (`retry_once`)
++
++    def retry_once(self, step: str, call: Callable[..., T], *args) -> T:
++        """Run one reviewer step; when it fails, run it once more before the failure counts. One
++        retry per step per review run, never a loop: a second failure of the same step is final.
++        Each retry is recorded in `self.retries`, which the review report carries."""
++        try:
++            return call(*args)
++        except NOT_RETRIED:
++            raise
++        except STEP_FAILURES as exc:
++            if self.second_since is not None or any(r["step"] == step for r in self.retries):
++                raise
++            entry = {"step": step, "error": " ".join(str(exc).split())[:300]}
++            self.retries.append(entry)
++            print(f"reviewer step {step} failed, retrying once: {entry['error']}", file=sys.stderr)
++        try:
++            out = call(*args)
++        except Exception as again:
++            entry.update(outcome="failed", retry_error=" ".join(str(again).split())[:300])
++            raise
++        entry["outcome"] = "succeeded"
++        return out
++
++    def retry_note(self) -> str:
++        """For a block message: the steps that failed again after their retry."""
++        failed = [r for r in self.retries if r.get("outcome") == "failed"]
++        return "".join(f" (step {r['step']} failed twice; first: {r['error']})" for r in failed)
+ 
+     # --- claude steps ---
+     def _claude(
+@@ -877,7 +925,7 @@ class Runner:
+                     f"{prompt}\n\nYour previous reply was rejected: {error}. Reply with only the "
+                     "JSON object with the findings, no schema, no prose."
+                 )
+-            raw = self.find(ask)
++            raw = self.retry_once("find", self.find, ask)
+             (run_dir / f"find-raw-{tag}{n}.txt").write_text(raw)
+             error = "no JSON object in the reply"
+             for obj in parse_json_objects(raw):
+@@ -1039,6 +1087,7 @@ class Runner:
+         )
+ 
+     def review(self, key: str, run_dir: Path) -> dict:
++        self.retries = []
+         self.repo, self.head, base = read_run_files(
+             run_dir, key, self.kit, self.default_repo, tuple(repos.registry(self.base_cfg))
+         )
+@@ -1086,7 +1135,9 @@ class Runner:
+             merged += self.find_findings(prompt, find_schema, run_dir, tag)["findings"]
+         spec_dropped: list[dict] = []
+         if spec_on:
+-            spec_found, spec_dropped = self.spec_pass(ticket_text, spec_docs, plan)
++            spec_found, spec_dropped = self.retry_once(
++                "spec", self.spec_pass, ticket_text, spec_docs, plan
++            )
+             merged += spec_found
+         for n, f in enumerate(merged, 1):  # ids are per reply: renumber across the chunks
+             f["id"] = f"F{n}"
+@@ -1103,14 +1154,14 @@ class Runner:
+                 skipped.append(f["id"])
+                 continue
+             try:
+-                refutations[f["id"]] = self.refute(f, criteria)
++                refutations[f["id"]] = self.retry_once("refute", self.refute, f, criteria)
+             except BudgetError:
+                 skipped.append(f["id"])  # degrade: no more paid calls for this finding
+         for f in kept:
+             r = refutations.get(f["id"])
+             if r and risk.serious(f) and r["verdict"] != "refuted":
+                 try:
+-                    proofs[f["id"]] = self.prove(f)
++                    proofs[f["id"]] = self.retry_once("prove", self.prove, f)
+                 except BudgetError:
+                     proofs[f["id"]] = {"finding_id": f["id"], "proven": None, "note": "budget"}
+         kept_ok = [f for f in kept if f["id"] not in skipped]
+@@ -1140,6 +1191,7 @@ class Runner:
+                 "dropped": spec_dropped,
+             },
+             "cost_usd": round(self.cost, 4),
++            "retries": self.retries,
+         }
+         if self.second_since is not None:  # D27 part 2: said wherever the review is shown
+             report["reviewer"] = {
+@@ -1431,12 +1483,18 @@ class Runner:
+             if step is not None:
+                 return self._park(cid, key, step)
+             self._forget_wait(cid)
+-            self.kanban(["block", cid, "--kind", "transient", f"reviewer runner failed: {exc}"])
++            self.kanban(
++                ["block", cid, "--kind", "transient",
++                 f"reviewer runner failed: {exc}{self.retry_note()}"]
++            )  # fmt: skip
+             return f"failed {cid}"
+         except (HarnessError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+             stop.set()
+             self._forget_wait(cid)
+-            self.kanban(["block", cid, "--kind", "transient", f"reviewer runner failed: {exc}"])
++            self.kanban(
++                ["block", cid, "--kind", "transient",
++                 f"reviewer runner failed: {exc}{self.retry_note()}"]
++            )  # fmt: skip
+             return f"failed {cid}"
+         stop.set()
+         self._forget_wait(cid)
+@@ -1453,6 +1511,8 @@ class Runner:
+         ) + fallback.said(report)
+         if report["skipped_limit"]:
+             summary += f"; {len(report['skipped_limit'])} beyond the findings limit, not reviewed"
++        if report["retries"]:
++            summary += f"; retried once: {', '.join(r['step'] for r in report['retries'])}"
+         if "reviewer" in report:
+             self.events.append(f"{key}:{fallback.said(report)}")
+         if (
+diff --git a/tests/test_d27.py b/tests/test_d27.py
+index 59f97f8..4992ee6 100644
+--- a/tests/test_d27.py
++++ b/tests/test_d27.py
+@@ -439,9 +439,14 @@ def test_a_limit_between_two_faults_does_not_give_a_second_retry(world):
+     assert rig.run() == "failed t_9"
+ 
+ 
+-def test_an_error_that_is_not_claudes_blocks_at_once_as_before(world):
+-    rig = Rig(world, HarnessError("something else"))
+-    assert rig.run() == "failed t_9" and rig.waits() == {}
++def test_an_error_that_is_not_claudes_blocks_at_once_after_its_one_retry(world):
++    rig = Rig(world, HarnessError("something else"), HarnessError("again"))
++    assert rig.run() == "failed t_9" and rig.waits() == {} and rig.claude.calls == 2
++
++
++def test_an_error_that_is_not_claudes_and_clears_on_its_retry_goes_through(world):
++    rig = Rig(world, HarnessError("something else"))  # the step's own retry, without a wait
++    assert rig.run() == "completed t_9" and rig.waits() == {} and rig.claude.calls == 2
+ 
+ 
+ @pytest.mark.parametrize("status", ["blocked", "done", "archived"])
+diff --git a/tests/test_reviewer.py b/tests/test_reviewer.py
+index 828d824..aafb1ee 100644
+--- a/tests/test_reviewer.py
++++ b/tests/test_reviewer.py
+@@ -1091,3 +1091,102 @@ def test_a_medium_finding_beyond_the_limit_is_a_note(world):
+     report = json.loads((run / "review.json").read_text())
+     assert report["skipped_limit"] == ["F2"] and "F2" in report["decision"]["notes"]
+     assert "1 beyond the findings limit" in k.calls[-1][k.calls[-1].index("--summary") + 1]
++
++
++# ---- a failed reviewer step is retried once, at once ----
++
++
++def flaky_claude(*failures, **kw):
++    """fake_claude whose first calls fail as listed (an exception, or a reply that does not
++    validate), then answer; counts the calls per step."""
++    inner, queue, calls = fake_claude(**kw), list(failures), {"refute": 0, "prove": 0}
++
++    def call(prompt, schema, cwd, tools, **extra):
++        step = "refute" if "refutations" in schema["properties"] else "prove"
++        calls[step] += 1
++        if queue and queue[0][0] == step:
++            _, failure = queue.pop(0)
++            if isinstance(failure, BaseException):
++                raise failure
++            return failure, 0.01
++        return inner(prompt, schema, cwd, tools)
++
++    call.calls = calls
++    return call
++
++
++def test_a_refute_that_fails_once_is_retried_and_the_review_goes_on(world):
++    claude = flaky_claude(("refute", HarnessError("claude -p exited 1")))
++    r, k, run = runner(world, [FINDING], claude=claude)
++    assert r.run_once() == "blocked t_9"  # the proven finding blocks, as without the failure
++    assert claude.calls == {"refute": 2, "prove": 1}
++    report = json.loads((run / "review.json").read_text())
++    assert report["decision"]["blocking"] == ["F1"]
++    assert report["retries"] == [
++        {"step": "refute", "error": "claude -p exited 1", "outcome": "succeeded"}
++    ]
++    assert "retried once: refute" in k.calls[-1][-1]
++
++
++def test_a_reply_that_does_not_validate_is_retried_once(world):
++    claude = flaky_claude(("prove", {"finding_id": "F1"}))  # no test_id: not the proof schema
++    r, k, run = runner(world, [FINDING], claude=claude)
++    assert r.run_once() == "blocked t_9"
++    assert claude.calls == {"refute": 1, "prove": 2}
++    (retry,) = json.loads((run / "review.json").read_text())["retries"]
++    assert retry["step"] == "prove" and "missing" in retry["error"]
++
++
++def test_a_step_that_fails_twice_fails_the_stage_and_says_so(world):
++    claude = flaky_claude(("refute", HarnessError("first")), ("refute", HarnessError("second")))
++    r, k, run = runner(world, [FINDING], claude=claude)
++    assert r.run_once() == "failed t_9"
++    assert claude.calls == {"refute": 2, "prove": 0}  # one retry, no loop
++    assert k.calls[-1][:4] == ["block", "t_9", "--kind", "transient"]
++    assert "second" in k.calls[-1][-1] and "refute failed twice; first: first" in k.calls[-1][-1]
++
++
++def test_a_step_is_retried_once_per_review_run_not_once_per_call(world):
++    two = [FINDING, {**FINDING, "id": "F2", "line": 4}]
++    claude = flaky_claude(("refute", HarnessError("a")), ("refute", HarnessError("b")))
++    claude2 = flaky_claude(
++        ("refute", HarnessError("a")), ("refute", {"refutations": []}),
++        ("refute", HarnessError("c")),
++    )  # fmt: skip
++    r, k, _ = runner(world, two, claude=claude)
++    assert r.run_once() == "failed t_9" and claude.calls["refute"] == 2
++    kit, repo, run, cfg = world
++    (kit / "work" / "reviewer-attempts.json").unlink()  # a second card run, from the start
++    r2, k2, _ = runner(world, two, claude=claude2)
++    assert r2.run_once() == "failed t_9"
++    assert claude2.calls["refute"] == 3  # F1 twice (its retry), F2 once: the step had its retry
++
++
++def test_the_finders_process_failing_once_is_retried(world):
++    calls = []
++
++    def find(prompt):
++        calls.append(prompt)
++        if len(calls) == 1:
++            raise subprocess.TimeoutExpired("hermes", 900)
++        return json.dumps({"findings": []})
++
++    r, k, run = runner(world, [])
++    r.find = find
++    assert r.run_once() == "completed t_9" and len(calls) == 2
++    (retry,) = json.loads((run / "review.json").read_text())["retries"]
++    assert retry["step"] == "find" and retry["outcome"] == "succeeded"
++
++
++def test_a_limit_or_the_budget_is_not_retried(world):
++    from harness.claude_wait import ClaudeLimit
++
++    claude = flaky_claude(("refute", ClaudeLimit("usage limit")))
++    r, k, _ = runner(world, [FINDING], claude=claude)
++    r.run_once()
++    assert claude.calls["refute"] == 1 and r.retries == []
++    claude = flaky_claude(("refute", reviewer.BudgetError("over")))
++    r, _, _ = runner(world, [FINDING], claude=claude)
++    with pytest.raises(reviewer.BudgetError):
++        r.retry_once("refute", claude, "p", {"properties": {"refutations": {}}}, None, None)
++    assert claude.calls["refute"] == 1 and r.retries == []
+-- 
+2.43.0
+
+
+From 7fc1636a9d29fbd0f170f212a82a9960d049afd8 Mon Sep 17 00:00:00 2001
+From: ref <ref@localhost>
+Date: Sat, 5 Dec 2026 11:48:42 +0000
+Subject: [PATCH 4/4] Gates: the trusted-main copy is per repository
+
+---
+ src/harness/gates.py   | 19 +++++++++++----
+ src/harness/trusted.py | 16 +++++++------
+ tests/test_gates.py    | 52 ++++++++++++++++++++++++++++++++++++++++--
+ tests/test_loader.py   |  2 +-
+ tests/test_reviewer.py |  2 +-
+ 5 files changed, 76 insertions(+), 15 deletions(-)
+
+diff --git a/src/harness/gates.py b/src/harness/gates.py
+index 55f4ce6..25e484a 100644
+--- a/src/harness/gates.py
++++ b/src/harness/gates.py
+@@ -236,8 +236,19 @@ def check_lineage(repo: Path, base: str, head: str, head_name: str) -> None:
+             )
+ 
+ 
+-def check_trusted_main(cfg: dict, base: str) -> None:
+-    """Early check: `base` must be the trusted main the host recorded (fails closed when required).
++TRUSTED_MAIN_DIR = "trusted-main"  # <work_dir>/trusted-main/<repo name>.txt, one per repository
++
++
++def trusted_main_copy(work_dir: Path, repo_name: str) -> Path:
++    """Where the host writes its copy of `repo_name`'s trusted main, a hint for the gates."""
++    if not repo_name or repo_name in (".", "..") or "/" in repo_name:
++        raise HarnessError(f"no trusted-main copy for a repository named {repo_name!r}")
++    return work_dir / TRUSTED_MAIN_DIR / f"{repo_name}.txt"
++
++
++def check_trusted_main(cfg: dict, base: str, repo: Path) -> None:
++    """Early check: `base` must be the trusted main the host recorded for `repo` (fails closed
++    when required).
+ 
+     The container can write this copy, so the authoritative check is the host's `advance_main`.
+     """
+@@ -246,7 +257,7 @@ def check_trusted_main(cfg: dict, base: str) -> None:
+     work = cfg.get("project", {}).get("work_dir")
+     if not work:
+         raise HarnessError("require_trusted_main is set but project.work_dir is not")
+-    copy = Path(work) / "trusted-main.txt"
++    copy = trusted_main_copy(Path(work), repo.name)
+     if not copy.is_file():
+         raise HarnessError(f"{copy} is missing: cannot tell which main is trusted")
+     if copy.read_text().strip() != base:
+@@ -269,7 +280,7 @@ def run_gates(
+     base = _git(repo, "rev-parse", base).strip()
+     head = _git(repo, "rev-parse", head).strip()
+     check_lineage(repo, base, head, head_name)
+-    check_trusted_main(cfg, base)
++    check_trusted_main(cfg, base, repo)
+ 
+     changes = changed_files(repo, base, head)
+     test_globs = commands.get("test_globs", ["tests/*"])
+diff --git a/src/harness/trusted.py b/src/harness/trusted.py
+index 7ecfdef..95f22b9 100644
+--- a/src/harness/trusted.py
++++ b/src/harness/trusted.py
+@@ -13,10 +13,9 @@ import subprocess
+ from pathlib import Path
+ 
+ from . import HarnessError, keys
+-from .gates import GIT_SAFE
++from .gates import GIT_SAFE, trusted_main_copy
+ 
+ TRUSTED_ROOT = Path.home() / ".local" / "state" / "agent-harness" / "trusted"
+-COPY_NAME = "trusted-main.txt"  # a hint for the gates (the container can write it)
+ _BRANCH = keys.BRANCH_RE
+ 
+ 
+@@ -68,9 +67,12 @@ def has_commit(trusted: Path, sha: str) -> bool:
+     return _git(trusted, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
+ 
+ 
+-def write_copy(work_dir: Path, sha: str) -> None:
+-    work_dir.mkdir(parents=True, exist_ok=True)
+-    (work_dir / COPY_NAME).write_text(sha + "\n")
++def write_copy(work_dir: Path, repo_name: str, sha: str) -> None:
++    """The gates' hint of `repo_name`'s trusted main (the container can write it), one file per
++    repository: one repository's load or approval must not change what another one's gates read."""
++    copy = trusted_main_copy(work_dir, repo_name)
++    copy.parent.mkdir(parents=True, exist_ok=True)
++    copy.write_text(sha + "\n")
+ 
+ 
+ def sync_work_main(work_repo: Path, sha: str) -> None:
+@@ -101,7 +103,7 @@ def init_or_sync(work_repo: Path, work_dir: Path, root: Path | None = None) -> s
+                     f"({sha[:10]}). For a fresh run, delete {trusted} first."
+                 )
+             sync_work_main(work_repo, sha)
+-    write_copy(work_dir, sha)
++    write_copy(work_dir, work_repo.name, sha)
+     return sha
+ 
+ 
+@@ -122,4 +124,4 @@ def approve(work_repo: Path, work_dir: Path, key: str, base: str, root: Path | N
+         )
+     _git(trusted, "update-ref", "refs/heads/main", new, old)
+     sync_work_main(work_repo, new)
+-    write_copy(work_dir, new)
++    write_copy(work_dir, work_repo.name, new)
+diff --git a/tests/test_gates.py b/tests/test_gates.py
+index e44a436..2c7935b 100644
+--- a/tests/test_gates.py
++++ b/tests/test_gates.py
+@@ -367,16 +367,64 @@ def test_base_that_is_not_the_trusted_main_fails_closed(repo, cfg, tmp_path):
+     args = (cfg, r, base, "harness/PRC-5", impl(("AC1", ["tests/test_new.py::test_new"])))
+     with pytest.raises(HarnessError, match="is missing"):  # deleting the copy fails, not skips
+         run_gates(*args)
+-    (work / "trusted-main.txt").write_text("a" * 40 + "\n")
++    copy = work / "trusted-main" / f"{r.name}.txt"
++    copy.parent.mkdir()
++    copy.write_text("a" * 40 + "\n")
+     with pytest.raises(HarnessError, match="outside the reviewer runner"):
+         run_gates(*args)
+-    (work / "trusted-main.txt").write_text(base + "\n")
++    copy.write_text(base + "\n")
+     assert "passed" in run_gates(*args)
+     del cfg["project"]
+     with pytest.raises(HarnessError, match="work_dir"):
+         run_gates(*args)
+ 
+ 
++def two_repos_one_work_dir(tmp_path):
++    """recon-desk and fix-lens, loaded by the host into one work folder (as on the host)."""
++    from harness import trusted
++
++    work, root, out = tmp_path / "work", tmp_path / "trusted", {}
++    for name in ("recon-desk", "fix-lens"):
++        r = tmp_path / name
++        r.mkdir()
++        git(r, "init", "-q", "-b", "main")
++        out[name] = (r, commit(r, {f"{name}.txt": "1\n"}, "base"))
++        trusted.init_or_sync(r, work, root)
++    cfg = {"project": {"work_dir": str(work)}, "gates": {"require_trusted_main": True}}
++    return cfg, work, root, out
++
++
++def test_approving_one_repository_leaves_anothers_trusted_main_copy_alone(tmp_path):
++    from harness import trusted
++    from harness.gates import check_trusted_main
++
++    cfg, work, root, repos = two_repos_one_work_dir(tmp_path)
++    (rd, rd_base), (fl, fl_base) = repos["recon-desk"], repos["fix-lens"]
++    git(fl, "checkout", "-q", "-b", "harness/FXL-70")
++    fl_new = commit(fl, {"b.txt": "2\n"}, "FXL-70")
++    trusted.approve(fl, work, "FXL-70", fl_base, root)
++    trusted.init_or_sync(fl, work, root)  # and fix-lens loaded again
++    check_trusted_main(cfg, rd_base, rd)  # recon-desk's early check still reads its own main
++    check_trusted_main(cfg, fl_new, fl)
++    assert (work / "trusted-main" / "recon-desk.txt").read_text().strip() == rd_base
++    assert (work / "trusted-main" / "fix-lens.txt").read_text().strip() == fl_new
++
++
++def test_a_base_that_is_not_its_own_repositorys_trusted_main_still_fails(tmp_path):
++    from harness.gates import check_trusted_main
++
++    cfg, work, _, repos = two_repos_one_work_dir(tmp_path)
++    (rd, rd_base), (fl, fl_base) = repos["recon-desk"], repos["fix-lens"]
++    with pytest.raises(HarnessError, match="outside the reviewer runner"):
++        check_trusted_main(cfg, fl_base, rd)  # another repository's main is not this one's
++    with pytest.raises(HarnessError, match="outside the reviewer runner"):
++        check_trusted_main(cfg, "a" * 40, rd)
++    (work / "trusted-main" / "recon-desk.txt").unlink()
++    with pytest.raises(HarnessError, match="is missing"):  # still fails closed
++        check_trusted_main(cfg, rd_base, rd)
++    check_trusted_main(cfg, fl_base, fl)  # the other repository's copy is untouched
++
++
+ def test_sha_head_with_its_own_branch_name_is_accepted(repo, cfg):
+     """The host gatekeeper passes the validated sha as --head and the branch as --branch."""
+     r, base = repo
+diff --git a/tests/test_loader.py b/tests/test_loader.py
+index 2c49658..0e90890 100644
+--- a/tests/test_loader.py
++++ b/tests/test_loader.py
+@@ -166,7 +166,7 @@ def test_load_creates_the_trusted_repo_and_resets_the_work_repo(tmp_path):
+     kit, root = tmp_path / "kit", tmp_path / "trusted"
+     real_load(kit, root, repo)
+     assert g(root / "r.git", "rev-parse", "main") == base
+-    assert (kit / "work" / "trusted-main.txt").read_text().strip() == base
++    assert (kit / "work" / "trusted-main" / "r.txt").read_text().strip() == base
+     g(repo, "checkout", "-q", "--detach")
+     g(repo, "commit", "-q", "--allow-empty", "-m", "worker")  # a worker moves main: reset on load
+     g(repo, "branch", "-f", "main", "HEAD")
+diff --git a/tests/test_reviewer.py b/tests/test_reviewer.py
+index aafb1ee..3ba3c9a 100644
+--- a/tests/test_reviewer.py
++++ b/tests/test_reviewer.py
+@@ -434,7 +434,7 @@ def test_worker_commit_on_the_work_repos_main_changes_nothing_trusted(world):
+     branch = git(repo, "rev-parse", "harness/PRC-1")
+     assert git(tr, "rev-parse", "main") == branch  # the trusted main moved over the ticket only
+     assert git(repo, "rev-parse", "main") == branch  # and the work repo was reset to it
+-    assert (kit / "work" / "trusted-main.txt").read_text().strip() == branch
++    assert (kit / "work" / "trusted-main" / "repo.txt").read_text().strip() == branch
+ 
+ 
+ def test_stale_base_blocks_and_trusted_main_stays(world):
+-- 
+2.43.0
+

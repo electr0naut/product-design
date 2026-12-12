@@ -1,0 +1,588 @@
+From 87a1def7f48f7473ac0dd9a4f2244c9cf345e4f6 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 20:53:00 +0100
+Subject: [PATCH 1/2] FXL-46: Dispatch analysis through a reader registry
+
+---
+ src/analyse.js             |  67 ++----------
+ src/readers/fix.js         |  74 +++++++++++++
+ src/readers/index.js       |  20 ++++
+ test/analyse.test.js       |  51 +++++++++
+ test/readers.test.js       | 210 +++++++++++++++++++++++++++++++++++++
+ test/static-checks.test.js |  30 ++++++
+ 6 files changed, 391 insertions(+), 61 deletions(-)
+ create mode 100644 src/readers/fix.js
+ create mode 100644 src/readers/index.js
+ create mode 100644 test/readers.test.js
+
+diff --git a/src/analyse.js b/src/analyse.js
+index 73e2480..d9ff079 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -1,65 +1,10 @@
+-import { checkLimits } from './limits.js';
+-import { splitMessages, checkMessage } from './framing.js';
+-import { decode } from './decode.js';
+-import { readGroups } from './groups.js';
+-import { validate } from './validate.js';
+-import { buildTimeline } from './timeline.js';
+-import { sessions } from './sessions.js';
+-import { facts } from './facts.js';
++import { READERS, readerFor } from './readers/index.js';
+ 
+-function readerMetadata() {
+-  return {
+-    reader: { id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.' },
+-    has: { sequence: true, sessions: true, findings: true, groups: true },
+-    filters: [
+-      { key: 'account', label: 'Account' },
+-      { key: 'senderCompId', label: 'SenderCompID' },
+-      { key: 'senderSubId', label: 'SenderSubID' },
+-      { key: 'targetCompId', label: 'TargetCompID' },
+-      { key: 'targetSubId', label: 'TargetSubID' },
+-    ],
+-  };
++export function analyse(text, options = {}, readerId) {
++  return readerFor(text, readerId).read(text, options);
+ }
+ 
+-export function analyse(text, chosen) {
+-  const limit = checkLimits(text);
+-  const metadata = readerMetadata();
+-  if (!limit.ok) {
+-    return { ok: false, limit, messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...metadata };
+-  }
+-  const messages = [];
+-  const errors = [];
+-  for (const candidate of splitMessages(text)) {
+-    const error = checkMessage(candidate, text);
+-    if (error) errors.push(error);
+-    else messages.push(candidate);
+-  }
+-  const decoded = messages.map(message => ({
+-    ...decode(message, text), findings: validate(message), groups: readGroups(message).rows,
+-  }));
+-  return reanalyse({ ok: true, limit, messages, errors, decoded, ...metadata }, chosen);
+-}
+-
+-const sessionCounts = {
+-  SequenceGap: 'gaps', SequenceTooLow: 'tooLow', ResendRequest: 'resends',
+-  SessionReject: 'rejects', BusinessReject: 'rejects',
+-};
+-
+-export function reanalyse(result, chosen) {
+-  if (!result.ok) return result;
+-  const composition = sessions(result.messages, chosen);
+-  const { events, repeatsByNumber } = buildTimeline(result.messages, composition);
+-  const decoded = result.decoded.map(message => {
+-    const record = {
+-      ...message, ...composition.of.get(message.number), repeats: repeatsByNumber.get(message.number) ?? null,
+-    };
+-    return { ...record, ...facts(record) };
+-  });
+-  const byId = new Map(composition.sessions.map(session => [session.id, session]));
+-  for (const event of events) {
+-    if (event.repeats === null && Object.hasOwn(sessionCounts, event.name)) {
+-      byId.get(event.session)[sessionCounts[event.name]] += 1;
+-    }
+-  }
+-  return { ...result, decoded, timeline: events, pairs: composition.pairs, sessions: composition.sessions };
++export function reanalyse(result, options = {}) {
++  const reader = READERS.find(reader => reader.id === result.reader.id);
++  return reader?.reread ? reader.reread(result, options) : result;
+ }
+diff --git a/src/readers/fix.js b/src/readers/fix.js
+new file mode 100644
+index 0000000..3f5130a
+--- /dev/null
++++ b/src/readers/fix.js
+@@ -0,0 +1,74 @@
++import { checkLimits } from '../limits.js';
++import { splitMessages, checkMessage } from '../framing.js';
++import { decode } from '../decode.js';
++import { readGroups } from '../groups.js';
++import { validate } from '../validate.js';
++import { buildTimeline } from '../timeline.js';
++import { sessions } from '../sessions.js';
++import { facts } from '../facts.js';
++
++const reader = { id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.' };
++
++function readerMetadata() {
++  return {
++    reader: { ...reader, noun: [...reader.noun] },
++    has: { sequence: true, sessions: true, findings: true, groups: true },
++    filters: [
++      { key: 'account', label: 'Account' },
++      { key: 'senderCompId', label: 'SenderCompID' },
++      { key: 'senderSubId', label: 'SenderSubID' },
++      { key: 'targetCompId', label: 'TargetCompID' },
++      { key: 'targetSubId', label: 'TargetSubID' },
++    ],
++  };
++}
++
++function read(text, chosen) {
++  const limit = checkLimits(text);
++  const metadata = readerMetadata();
++  if (!limit.ok) {
++    return { ok: false, limit, messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...metadata };
++  }
++  const messages = [];
++  const errors = [];
++  for (const candidate of splitMessages(text)) {
++    const error = checkMessage(candidate, text);
++    if (error) errors.push(error);
++    else messages.push(candidate);
++  }
++  const decoded = messages.map(message => ({
++    ...decode(message, text), findings: validate(message), groups: readGroups(message).rows,
++  }));
++  return reread({ ok: true, limit, messages, errors, decoded, ...metadata }, chosen);
++}
++
++const sessionCounts = {
++  SequenceGap: 'gaps', SequenceTooLow: 'tooLow', ResendRequest: 'resends',
++  SessionReject: 'rejects', BusinessReject: 'rejects',
++};
++
++function reread(result, chosen) {
++  if (!result.ok) return result;
++  const composition = sessions(result.messages, chosen);
++  const { events, repeatsByNumber } = buildTimeline(result.messages, composition);
++  const decoded = result.decoded.map(message => {
++    const record = {
++      ...message, ...composition.of.get(message.number), repeats: repeatsByNumber.get(message.number) ?? null,
++    };
++    return { ...record, ...facts(record) };
++  });
++  const byId = new Map(composition.sessions.map(session => [session.id, session]));
++  for (const event of events) {
++    if (event.repeats === null && Object.hasOwn(sessionCounts, event.name)) {
++      byId.get(event.session)[sessionCounts[event.name]] += 1;
++    }
++  }
++  return { ...result, decoded, timeline: events, pairs: composition.pairs, sessions: composition.sessions };
++}
++
++function detect(text) {
++  const prefix = text.slice(0, 4096);
++  return /8=FIX[^\r\n]*?(?:\x01|\||\^A|<SOH>)9=/.test(prefix) ? 1 : 0;
++}
++
++export const fixReader = { ...reader, detect, read, reread };
+diff --git a/src/readers/index.js b/src/readers/index.js
+new file mode 100644
+index 0000000..a012b24
+--- /dev/null
++++ b/src/readers/index.js
+@@ -0,0 +1,20 @@
++import { fixReader } from './fix.js';
++
++export const READERS = [fixReader];
++
++export function readerFor(text, id) {
++  if (id !== undefined) {
++    const named = READERS.find(reader => reader.id === id);
++    if (named) return named;
++  }
++  let best = fixReader;
++  let highest = 0;
++  for (const reader of READERS) {
++    const score = reader.detect(text);
++    if (score > highest) {
++      highest = score;
++      best = reader;
++    }
++  }
++  return best;
++}
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index 2cbc68c..2241cc0 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -468,3 +468,54 @@ test('test_analyse_decoded_records_match_direct_facts', async () => {
+   const { facts } = await import('../src/facts.js');
+   for (const record of decoded) expect(recordFacts(record)).toEqual(facts(record));
+ });
++
++test('test_analyse_fix_dispatch_matches_direct_reader', async () => {
++  const { fixReader } = await import('../src/readers/fix.js');
++  const text = valid(1) + heartbeat(2);
++  const direct = fixReader.read(text, {});
++  expect(direct.decoded).toHaveLength(2);
++  expect(direct.errors).toEqual([]);
++  expect(analyse(text)).toEqual(direct);
++  expect(analyse(text, {}, 'fix')).toEqual(direct);
++});
++
++test('test_analyse_unrecognised_text_returns_empty_fix_reading', async () => {
++  const { fixReader } = await import('../src/readers/fix.js');
++  const text = 'symbol,qty\nABC,4';
++  const result = analyse(text);
++  expect(result).toEqual({
++    ok: true, limit: { ok: true, bytes: text.length, messages: 0, warning: null },
++    messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...fixReaderMetadata,
++  });
++  expect(result).toEqual(fixReader.read(text, {}));
++});
++
++test('test_analyse_late_fix_is_decoded_by_fallback', async () => {
++  const { fixReader } = await import('../src/readers/fix.js');
++  const prefix = 'log prefix\n'.repeat(400);
++  const text = prefix + frame('0', 1, 'A', 'B', [[112, 'Late heartbeat']]);
++  expect(fixReader.detect(text)).toBe(0);
++  const result = analyse(text);
++  expect(result.messages).toHaveLength(1);
++  expect(result.messages[0].start).toBe(prefix.length);
++  expect(result.errors).toEqual([]);
++  expect(result.limit.bytes).toBe(text.length);
++  expect(result.decoded).toHaveLength(1);
++  expect(result.decoded[0].fields).toContainEqual(expect.objectContaining({ tag: 112, value: 'Late heartbeat' }));
++});
++
++test('test_reanalyse_fix_dispatch_matches_fresh_analysis_with_options', async () => {
++  const { fixReader } = await import('../src/readers/fix.js');
++  const text = [frame('A', 1, 'A', 'B', [[50, 'X']]), frame('A', 1, 'A', 'B', [[50, 'Y']]),
++    frame('0', 2, 'A', 'B', [[50, 'X']]), frame('0', 2, 'A', 'B', [[50, 'Y'], [43, 'Y']]),
++  ].join('');
++  const initial = analyse(text);
++  const snapshot = structuredClone(initial);
++  const options = { [initial.pairs[0].key]: 'comp' };
++  expect(repeatLinks(initial)).toEqual([null, null, null, null]);
++  const updated = reanalyse(initial, options);
++  expect(updated).toEqual(fixReader.reread(initial, options));
++  expect(updated).toEqual(analyse(text, options));
++  expect(repeatLinks(updated)).toEqual([null, null, null, 3]);
++  expect(initial).toEqual(snapshot);
++});
+diff --git a/test/readers.test.js b/test/readers.test.js
+new file mode 100644
+index 0000000..768af93
+--- /dev/null
++++ b/test/readers.test.js
+@@ -0,0 +1,210 @@
++// @vitest-environment jsdom
++import { test, expect, vi } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { JSDOM } from 'jsdom';
++import { analyse, reanalyse } from '../src/analyse.js';
++import { render } from '../src/render.js';
++import { buildMessage } from './helpers/fix.js';
++
++const registry = () => import('../src/readers/index.js');
++const fix = () => import('../src/readers/fix.js');
++const heartbeat = delim => buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1], [49, 'A'], [56, 'B']], { delim });
++const exportText = 'venue,activity\nXPAR,Working order\nXLON,Partial fill';
++const exportMetadata = { id: 'venue-export', name: 'Venue export', noun: ['row', 'rows'], empty: 'No export rows.' };
++
++function exportReader() {
++  const order = {
++    kind: 'new', report: false, counts: true, client: 'Desk', executor: 'Exchange',
++    clOrdId: 'Client-1', orderId: 'Venue-1', origClOrdId: null, symbol: 'ABC', side: 'buy',
++    orderQty: '20', price: '10.50', cumQty: null, avgPx: null, execId: null, execRefId: null,
++    lastQty: null, lastPx: null, leavesQty: null, account: null,
++    shown: { side: 'Buyer', type: 'At limit', status: null },
++  };
++  return {
++    ...exportMetadata,
++    detect: text => text.slice(0, 4096).startsWith('venue,activity\n') ? 0.5 : 0,
++    read(text) {
++      const decoded = text.split('\n').slice(1).map((row, index) => {
++        const [venue, label] = row.split(',');
++        return {
++          number: index + 1, label, supported: true, repeats: null,
++          head: { from: 'Desk', to: 'Exchange', seq: null, time: null },
++          fields: [{ name: 'External ID', value: order.clOrdId, link: true }, { name: 'Venue', value: venue }],
++          filterValues: { venue },
++          order: index === 0 ? order : { ...order, kind: 'fill', report: true, execId: 'E1',
++            lastQty: '4', lastPx: '10.5', cumQty: '4', avgPx: '10.50', shown: { status: 'Part done' } },
++        };
++      });
++      return {
++        ok: true, decoded, errors: [], messages: [], timeline: [], sessions: [], pairs: [],
++        reader: exportMetadata, has: { sequence: false, sessions: false, findings: false, groups: false },
++        filters: [{ key: 'venue', label: 'Trading venue' }],
++      };
++    },
++  };
++}
++
++async function withReaders(readers, use) {
++  const { READERS, readerFor } = await registry();
++  const original = READERS.slice();
++  READERS.push(...readers);
++  try {
++    await use(readerFor);
++  } finally {
++    READERS.splice(0, READERS.length, ...original);
++  }
++}
++
++test('test_readers_fix_entry_exposes_reader_contract', async () => {
++  const { READERS } = await registry();
++  const { fixReader } = await fix();
++  expect(Array.isArray(READERS)).toBe(true);
++  expect(READERS).toContain(fixReader);
++  expect(fixReader).toMatchObject({
++    id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.',
++    detect: expect.any(Function), read: expect.any(Function),
++  });
++});
++
++test('test_fix_detect_delimiters_and_log_prefix_score_one', async () => {
++  const { fixReader } = await fix();
++  for (const delim of ['\x01', '|', '^A', '<SOH>']) expect(fixReader.detect(heartbeat(delim)), delim).toBe(1);
++  expect(fixReader.detect(`2026-11-29 12:00:00 INFO received ${heartbeat('|')}`)).toBe(1);
++});
++
++test('test_fix_detect_non_fix_and_split_signatures_score_zero', async () => {
++  const { fixReader } = await fix();
++  for (const text of ['', 'ticker,qty\nABC,10', '8=FIX is how a message starts',
++    '8=FIX.4.4\r|9=12', '8=FIX.4.4\n|9=12']) expect(fixReader.detect(text), text).toBe(0);
++});
++
++test('test_fix_detect_signature_requires_complete_prefix_match', async () => {
++  const { fixReader } = await fix();
++  const message = heartbeat('|');
++  const signatureLength = message.indexOf('|9=') + '|9='.length;
++  const pad = 'x'.repeat(4096 - signatureLength);
++  expect(fixReader.detect(pad + message)).toBe(1);
++  expect(fixReader.detect('x' + pad + message)).toBe(0);
++  expect(fixReader.detect('x'.repeat(4096) + message)).toBe(0);
++});
++
++test('test_analyse_registered_reader_handles_its_text_until_removed', async () => {
++  const reader = exportReader();
++  await withReaders([reader], () => {
++    expect(reader.detect(exportText)).toBe(0.5);
++    expect(analyse(exportText)).toEqual(reader.read(exportText));
++    expect(analyse(heartbeat('|'))).toMatchObject({ reader: { id: 'fix' }, decoded: [{ number: 1 }], errors: [] });
++  });
++  expect(analyse(exportText)).toMatchObject({ reader: { id: 'fix' }, decoded: [], errors: [] });
++});
++
++test('test_reader_for_positive_scores_prefers_highest_then_first', async () => {
++  const early = { ...exportReader(), id: 'early', detect: () => 0.5 };
++  const late = { ...exportReader(), id: 'late', detect: () => 0.75 };
++  await withReaders([early, late], readerFor => {
++    expect(readerFor('neutral text')).toBe(late);
++    late.detect = () => 0.5;
++    expect(readerFor('neutral text')).toBe(early);
++  });
++});
++
++test('test_analyse_explicit_reader_overrides_detection_and_receives_options', async () => {
++  const reader = exportReader();
++  const text = `Log prefix ${heartbeat('|')}`;
++  const options = { mode: 'original' };
++  expect(reader.detect(text)).toBe(0);
++  reader.detect = vi.fn(reader.detect);
++  reader.read = (input, chosen) => ({ reader: exportMetadata, input, chosen });
++  await withReaders([reader], () => {
++    const result = analyse(text, options, reader.id);
++    expect(result).toMatchObject({ reader: exportMetadata, input: text });
++    expect(result.chosen).toBe(options);
++    expect(reader.detect).not.toHaveBeenCalled();
++  });
++});
++
++test('test_analyse_unknown_reader_id_uses_autodetection', async () => {
++  await withReaders([exportReader()], () => {
++    expect(analyse(exportText, {}, 'absent').reader).toEqual(exportMetadata);
++    expect(analyse(heartbeat('|'), {}, 'absent')).toMatchObject({ reader: { id: 'fix' }, decoded: [{ number: 1 }] });
++    expect(analyse('unrecognised', {}, 'absent')).toMatchObject({ reader: { id: 'fix' }, decoded: [] });
++  });
++});
++
++test('test_reanalyse_reader_without_reread_preserves_identity', async () => {
++  await withReaders([exportReader()], () => {
++    const result = analyse(exportText);
++    expect(result.reader).toEqual(exportMetadata);
++    expect(reanalyse(result, { venue: 'XLON' })).toBe(result);
++  });
++});
++
++function loadPage() {
++  const { window } = new JSDOM(readFileSync('index.html', 'utf8'));
++  document.body.replaceChildren(...window.document.body.childNodes);
++  window.close();
++}
++
++const get = selector => document.querySelector(selector);
++const texts = selector => Array.from(document.querySelectorAll(selector), node => node.textContent);
++const cardLabels = () => texts('#decode article.card h3');
++const tradeRows = () => Array.from(document.querySelectorAll('#summary .trade-table tbody tr'),
++  row => Array.from(row.cells, cell => cell.textContent));
++const filterLabels = () => texts('#summary label.filter > :first-child');
++const filterSelect = () => get('#summary label.filter select');
++const filled = [['ABC', '1', '4', '10.5', '0', '0', '–', '+4']];
++const unfilled = [['ABC', '1', '0', '–', '0', '0', '–', '0']];
++
++function expectExportPage() {
++  expect(get('.stats .reader')?.textContent).toBe('Venue export');
++  expect(cardLabels()).toEqual(['Working order', 'Partial fill']);
++  expect(texts('#decode article.card:first-of-type .fields tbody tr:first-child td')).toEqual(['', 'External ID', 'Client-1', '']);
++  expect(filterLabels()).toEqual(['Trading venue']);
++  expect(Array.from(filterSelect().options, option => option.textContent)).toEqual(['All', 'XLON', 'XPAR']);
++  expect(tradeRows()).toEqual(filled);
++}
++
++function expectOrderStory() {
++  expect(get('#summary .order-story strong')?.textContent).toBe('Client-1 · Venue-1');
++  expect(get('#summary .order-terms')?.textContent).toBe('Buyer 20 ABC @ 10.50 At limit');
++  expect(get('#summary .order-state')?.textContent).toBe('Part done · 4 filled @ 10.50');
++}
++
++test('test_render_export_reading_draws_projection_and_trading_summary', async () => {
++  loadPage();
++  await withReaders([exportReader()], () => {
++    const result = analyse(exportText);
++    render(result, { orderId: 'Client-1' });
++    expectExportPage();
++    expectOrderStory();
++    render(result, { filters: { venue: 'XPAR' } });
++    expect(cardLabels()).toEqual(['Working order']);
++    expect(tradeRows()).toEqual(unfilled);
++  });
++});
++
++test('test_main_export_then_fix_paste_switches_reader_and_cards', async () => {
++  loadPage();
++  await withReaders([exportReader()], async () => {
++    await import('../src/main.js');
++    const paste = text => {
++      get('#paste').value = text;
++      get('#decode-button').click();
++    };
++    paste(exportText);
++    expectExportPage();
++    get('#decode article.card button.order-link').click();
++    expectOrderStory();
++    const select = filterSelect();
++    select.selectedIndex = 2;
++    select.dispatchEvent(new Event('change'));
++    expect(cardLabels()).toEqual(['Working order']);
++    expect(tradeRows()).toEqual(unfilled);
++
++    paste(heartbeat('|'));
++    expect(get('.stats .reader')?.textContent).toBe('FIX log');
++    expect(cardLabels()).toEqual(['Heartbeat']);
++    expect(filterLabels()).not.toContain('Trading venue');
++    expect(get('#summary .order-story')).toBeNull();
++  });
++});
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index f77f0b0..d85325b 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -201,3 +201,33 @@ test('test_static_checks_reader_consumers_have_no_tag_lookup_or_outside_imports'
+     for (const lookup of tagLookups) expect(source, name).not.toMatch(lookup);
+   }
+ });
++
++function moduleSpecifiers(path) {
++  const source = readFileSync(path, 'utf8');
++  expect(source, path).not.toMatch(/\bimport\s*(?:\/\*[^]*?\*\/\s*)?\(/);
++  return [...source.matchAll(/^\s*(?:import\s*(?:[^;'"()]*?\bfrom\s*)?|export\s+[^;'"()]*?\bfrom\s*)['"]([^'"]+)['"]/gm)]
++    .map(match => match[1]);
++}
++
++test('test_static_checks_dispatch_imports_only_reader_registry_and_fix', () => {
++  expect(moduleSpecifiers('src/analyse.js')).toEqual(['./readers/index.js']);
++  expect(moduleSpecifiers('src/readers/index.js')).toEqual(['./fix.js']);
++});
++
++test('test_static_checks_fix_modules_do_not_import_reader_core_or_page', () => {
++  const fixModules = ['framing', 'decode', 'dictionary', 'dictionary/fix42', 'dictionary/fix44',
++    'groups', 'validate', 'sessions', 'timeline', 'facts', 'execution', 'limits'];
++  const allowed = fixModules.map(name => new URL(`../src/${name}.js`, import.meta.url).href);
++  for (const file of [...fixModules.map(name => `src/${name}.js`), 'src/readers/fix.js']) {
++    for (const specifier of moduleSpecifiers(file)) {
++      expect(specifier, file).toMatch(/^\.{1,2}\//);
++      expect(allowed, file).toContain(new URL(specifier, new URL(`../${file}`, import.meta.url)).href);
++    }
++  }
++});
++
++test('test_static_checks_source_discovery_includes_readers', () => {
++  const files = sources('src');
++  expect(files).toEqual(expect.arrayContaining(['src/readers/fix.js', 'src/readers/index.js']));
++  for (const file of files) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
++});
+-- 
+2.43.0
+
+
+From 820386eaa1468de5964ea81458498173cc9845ea Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 21:01:40 +0100
+Subject: [PATCH 2/2] FXL-46 Detect FIX starts at the reader window boundary
+
+---
+ src/readers/fix.js   | 19 +++++++++++++++++--
+ test/readers.test.js | 17 ++++++++++-------
+ 2 files changed, 27 insertions(+), 9 deletions(-)
+
+diff --git a/src/readers/fix.js b/src/readers/fix.js
+index 3f5130a..169b185 100644
+--- a/src/readers/fix.js
++++ b/src/readers/fix.js
+@@ -67,8 +67,23 @@ function reread(result, chosen) {
+ }
+ 
+ function detect(text) {
+-  const prefix = text.slice(0, 4096);
+-  return /8=FIX[^\r\n]*?(?:\x01|\||\^A|<SOH>)9=/.test(prefix) ? 1 : 0;
++  const marker = '8=FIX';
++  const startLimit = 4096;
++  // Include enough lookahead to recognise a marker starting at the last eligible offset.
++  const prefix = text.slice(0, startLimit + marker.length - 1);
++  const headerEnd = /(?:\x01|\||\^A|<SOH>)9=|[\r\n]/g;
++  let from = 0;
++  while (from < startLimit) {
++    const start = prefix.indexOf(marker, from);
++    if (start === -1) return 0;
++    headerEnd.lastIndex = start + marker.length;
++    const match = headerEnd.exec(text);
++    if (!match) return 0;
++    if (match[0] !== '\r' && match[0] !== '\n') return 1;
++    // No matching delimiter on this line; resume the search on the next one.
++    from = headerEnd.lastIndex;
++  }
++  return 0;
+ }
+ 
+ export const fixReader = { ...reader, detect, read, reread };
+diff --git a/test/readers.test.js b/test/readers.test.js
+index 768af93..5866f63 100644
+--- a/test/readers.test.js
++++ b/test/readers.test.js
+@@ -78,14 +78,17 @@ test('test_fix_detect_non_fix_and_split_signatures_score_zero', async () => {
+     '8=FIX.4.4\r|9=12', '8=FIX.4.4\n|9=12']) expect(fixReader.detect(text), text).toBe(0);
+ });
+ 
+-test('test_fix_detect_signature_requires_complete_prefix_match', async () => {
++test('test_fix_detect_uses_message_start_at_prefix_boundary', async () => {
+   const { fixReader } = await fix();
+-  const message = heartbeat('|');
+-  const signatureLength = message.indexOf('|9=') + '|9='.length;
+-  const pad = 'x'.repeat(4096 - signatureLength);
+-  expect(fixReader.detect(pad + message)).toBe(1);
+-  expect(fixReader.detect('x' + pad + message)).toBe(0);
+-  expect(fixReader.detect('x'.repeat(4096) + message)).toBe(0);
++  for (const delim of ['\x01', '|', '^A', '<SOH>']) {
++    const message = heartbeat(delim);
++    for (const start of [4090, 4095]) {
++      expect(fixReader.detect('x'.repeat(start) + message), `${delim} at ${start}`).toBe(1);
++    }
++    expect(fixReader.detect('x'.repeat(4096) + message), `${delim} at 4096`).toBe(0);
++  }
++  expect(fixReader.detect('x'.repeat(4095) + '8=FIX.4.4\n|9=12')).toBe(0);
++  expect(fixReader.detect('8=FIX without a header\n' + 'x'.repeat(4096) + heartbeat('|'))).toBe(0);
+ });
+ 
+ test('test_analyse_registered_reader_handles_its_text_until_removed', async () => {
+-- 
+2.43.0
+

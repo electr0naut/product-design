@@ -1,0 +1,431 @@
+From 334dbc9e8ba1094195a50eac1b8123e0411d0bef Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 02:11:38 +0100
+Subject: [PATCH] FXL-29 Validate framed FIX messages against their definitions
+
+---
+ src/analyse.js        |   4 +-
+ src/decode.js         |  11 +++-
+ src/validate.js       | 100 +++++++++++++++++++++++++++-
+ test/analyse.test.js  |  60 +++++++++++++++++
+ test/decode.test.js   |  16 +++++
+ test/validate.test.js | 148 ++++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 335 insertions(+), 4 deletions(-)
+
+diff --git a/src/analyse.js b/src/analyse.js
+index 735cf10..ae1d386 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -1,6 +1,7 @@
+ import { checkLimits } from './limits.js';
+ import { splitMessages, checkMessage } from './framing.js';
+ import { decode } from './decode.js';
++import { validate } from './validate.js';
+ import { timeline } from './timeline.js';
+ 
+ export function analyse(text) {
+@@ -13,5 +14,6 @@ export function analyse(text) {
+     if (error) errors.push(error);
+     else messages.push(candidate);
+   }
+-  return { ok: true, limit, messages, errors, decoded: messages.map(message => decode(message, text)), timeline: timeline(messages) };
++  const decoded = messages.map(message => ({ ...decode(message, text), findings: validate(message) }));
++  return { ok: true, limit, messages, errors, decoded, timeline: timeline(messages) };
+ }
+diff --git a/src/decode.js b/src/decode.js
+index 4d57d19..44fe6f1 100644
+--- a/src/decode.js
++++ b/src/decode.js
+@@ -1,4 +1,11 @@
+-import { lookup, enumName } from './dictionary.js';
++import { baseType, lookup, enumName } from './dictionary.js';
++
++function decodeMeaning(beginString, tag, value) {
++  const meaning = part => enumName(beginString, tag, part) ?? 'unknown value';
++  return baseType(beginString, tag) === 'MultipleValueString'
++    ? value.split(' ').map(meaning).join(', ')
++    : meaning(value);
++}
+ 
+ /** Enrich a splitMessages candidate without changing its field order or raw values. */
+ export function decode(message, text) {
+@@ -10,7 +17,7 @@ export function decode(message, text) {
+       tag,
+       name: definition?.name ?? `Unknown tag ${tag}`,
+       value,
+-      enumName: definition?.enumValues ? (enumName(beginString, tag, value) ?? 'unknown value') : null,
++      enumName: definition?.enumValues ? decodeMeaning(beginString, tag, value) : null,
+       known: definition !== null,
+     };
+   });
+diff --git a/src/validate.js b/src/validate.js
+index a3af59f..aa32df6 100644
+--- a/src/validate.js
++++ b/src/validate.js
+@@ -1,4 +1,15 @@
+-import { baseType, lookup } from './dictionary.js';
++import { baseType, groupDef, lookup, messageDef } from './dictionary.js';
++import fix42Data from './dictionary/fix42.js';
++import fix44Data from './dictionary/fix44.js';
++
++const versions = new Map([
++  ['FIX.4.2', validationVersion(fix42Data)],
++  ['FIX.4.4', validationVersion(fix44Data)],
++]);
++
++function validationVersion({ header, trailer }) {
++  return { envelopeRequired: [...header.required, ...trailer.required], definitions: new Map() };
++}
+ 
+ const decimal = /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
+ 
+@@ -67,3 +78,90 @@ export function checkValue(beginString, tag, value) {
+   if (enumValues) return Object.hasOwn(enumValues, value) ? null : 'not_in_code_set';
+   return hasForm(kind, value) ? null : 'bad_format';
+ }
++
++function groupMembers(beginString, groups) {
++  const members = new Set();
++  const visited = new Set();
++  function visit(children) {
++    for (const id of Object.values(children)) {
++      if (visited.has(id)) continue;
++      visited.add(id);
++      const group = groupDef(beginString, id);
++      for (const tag of group.fields) members.add(tag);
++      visit(group.groups);
++    }
++  }
++  visit(groups);
++  return members;
++}
++
++function definitionFor(beginString, msgType, definitions) {
++  const cached = definitions.get(msgType);
++  if (cached) return cached;
++  const def = messageDef(beginString, msgType);
++  if (!def) return null;
++  const definition = {
++    name: def.name,
++    required: def.required,
++    allowed: new Set(def.fields),
++    members: groupMembers(beginString, def.groups),
++  };
++  // Cache only defined message types, not arbitrary values from the log.
++  definitions.set(msgType, definition);
++  return definition;
++}
++
++function fieldLabel(beginString, tag) {
++  const field = lookup(beginString, tag);
++  return field ? `${field.name} (${tag})` : `Unknown tag ${tag}`;
++}
++
++function valueText(beginString, tag, rule) {
++  const label = fieldLabel(beginString, tag);
++  switch (rule) {
++    case 'empty_value': return `${label} has no value`;
++    case 'not_in_code_set': return `${label} has a value that is not in its code set`;
++    case 'bad_format': return `${label} does not have the form of ${baseType(beginString, tag)}`;
++  }
++}
++
++function isUserDefined(tag) {
++  return (tag >= 5000 && tag <= 9999) || tag > 20000;
++}
++
++/** Report dictionary findings without changing the message or its framing validity. */
++export function validate({ fields }) {
++  const beginString = fields.find(field => field.tag === 8)?.value;
++  const version = versions.get(beginString);
++  if (!version) return [];
++
++  const msgType = fields.find(field => field.tag === 35)?.value;
++  const def = definitionFor(beginString, msgType, version.definitions);
++  const name = def?.name ?? `MsgType ${msgType}`;
++  const present = new Set(fields.map(field => field.tag));
++  const findings = [];
++  for (const tag of def?.required ?? version.envelopeRequired) {
++    if (!present.has(tag)) {
++      findings.push({ rule: 'required_missing', tag, index: null,
++        text: `${fieldLabel(beginString, tag)} is required in ${name} and is missing` });
++    }
++  }
++
++  const seen = new Set();
++  for (const [index, { tag, value }] of fields.entries()) {
++    if (def && !isUserDefined(tag) && !def.members.has(tag)) {
++      if (!def.allowed.has(tag)) {
++        findings.push({ rule: 'not_in_message', tag, index,
++          text: `${fieldLabel(beginString, tag)} is not defined for ${name} in ${beginString}` });
++      } else if (seen.has(tag)) {
++        findings.push({ rule: 'duplicate_tag', tag, index,
++          text: `${fieldLabel(beginString, tag)} appears more than once` });
++      } else {
++        seen.add(tag);
++      }
++    }
++    const rule = checkValue(beginString, tag, value);
++    if (rule !== null) findings.push({ rule, tag, index, text: valueText(beginString, tag, rule) });
++  }
++  return findings;
++}
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index 2525870..a3f10dd 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -1,3 +1,6 @@
++import { orderGroups } from '../src/orders.js';
++import { tradeSummary } from '../src/summary.js';
++import { validate } from '../src/validate.js';
+ import { test, expect } from 'vitest';
+ import { analyse } from '../src/analyse.js';
+ import { checkLimits } from '../src/limits.js';
+@@ -49,3 +52,60 @@ test('test_analyse_over_candidate_limit_returns_empty_results', () => {
+   });
+   expect(checkLimits(atLimit).ok).toBe(true);
+ });
++
++const sendingTime = '20260101-12:00:00';
++const frame = (type, seq, sender, target, fields, version = 'FIX.4.4') =>
++  buildMessage([[8, version], [35, type], [34, seq], [49, sender], [56, target], ...fields]);
++
++test('test_analyse_framed_valid_messages_include_findings', () => {
++  const result = analyse(frame('0', 1, 'A', 'B', [[52, sendingTime]]) + heartbeat(2));
++  expect(result.errors).toEqual([]);
++  expect(result.decoded.map(msg => msg.number)).toEqual([1, 2]);
++  const findings = result.decoded.map(msg => msg.findings);
++  expect(findings[0]).toEqual([]);
++  expect(findings[1]).not.toHaveLength(0);
++  expect(findings).toEqual(result.messages.map(validate));
++});
++
++test('test_analyse_unsupported_fix_version_has_no_findings', () => {
++  const result = analyse(frame('0', 1, 'A', 'B', [[112, '']], 'FIX.4.1'));
++  expect(result.errors).toEqual([]);
++  expect(result.decoded).toHaveLength(1);
++  expect(result.decoded[0]).toMatchObject({ beginString: 'FIX.4.1', supported: false, findings: [] });
++  expect(validate(result.messages[0])).toEqual([]);
++});
++
++test('test_analyse_mixed_log_findings_do_not_change_other_results', () => {
++  const log = [
++    frame('0', 1, 'A', 'B', [[52, sendingTime]]),
++    frame('D', 2, 'A', 'B', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, 2], [40, '2'], [44, 10]]),
++    frame('8', 1, 'B', 'A', [[11, 'C1'], [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '2'], [55, 'ACME'],
++      [54, '1'], [32, 2], [31, 10]]),
++    heartbeat(3).replace('35=0', '35=1'),
++  ].join('');
++  const result = analyse(log);
++  // These results were captured before findings were added.
++  expect(result.messages).toHaveLength(3);
++  expect(result.errors).toEqual([
++    { number: 4, position: 271, rule: 'checksum', text: 'Message 4: CheckSum mismatch at position 271' },
++  ]);
++  const detail = { origClOrdId: null, execRefId: null, detail: null };
++  expect(result.timeline).toEqual([
++    { ...detail, number: 1, sendingTime, sender: 'A', target: 'B', seqNum: '1',
++      clOrdId: null, orderId: null, kind: 'session', name: 'Heartbeat' },
++    { ...detail, number: 2, sendingTime: null, sender: 'A', target: 'B', seqNum: '2',
++      clOrdId: 'C1', orderId: null, kind: 'order', name: 'NewOrder' },
++    { ...detail, number: 3, sendingTime: null, sender: 'B', target: 'A', seqNum: '1',
++      clOrdId: 'C1', orderId: 'O1', kind: 'order', name: 'Fill' },
++  ]);
++  expect(orderGroups(result.decoded)).toEqual([{ clOrdIds: ['C1'], orderIds: ['O1'], numbers: [2, 3] }]);
++  expect(tradeSummary(result.decoded)).toEqual({
++    rows: [{
++      symbol: 'ACME', buy: { orders: 1, orderedQty: 2, fills: 1, filledQty: 2, notional: 20, pricedQty: 2 },
++      sell: { orders: 0, orderedQty: 0, fills: 0, filledQty: 0, notional: 0, pricedQty: 0 },
++    }], unmatched: 0,
++  });
++  expect(result.decoded.map(msg => msg.number)).toEqual([1, 2, 3]);
++  expect(result.decoded.map(msg => msg.findings?.length === 0)).toEqual([true, false, false]);
++  for (const msg of result.decoded.slice(1)) expect(msg.findings.length).toBeGreaterThan(0);
++});
+diff --git a/test/decode.test.js b/test/decode.test.js
+index 12de893..d8c25ac 100644
+--- a/test/decode.test.js
++++ b/test/decode.test.js
+@@ -99,3 +99,19 @@ test('test_decode_hundred_mixed_messages_under_five_seconds', () => {
+   expect(decoded.every(result => result.supported && result.fields.length === 5)).toBe(true);
+   expect(elapsed).toBeLessThan(5000);
+ });
++
++test('test_decode_multiple_value_string_joins_enum_meanings', () => {
++  for (const version of ['FIX.4.2', 'FIX.4.4']) {
++    const { message, text } = candidate([
++      [8, version], [35, 'D'], [18, '1 6'], [18, '1 ZZ'], [18, '1'], [18, '1  6'], [40, '1 2'],
++    ]);
++    const { fields } = decode(message, text);
++    expect(fields.filter(field => field.tag === 18).map(field => [field.value, field.enumName])).toEqual([
++      ['1 6', 'NotHeld, ParticipateDoNotInitiate'],
++      ['1 ZZ', 'NotHeld, unknown value'],
++      ['1', 'NotHeld'],
++      ['1  6', 'NotHeld, unknown value, ParticipateDoNotInitiate'],
++    ]);
++    expect(fields.find(field => field.tag === 40).enumName).toBe('unknown value');
++  }
++});
+diff --git a/test/validate.test.js b/test/validate.test.js
+index c676075..ddac870 100644
+--- a/test/validate.test.js
++++ b/test/validate.test.js
+@@ -1,3 +1,6 @@
++import { validate } from '../src/validate.js';
++import { checkMessage, splitMessages } from '../src/framing.js';
++import { buildMessage } from './helpers/fix.js';
+ import { test, expect } from 'vitest';
+ import { checkValue, isDecimal } from '../src/validate.js';
+ 
+@@ -130,3 +133,148 @@ test('test_checkValue_unknown_dictionary_entries_accept_nonempty_text', () => {
+   expectValues(fix42, 20, ['ZZ'], 'not_in_code_set');
+   expectValues(fix44, 58, arbitrary, null);
+ });
++
++const sendingTime = '20260101-12:00:00';
++
++function framed(type, body = [], { version = fix44, time = sendingTime } = {}) {
++  const wire = buildMessage([
++    [8, version], [35, type], [49, 'A'], [56, 'B'], [34, 1],
++    ...(time === null ? [] : [[52, time]]), ...body,
++  ]);
++  const [message] = splitMessages(wire);
++  expect(checkMessage(message, wire)).toBeNull();
++  return message;
++}
++
++const orderFields = [[11, 'C1'], [54, '1'], [60, sendingTime]];
++const finding = (rule, tag, index, text) => ({ rule, tag, index, text });
++
++test('test_validate_heartbeat_requires_sending_time', () => {
++  expect(typeof validate).toBe('function');
++  expect(validate(framed('0'))).toEqual([]);
++  expect(validate(framed('0', [], { time: null }))).toEqual([
++    finding('required_missing', 52, null, 'SendingTime (52) is required in Heartbeat and is missing'),
++  ]);
++});
++
++test('test_validate_new_order_single_symbol_requirement_depends_on_version', () => {
++  expect(typeof validate).toBe('function');
++  expect(validate(framed('D', [...orderFields, [40, '2']]))).toEqual([]);
++  const order42 = framed('D', [...orderFields, [21, '1'], [40, '2']], { version: fix42 });
++  expect(validate(order42)).toEqual([
++    finding('required_missing', 55, null, 'Symbol (55) is required in NewOrderSingle and is missing'),
++  ]);
++});
++
++test('test_validate_present_empty_fields_are_not_missing', () => {
++  expect(typeof validate).toBe('function');
++  expect(validate(framed('0', [[112, '']]))).toEqual([
++    finding('empty_value', 112, 7, 'TestReqID (112) has no value'),
++  ]);
++  expect(validate(framed('0', [], { time: '' }))).toEqual([
++    finding('empty_value', 52, 6, 'SendingTime (52) has no value'),
++  ]);
++});
++
++test('test_validate_new_order_single_reports_value_and_duplicate_findings_in_field_order', () => {
++  expect(typeof validate).toBe('function');
++  expect(validate(framed('D', [...orderFields, [38, '1e3'], [40, 'Z'], [40, '2']]))).toEqual([
++    finding('bad_format', 38, 10, 'OrderQty (38) does not have the form of Qty'),
++    finding('not_in_code_set', 40, 11, 'OrdType (40) has a value that is not in its code set'),
++    finding('duplicate_tag', 40, 12, 'OrdType (40) appears more than once'),
++  ]);
++});
++
++test('test_validate_missing_and_same_field_findings_follow_rule_order', () => {
++  expect(typeof validate).toBe('function');
++  const order = framed('D', [...orderFields.slice(1), [40, '2'], [40, 'Z'], [40, 'Z']], { time: null });
++  expect(validate(order)).toEqual([
++    finding('required_missing', 52, null, 'SendingTime (52) is required in NewOrderSingle and is missing'),
++    finding('required_missing', 11, null, 'ClOrdID (11) is required in NewOrderSingle and is missing'),
++    finding('duplicate_tag', 40, 9, 'OrdType (40) appears more than once'),
++    finding('not_in_code_set', 40, 9, 'OrdType (40) has a value that is not in its code set'),
++    finding('duplicate_tag', 40, 10, 'OrdType (40) appears more than once'),
++    finding('not_in_code_set', 40, 10, 'OrdType (40) has a value that is not in its code set'),
++  ]);
++});
++
++test('test_validate_heartbeat_reports_disallowed_and_unknown_tags', () => {
++  expect(typeof validate).toBe('function');
++  const disallowed = [
++    finding('not_in_message', 55, 7, 'Symbol (55) is not defined for Heartbeat in FIX.4.4'),
++    finding('not_in_message', 4999, 8, 'Unknown tag 4999 is not defined for Heartbeat in FIX.4.4'),
++  ];
++  expect(validate(framed('0', [[55, 'ACME'], [4999, 'extension']]))).toEqual(disallowed);
++  expect(validate(framed('0', [[55, 'ACME'], [4999, '']]))).toEqual([
++    ...disallowed, finding('empty_value', 4999, 8, 'Unknown tag 4999 has no value'),
++  ]);
++});
++
++test('test_validate_user_defined_tags_skip_membership_and_duplicate_checks', () => {
++  expect(typeof validate).toBe('function');
++  expect(validate(framed('0', [
++    [5000, 'a'], [5000, 'b'], [9999, 'a'], [9999, ''], [20001, 'a'], [20001, 'b'],
++    [4999, 'a'], [10000, 'a'], [20000, 'a'],
++  ]))).toEqual([
++    finding('empty_value', 9999, 10, 'Unknown tag 9999 has no value'),
++    finding('not_in_message', 4999, 13, 'Unknown tag 4999 is not defined for Heartbeat in FIX.4.4'),
++    finding('not_in_message', 10000, 14, 'Unknown tag 10000 is not defined for Heartbeat in FIX.4.4'),
++    finding('not_in_message', 20000, 15, 'Unknown tag 20000 is not defined for Heartbeat in FIX.4.4'),
++  ]);
++});
++
++test('test_validate_execution_report_exempts_repeating_group_members_at_all_depths', () => {
++  expect(typeof validate).toBe('function');
++  const report = (subId, extra = []) => framed('8', [
++    [627, 2], [628, 'H1'], [629, sendingTime], [630, 1], [628, 'H2'], [629, sendingTime], [630, 2],
++    [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '2'], [54, '1'], [151, 0], [14, 2], [6, 10],
++    [453, 2], [448, 'P1'], [447, 'D'], [452, 1], [802, 1], [523, 'desk1'], [803, 1],
++    [448, 'P2'], [447, 'D'], [452, 1], [802, 1], [523, subId], [803, 1], ...extra,
++  ]);
++  expect(validate(report('desk2'))).toEqual([]);
++  expect(validate(report('', [[269, '0']]))).toEqual([
++    finding('empty_value', 523, 33, 'PartySubID (523) has no value'),
++    finding('not_in_message', 269, 35, 'MDEntryType (269) is not defined for ExecutionReport in FIX.4.4'),
++  ]);
++});
++
++test('test_validate_unknown_msgtype_checks_only_envelope_required_tags_and_values', () => {
++  expect(typeof validate).toBe('function');
++  const message = framed('ZZ', [[35, '0'], [55, 'ACME'], [55, 'BETA']], { time: null });
++  const missingTime = finding('required_missing', 52, null, 'SendingTime (52) is required in MsgType ZZ and is missing');
++  const unknownType = finding('not_in_code_set', 35, 2, 'MsgType (35) has a value that is not in its code set');
++  expect(validate(message)).toEqual([missingTime, unknownType]);
++  expect(validate({ ...message, fields: message.fields.slice(0, -1) })).toEqual([
++    missingTime, finding('required_missing', 10, null, 'CheckSum (10) is required in MsgType ZZ and is missing'),
++    unknownType,
++  ]);
++});
++
++test('test_validate_mixed_ten_thousand_messages_finishes_under_half_second', () => {
++  expect(typeof validate).toBe('function');
++  const frame = (type, seq, sender, target, body = []) =>
++    buildMessage([[8, fix44], [35, type], [34, seq], [49, sender], [56, target], ...body]);
++  // Match the order/fill and two-direction heartbeat corpus in performance.test.js.
++  const frames = [];
++  for (let i = 0; i < 2_500; i++) {
++    const seq = 2 * i + 1;
++    const clientId = `C${i}`;
++    const symbol = i % 2 === 0 ? 'ALPHA' : 'BETA';
++    frames.push(
++      frame('D', seq, 'CLIENT', 'VENUE', [[11, clientId], [55, symbol], [54, '1'], [38, 2], [40, '2'], [44, 10]]),
++      frame('8', seq, 'VENUE', 'CLIENT', [[11, clientId], [37, `O${i}`], [17, `E${i}`], [150, 'F'],
++        [39, '2'], [55, symbol], [54, '1'], [32, 2], [31, 10]]),
++      frame('0', seq + 1, 'CLIENT', 'VENUE'),
++      frame('0', seq + 1, 'VENUE', 'CLIENT'),
++    );
++  }
++  const log = frames.join('');
++  const messages = splitMessages(log);
++  expect(messages).toHaveLength(10_000);
++  expect(messages.every(message => checkMessage(message, log) === null)).toBe(true);
++  const start = performance.now();
++  const findings = messages.map(validate);
++  const elapsed = performance.now() - start;
++  expect(findings.every(list => list.some(f => f.rule === 'required_missing' && f.tag === 52))).toBe(true);
++  expect(elapsed).toBeLessThan(500);
++});
+-- 
+2.43.0
+

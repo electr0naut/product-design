@@ -1,0 +1,499 @@
+From b5dc14e36d167cf315c8bd3a1481db7e457d9fb4 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 14:25:05 +0100
+Subject: [PATCH] FXL-38 Infer FIX sessions and expose analysis membership
+
+---
+ src/analyse.js        |  16 +++-
+ src/sessions.js       | 120 +++++++++++++++++++++++++
+ test/analyse.test.js  |  59 ++++++++++--
+ test/framing.test.js  |   2 +-
+ test/sessions.test.js | 203 ++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 390 insertions(+), 10 deletions(-)
+ create mode 100644 src/sessions.js
+ create mode 100644 test/sessions.test.js
+
+diff --git a/src/analyse.js b/src/analyse.js
+index c72d413..df8224c 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -4,10 +4,13 @@ import { decode } from './decode.js';
+ import { readGroups } from './groups.js';
+ import { validate } from './validate.js';
+ import { timeline } from './timeline.js';
++import { sessions } from './sessions.js';
+ 
+-export function analyse(text) {
++export function analyse(text, chosen) {
+   const limit = checkLimits(text);
+-  if (!limit.ok) return { ok: false, limit, messages: [], errors: [], decoded: [], timeline: [] };
++  if (!limit.ok) {
++    return { ok: false, limit, messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [] };
++  }
+   const messages = [];
+   const errors = [];
+   for (const candidate of splitMessages(text)) {
+@@ -18,5 +21,12 @@ export function analyse(text) {
+   const decoded = messages.map(message => ({
+     ...decode(message, text), findings: validate(message), groups: readGroups(message).rows,
+   }));
+-  return { ok: true, limit, messages, errors, decoded, timeline: timeline(messages) };
++  return reanalyse({ ok: true, limit, messages, errors, decoded, timeline: timeline(messages) }, chosen);
++}
++
++export function reanalyse(result, chosen) {
++  if (!result.ok) return result;
++  const composition = sessions(result.messages, chosen);
++  const decoded = result.decoded.map(message => ({ ...message, ...composition.of.get(message.number) }));
++  return { ...result, decoded, pairs: composition.pairs, sessions: composition.sessions };
+ }
+diff --git a/src/sessions.js b/src/sessions.js
+new file mode 100644
+index 0000000..1b84173
+--- /dev/null
++++ b/src/sessions.js
+@@ -0,0 +1,120 @@
++const sessionTags = new Set([8, 49, 50, 142, 56, 57, 143, 34, 35, 43, 52]);
++
++function readMessage({ number, fields }) {
++  const values = new Map();
++  for (const { tag, value } of fields) {
++    if (sessionTags.has(tag) && !values.has(tag)) values.set(tag, value);
++  }
++  const value = tag => values.get(tag) ?? '';
++  const end = (comp, sub, loc) => ({ compId: value(comp), subId: value(sub), locationId: value(loc) });
++  const sender = end(49, 50, 142);
++  const target = end(56, 57, 143);
++  const senderKey = JSON.stringify(Object.values(sender));
++  const targetKey = JSON.stringify(Object.values(target));
++  const beginString = value(8);
++  const compIds = [sender.compId, target.compId];
++  return {
++    number, sender, target, senderKey, beginString, compIds,
++    pairKey: JSON.stringify([beginString, ...[...compIds].sort()]),
++    fullKey: JSON.stringify([senderKey, targetKey].sort()),
++    seq: value(34), logon: value(35) === 'A', possDup: value(43) === 'Y', time: value(52),
++  };
++}
++
++// Update the predecessor only for eligible messages, including those that break the stream.
++function advance(streams, key, seq) {
++  const expected = streams.get(key);
++  streams.set(key, seq + 1n);
++  return expected !== undefined && expected !== seq ? 1 : 0;
++}
++
++function sequenceBreaks(messages) {
++  const compStreams = new Map();
++  const subStreams = new Map();
++  const breaks = { comp: 0, sub: 0 };
++  for (const { seq, possDup, sender, senderKey, fullKey } of messages) {
++    if (possDup || seq === '' || /\D/.test(seq)) continue;
++    const number = BigInt(seq);
++    breaks.comp += advance(compStreams, sender.compId, number);
++    breaks.sub += advance(subStreams, JSON.stringify([fullKey, senderKey]), number);
++  }
++  return breaks;
++}
++
++const times = count => `${count} ${count === 1 ? 'time' : 'times'}`;
++
++function resolveRule(messages, chosen) {
++  if (chosen === 'comp' || chosen === 'sub') {
++    const text = chosen === 'sub' ? 'You chose to separate this pair by SubID and LocationID.'
++      : 'You chose to read this pair as one session.';
++    return { rule: chosen, basis: 'chosen', breaks: null, text };
++  }
++  if (messages.every(message => message.fullKey === messages[0].fullKey)) {
++    return { rule: 'comp', basis: 'single', breaks: null, text: '' };
++  }
++  const logons = messages.filter(message => message.logon);
++  if (logons.length > 0) {
++    const split = logons.some(message => message.fullKey !== logons[0].fullKey);
++    const text = split ? 'Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.'
++      : 'The Logons of this pair carry the same SubIDs and LocationIDs, so it is one session.';
++    return { rule: split ? 'sub' : 'comp', basis: 'logons', breaks: null, text };
++  }
++  const breaks = sequenceBreaks(messages);
++  const split = breaks.sub < breaks.comp;
++  const text = `No Logon for this pair. Read as one session its sequence numbers break ${times(breaks.comp)};`
++    + ` read by SubID and LocationID, ${times(breaks.sub)}.`
++    + (split ? ' So each is its own session.' : ' So it is one session.');
++  return { rule: split ? 'sub' : 'comp', basis: 'sequence', breaks, text };
++}
++
++const compEnd = ({ compId }) => ({ compId, subId: '', locationId: '' });
++
++function createSession(id, { pairKey, beginString, sender, target }, split) {
++  return {
++    id, pair: pairKey, beginString, a: split ? sender : compEnd(sender), b: split ? target : compEnd(target),
++    count: { ab: 0, ba: 0 }, first: null, last: null, gaps: 0, tooLow: 0, resends: 0,
++    rejects: 0, restarts: 0, late: 0, cleanEnd: false, heartbeat: null,
++  };
++}
++
++export function sessions(messages, chosen = {}) {
++  const log = messages.map(readMessage);
++  const byPair = new Map();
++  for (const message of log) {
++    if (!byPair.has(message.pairKey)) byPair.set(message.pairKey, []);
++    byPair.get(message.pairKey).push(message);
++  }
++  const pairs = [];
++  const rules = new Map();
++  for (const [key, group] of byPair) {
++    const { beginString, compIds } = group[0];
++    const decision = resolveRule(group, chosen[key]);
++    pairs.push({ key, beginString, compIds, ...decision });
++    rules.set(key, decision.rule);
++  }
++
++  // Keep numbering independent of pair traversal: sessions can interleave across pairs.
++  const found = [];
++  const bySession = new Map();
++  const of = new Map();
++  for (const message of log) {
++    const { pairKey, fullKey, sender, senderKey, number, time } = message;
++    const split = rules.get(pairKey) === 'sub';
++    const key = split ? JSON.stringify([pairKey, fullKey]) : pairKey;
++    if (!bySession.has(key)) {
++      const session = createSession(found.length + 1, message, split);
++      found.push(session);
++      bySession.set(key, { session, firstSenderKey: senderKey });
++    }
++    const { session, firstSenderKey } = bySession.get(key);
++    const sameEnd = split ? senderKey === firstSenderKey : sender.compId === session.a.compId;
++    const direction = sameEnd ? 'ab' : 'ba';
++    session.count[direction] += 1;
++    if (time !== '') {
++      session.first ??= time;
++      session.last = time;
++    }
++    of.set(number, { session: session.id, direction });
++  }
++  return { pairs, sessions: found, of };
++}
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index d656bb6..de2f314 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -2,7 +2,7 @@ import { orderGroups } from '../src/orders.js';
+ import { tradeSummary } from '../src/summary.js';
+ import { validate } from '../src/validate.js';
+ import { test, expect } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/analyse.js';
+ import { decode } from '../src/decode.js';
+ import { readGroups } from '../src/groups.js';
+ import { checkLimits } from '../src/limits.js';
+@@ -11,12 +11,18 @@ import { buildMessage } from './helpers/fix.js';
+ const valid = seq => buildMessage([[8, 'FIX.4.4'], [35, 'A'], [34, seq], [49, 'A'], [56, 'B']]);
+ 
+ test('test_analyse_result_has_exact_public_keys', () => {
+-  expect(Object.keys(analyse(valid(1))).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'timeline']);
++  const result = analyse(valid(1) + valid(2).replace('35=A', '35=Z') + frame('A', 1, 'B', 'A', []));
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'pairs', 'sessions', 'timeline']);
++  expect(result.errors).toMatchObject([{ number: 2, rule: 'checksum' }]);
++  expect(result.pairs).toHaveLength(1);
++  expect(result.sessions).toHaveLength(1);
++  expect(result.decoded.map(({ number, session, direction }) => [number, session, direction]))
++    .toEqual([[1, 1, 'ab'], [3, 1, 'ba']]);
+ });
+ 
+ test('test_analyse_over_limit_returns_warning_without_decoding', () => {
+   const text = valid(1) + 'x'.repeat(10_485_761);
+-  expect(analyse(text)).toEqual({ ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [] });
++  expect(analyse(text)).toEqual({ ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [] });
+ });
+ 
+ test('test_analyse_malformed_between_valid_messages_skips_decode_and_event', () => {
+@@ -50,7 +56,7 @@ test('test_analyse_over_candidate_limit_returns_empty_results', () => {
+   const text = atLimit + heartbeat(10_001);
+   expect(Buffer.byteLength(text)).toBeLessThan(1_048_576);
+   expect(analyse(text)).toEqual({
+-    ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [],
++    ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [],
+   });
+   expect(checkLimits(atLimit).ok).toBe(true);
+ });
+@@ -174,8 +180,10 @@ test('test_analyse_mixed_group_layouts_exposes_rows_aligned_to_decoded_fields',
+   expect(errors).toEqual([]);
+   expect(decoded).toHaveLength(3);
+   for (const [index, msg] of decoded.entries()) {
+-    expect(Object.keys(msg).sort()).toEqual(['beginString', 'fields', 'findings', 'groups', 'label', 'number', 'supported']);
+-    const { findings, groups, ...plain } = msg;
++    expect(Object.keys(msg).sort()).toEqual([
++      'beginString', 'direction', 'fields', 'findings', 'groups', 'label', 'number', 'session', 'supported',
++    ]);
++    const { findings, groups, session, direction, ...plain } = msg;
+     expect(plain).toEqual(decode(messages[index], text));
+     expect(groups).toHaveLength(msg.fields.length);
+     expect(groups).toEqual(readGroups(messages[index]).rows);
+@@ -184,3 +192,42 @@ test('test_analyse_mixed_group_layouts_exposes_rows_aligned_to_decoded_fields',
+     expect(groups).toEqual(expected);
+   }
+ });
++
++
++test('test_analyse_no_accepted_messages_has_empty_sessions', () => {
++  const result = analyse(valid(1).replace('35=A', '35=Z'));
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'pairs', 'sessions', 'timeline']);
++  expect(result).toMatchObject({ ok: true, decoded: [], messages: [], pairs: [], sessions: [] });
++  expect(result.errors).toMatchObject([{ number: 1, rule: 'checksum' }]);
++});
++
++test('test_reanalyse_changed_choice_matches_fresh_analysis', () => {
++  const text = [
++    frame('A', 1, 'A', 'B', [[50, 'X']]),
++    frame('A', 1, 'A', 'B', [[50, 'Y']]),
++    frame('A', 1, 'C', 'D', []),
++    valid(2).replace('35=A', '35=Z'),
++    frame('A', 1, 'B', 'A', [[57, 'X']]),
++    frame('A', 1, 'B', 'A', [[57, 'Y']]),
++  ].join('');
++  const result = analyse(text);
++  const snapshot = structuredClone(result);
++  const choice = { [JSON.stringify(['FIX.4.4', 'A', 'B'])]: 'comp' };
++  const updated = reanalyse(result, choice);
++  const assignments = analysis => analysis.decoded.map(({ number, session, direction }) => [number, session, direction]);
++  expect(assignments(result)).toEqual([[1, 1, 'ab'], [2, 2, 'ab'], [3, 3, 'ab'], [5, 1, 'ba'], [6, 2, 'ba']]);
++  expect(assignments(updated)).toEqual([[1, 1, 'ab'], [2, 1, 'ab'], [3, 2, 'ab'], [5, 1, 'ba'], [6, 1, 'ba']]);
++  expect(updated).toEqual(analyse(text, choice));
++  expect(updated.errors).toBe(result.errors);
++  expect(updated.messages).toBe(result.messages);
++  expect(result).toEqual(snapshot);
++  expect(reanalyse(updated, {})).toEqual(result);
++});
++
++test('test_reanalyse_failed_analysis_returns_same_result', () => {
++  const result = analyse(heartbeatLog(10_001));
++  const snapshot = structuredClone(result);
++  expect(result.ok).toBe(false);
++  expect(reanalyse(result, { '["FIX.4.4","A","B"]': 'sub' })).toBe(result);
++  expect(result).toEqual(snapshot);
++});
+diff --git a/test/framing.test.js b/test/framing.test.js
+index 883c841..186ba38 100644
+--- a/test/framing.test.js
++++ b/test/framing.test.js
+@@ -464,7 +464,7 @@ test('test_analyse_single_byte_reference_preserves_text_and_contract', () => {
+   expect(checkMessage(candidate, latin1Reference)).toBeNull();
+ 
+   const result = analyse(latin1Reference);
+-  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'timeline']);
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'pairs', 'sessions', 'timeline']);
+   expect(result.ok).toBe(true);
+   expect(result.messages).toEqual(candidates);
+   expect(result.errors).toEqual([]);
+diff --git a/test/sessions.test.js b/test/sessions.test.js
+new file mode 100644
+index 0000000..b6abbb9
+--- /dev/null
++++ b/test/sessions.test.js
+@@ -0,0 +1,203 @@
++import { expect, test } from 'vitest';
++import { sessions } from '../src/sessions.js';
++
++const key = (version = 'FIX.4.4', a = 'A', b = 'B') => JSON.stringify([version, a, b]);
++const end = (compId, subId = '', locationId = '') => ({ compId, subId, locationId });
++const fields = entries => entries.map(([tag, value]) => ({ tag, value }));
++function message(number, { version = 'FIX.4.4', a = end('A'), b = end('B'),
++  seq = '', type = '0', dup = '', time = '' } = {}) {
++  return { number, fields: fields([
++    [8, version], [49, a.compId], [50, a.subId], [142, a.locationId],
++    [56, b.compId], [57, b.subId], [143, b.locationId], [34, seq], [35, type], [43, dup], [52, time],
++  ].filter(([, value]) => value !== null)) };
++}
++const desk = (number, subId, seq, reverse = false, options = {}) => message(number, {
++  a: reverse ? end('B') : end('A', subId), b: reverse ? end('A', subId) : end('B'), seq, ...options,
++});
++const numbered = (...entries) => entries.map(([subId, seq], i) => desk(i + 1, subId, String(seq)));
++const memberships = result => [...result.of.values()].map(({ session, direction }) => [session, direction]);
++const rules = result => result.pairs.map(({ rule, basis, breaks }) => [rule, basis, breaks]);
++
++test('test_sessions_reverse_messages_share_one_pair_and_session', () => {
++  const result = sessions([desk(1, ''), desk(2, '', '', true), desk(3, '')]);
++  expect(result.pairs).toEqual([{ key: key(), beginString: 'FIX.4.4', compIds: ['A', 'B'],
++    rule: 'comp', basis: 'single', breaks: null, text: '' }]);
++  expect(result.sessions).toHaveLength(1);
++  expect(result.sessions[0]).toMatchObject({ id: 1, a: end('A'), b: end('B'), count: { ab: 2, ba: 1 } });
++  expect(memberships(result)).toEqual([[1, 'ab'], [1, 'ba'], [1, 'ab']]);
++});
++
++test('test_sessions_interleaved_versions_keep_first_appearance_order', () => {
++  const log = [desk(1, 'X', '', true), desk(2, '', '', false, { version: 'FIX.4.2' }),
++    desk(3, 'X'), desk(4, '', '', true, { version: 'FIX.4.2' })];
++  const result = sessions(log);
++  expect(result.pairs.map(p => [p.key, p.beginString, p.compIds])).toEqual([
++    [key(), 'FIX.4.4', ['B', 'A']], [key('FIX.4.2'), 'FIX.4.2', ['A', 'B']],
++  ]);
++  expect(result.sessions.map(s => [s.id, s.pair])).toEqual([[1, key()], [2, key('FIX.4.2')]]);
++  expect(memberships(result)).toEqual([[1, 'ab'], [2, 'ab'], [1, 'ba'], [2, 'ba']]);
++  const split = sessions([...log, desk(5, 'Y')], { [key()]: 'sub' });
++  expect(split.sessions.map(s => [s.id, s.pair])).toEqual([[1, key()], [2, key('FIX.4.2')], [3, key()]]);
++  expect(memberships(split)).toEqual([[1, 'ab'], [2, 'ab'], [1, 'ba'], [2, 'ba'], [3, 'ab']]);
++});
++
++test('test_sessions_different_logon_end_fields_split_sessions', () => {
++  const a = end('A', 'desk', 'east'), b = end('B', 'broker', 'west');
++  const variants = [[end('A', 'other', 'east'), b], [a, end('B', 'other', 'west')],
++    [end('A', 'desk', 'other'), b], [a, end('B', 'broker', 'other')]];
++  for (const [c, d] of variants) {
++    const result = sessions([
++      message(1, { a, b, type: 'A' }), message(2, { a: c, b: d, type: 'A' }),
++      message(3, { a: b, b: a }), message(4, { a: d, b: c }), message(5, { a, b }), message(6, { a: c, b: d }),
++    ]);
++    expect(rules(result)).toEqual([['sub', 'logons', null]]);
++    expect(result.sessions.map(s => [s.id, s.a, s.b])).toEqual([[1, a, b], [2, c, d]]);
++    expect(memberships(result)).toEqual([[1, 'ab'], [2, 'ab'], [1, 'ba'], [2, 'ba'], [1, 'ab'], [2, 'ab']]);
++  }
++});
++
++test('test_sessions_logon_reply_without_echo_splits_sessions', () => {
++  const result = sessions([desk(1, 'X', '1', false, { type: 'A' }), desk(2, '', '1', true, { type: 'A' })]);
++  expect(rules(result)).toEqual([['sub', 'logons', null]]);
++  expect(result.sessions.map(s => [s.a, s.b])).toEqual([[end('A', 'X'), end('B')], [end('B'), end('A')]]);
++  expect(memberships(result)).toEqual([[1, 'ab'], [2, 'ab']]);
++});
++
++test('test_sessions_matching_logons_collapse_other_desks', () => {
++  const a = end('A', 'X', 'east'), b = end('B', 'X', 'west');
++  const log = [message(1, { a, b, type: 'A', seq: '1' }), message(2, { a: b, b: a, type: 'A', seq: '1' }),
++    desk(3, 'Y', '1'), message(4, { a, b, seq: '2' }), desk(5, 'Y', '2')];
++  for (const input of [log, log.filter(m => m.number !== 2)]) {
++    const result = sessions(input);
++    expect(rules(result)).toEqual([['comp', 'logons', null]]);
++    expect(result.sessions.map(s => [s.a, s.b])).toEqual([[end('A'), end('B')]]);
++    expect([...result.of.values()].map(m => m.session)).toEqual(input.map(() => 1));
++  }
++});
++
++test('test_sessions_interleaved_desks_reduce_sequence_breaks', () => {
++  const result = sessions(numbered(['X', 1], ['Y', 1], ['X', 2], ['Y', 2]));
++  expect(rules(result)).toEqual([['sub', 'sequence', { comp: 2, sub: 0 }]]);
++  expect(memberships(result)).toEqual([[1, 'ab'], [2, 'ab'], [1, 'ab'], [2, 'ab']]);
++});
++
++test('test_sessions_equal_or_worse_split_breaks_keep_comp_rule', () => {
++  for (const [last, breaks] of [[['Y', 4], { comp: 1, sub: 1 }], [['X', 3], { comp: 0, sub: 1 }]]) {
++    expect(rules(sessions(numbered(['X', 1], ['Y', 2], last)))).toEqual([['comp', 'sequence', breaks]]);
++  }
++});
++
++test('test_sessions_sequence_ignores_ineligible_messages_and_tracks_directions', () => {
++  for (const [x, xNext, y, reverse, reverseNext] of [
++    ['1', '2', '3', '40', '41'],
++    ['9007199254740992', '9007199254740993', '9007199254740994', '9007199254740999', '9007199254741000'],
++  ]) {
++    const log = [desk(1, 'X', x), desk(2, 'X', reverse, true), desk(3, 'X', '99', false, { dup: 'Y' }),
++      ...[null, '', '+2', '-2', '1.5', '2a', ' 2', '2\n'].map((seq, i) => desk(4 + i, 'X', seq)),
++      desk(12, 'X', xNext), desk(13, 'X', reverseNext, true), desk(14, 'Y', y), desk(15, 'Y', '8', true)];
++    const result = sessions(log);
++    expect(rules(result)).toEqual([['sub', 'sequence', { comp: 1, sub: 0 }]]);
++    expect(result.of.size).toBe(log.length);
++    expect(result.of.get(3)).toEqual({ session: 1, direction: 'ab' });
++    expect(result.of.get(15)).toEqual({ session: 2, direction: 'ba' });
++  }
++});
++
++test('test_sessions_explicit_rules_override_logons_and_sequence', () => {
++  const log = [desk(1, 'X', '1', false, { type: 'A' }), desk(2, 'Y', '1', false, { type: 'A' }),
++    ...['X', 'Y', 'X'].map((subId, i) => desk(3 + i, subId, String(i + 1), false, { version: 'FIX.4.2' }))];
++  expect(rules(sessions(log))).toEqual([['sub', 'logons', null], ['comp', 'sequence', { comp: 0, sub: 1 }]]);
++  const onlyFirst = sessions(log, { [key()]: 'comp' });
++  expect(rules(onlyFirst)).toEqual([['comp', 'chosen', null], ['comp', 'sequence', { comp: 0, sub: 1 }]]);
++  const both = sessions(log, { [key()]: 'comp', [key('FIX.4.2')]: 'sub' });
++  expect(rules(both)).toEqual([['comp', 'chosen', null], ['sub', 'chosen', null]]);
++  expect(both.pairs.map(p => p.text)).toEqual([
++    'You chose to read this pair as one session.', 'You chose to separate this pair by SubID and LocationID.',
++  ]);
++  expect(memberships(both)).toEqual([[1, 'ab'], [1, 'ab'], [2, 'ab'], [3, 'ab'], [2, 'ab']]);
++});
++
++test('test_sessions_chosen_and_single_rules_report_exact_explanations', () => {
++  const log = [desk(1, 'X'), desk(2, 'X', '', true)];
++  for (const [choice, expected] of [
++    ['sub', 'You chose to separate this pair by SubID and LocationID.'],
++    ['comp', 'You chose to read this pair as one session.'],
++  ]) {
++    const result = sessions(log, { [key()]: choice });
++    expect(rules(result)).toEqual([[choice, 'chosen', null]]);
++    expect(result.pairs[0].text).toBe(expected);
++  }
++  expect(sessions(log).pairs[0]).toMatchObject({ rule: 'comp', basis: 'single', breaks: null, text: '' });
++});
++
++test('test_sessions_logon_rules_report_exact_explanations', () => {
++  const logon = desk(1, 'X', '1', false, { type: 'A' });
++  expect(sessions([logon, desk(2, 'Y', '1', false, { type: 'A' })]).pairs[0].text)
++    .toBe('Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.');
++  expect(sessions([logon, desk(2, 'X', '1', true, { type: 'A' }), desk(3, 'Y')]).pairs[0].text)
++    .toBe('The Logons of this pair carry the same SubIDs and LocationIDs, so it is one session.');
++});
++
++test('test_sessions_sequence_rules_report_exact_counts_and_conclusions', () => {
++  const prefix = 'No Logon for this pair. Read as one session its sequence numbers break ';
++  for (const [tail, expected] of [
++    [[['Y', 1], ['X', 2], ['Y', 2]], '2 times; read by SubID and LocationID, 0 times. So each is its own session.'],
++    [[['Y', 1], ['X', 2]], '1 time; read by SubID and LocationID, 0 times. So each is its own session.'],
++    [[['Y', 2], ['X', 3]], '0 times; read by SubID and LocationID, 1 time. So it is one session.'],
++    [[['Y', 2], ['Y', 4]], '1 time; read by SubID and LocationID, 1 time. So it is one session.'],
++  ]) expect(sessions(numbered(['X', 1], ...tail)).pairs[0].text).toBe(prefix + expected);
++});
++
++test('test_sessions_session_without_sending_time_has_exact_defaults', () => {
++  const result = sessions([message(1, { time: null }), message(2)]);
++  expect(result.sessions).toEqual([{
++    id: 1, pair: key(), beginString: 'FIX.4.4', a: end('A'), b: end('B'), count: { ab: 2, ba: 0 },
++    first: null, last: null, gaps: 0, tooLow: 0, resends: 0, rejects: 0, restarts: 0, late: 0,
++    cleanEnd: false, heartbeat: null,
++  }]);
++});
++
++test('test_sessions_sending_times_use_nonempty_values_in_log_order', () => {
++  const log = [['X', null], ['Y', '20260102-00:00:00'], ['X', '20260103-00:00:00'], ['X', ''],
++    ['Y', null], ['X', '20260101-00:00:00'], ['Y', ''], ['X', null]];
++  const result = sessions(log.map(([subId, time], i) => desk(i + 1, subId, '', false, { time })), { [key()]: 'sub' });
++  expect(result.sessions.map(s => [s.first, s.last])).toEqual([
++    ['20260103-00:00:00', '20260101-00:00:00'], ['20260102-00:00:00', '20260102-00:00:00'],
++  ]);
++});
++
++test('test_sessions_missing_and_equal_compids_allow_fix_4_1_sessions', () => {
++  const version = 'FIX.4.1';
++  const result = sessions([message(1, { version, a: end(null) }), message(2, { version, a: end('B'), b: end('') })]);
++  expect(result.pairs[0]).toMatchObject({ key: key(version, '', 'B'), compIds: ['', 'B'] });
++  expect(result.sessions.map(s => [s.beginString, s.a, s.b])).toEqual([[version, end(''), end('B')]]);
++  expect(memberships(result)).toEqual([[1, 'ab'], [1, 'ba']]);
++  for (const compId of ['A', null]) {
++    const log = [message(1, { a: end(compId, 'X'), b: end(compId, 'Y') }),
++      message(2, { a: end(compId, 'Y'), b: end(compId, 'X') })];
++    const same = sessions(log);
++    expect(same.sessions[0].count).toEqual({ ab: 2, ba: 0 });
++    expect(memberships(same)).toEqual([[1, 'ab'], [1, 'ab']]);
++  }
++});
++
++test('test_sessions_first_duplicate_field_values_determine_identity_and_rule', () => {
++  const log = numbered(['', 1], ['Y', 1], ['', 2]);
++  log[0].fields.push(...fields([[8, 'FIX.4.2'], [49, 'C'], [56, 'D'], [50, 'Y'], [57, 'Z'],
++    [142, 'east'], [143, 'west'], [34, '99'], [35, 'A'], [43, 'Y']]));
++  const result = sessions(log);
++  expect(result.pairs.map(p => p.key)).toEqual([key()]);
++  expect(rules(result)).toEqual([['sub', 'sequence', { comp: 1, sub: 0 }]]);
++  expect(result.sessions.map(s => [s.a, s.b])).toEqual([[end('A'), end('B')], [end('A', 'Y'), end('B')]]);
++  expect(memberships(result)).toEqual([[1, 'ab'], [2, 'ab'], [1, 'ab']]);
++});
++
++test('test_sessions_default_choice_preserves_sparse_message_number_map', () => {
++  const log = [desk(8, 'X', '123'), desk(3, 'X', '9', true), desk(42, 'X', '404')];
++  const result = sessions(log);
++  expect(result).toEqual(sessions(log, {}));
++  expect([...result.of]).toEqual([
++    [8, { session: 1, direction: 'ab' }], [3, { session: 1, direction: 'ba' }], [42, { session: 1, direction: 'ab' }],
++  ]);
++  expect(sessions([])).toEqual({ pairs: [], sessions: [], of: new Map() });
++});
+-- 
+2.43.0
+

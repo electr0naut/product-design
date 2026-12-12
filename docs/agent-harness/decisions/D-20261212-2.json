@@ -1,0 +1,8 @@
+{
+  "id": "D-20261212-2",
+  "action": "unblock_once",
+  "repo": "fix-lens",
+  "key": "FXL-89",
+  "card": "t_4fc7d580",
+  "reason": "FXL-89-block-t_4fc7d580-1: the planner asked for leave to change lines 10, 12 and 17 of test/fxl87-catalog.test.js. The amended ticket (935804a, in ticket.md by D-20261212-1) permits exactly those lines. Let the planner card run once more. If it blocks again, report and stop."
+}

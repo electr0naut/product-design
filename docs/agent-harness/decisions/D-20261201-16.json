@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-16",
+  "action": "refresh_copies",
+  "key": "FXL-60",
+  "commit": "f60ea4eb087cfaeee86ad1ecdb05189fd10f3f32",
+  "reason": "Hardening after FXL-60 (Ubay Gonzalez, 2026-12-01: 'go with your recommendation'): two hidden tests added to acc-orders-page.test.js (now 16): the answer mark only on a message's own timeline row (the bug FXL-60's first review proved), and the timeline and cards of a picked order. No test renamed or removed. Checked in a throwaway container on the landed source of FXL-60: 796 of 796 pass in 57 files; the mutants 'answer on every row' and 'the empty line always drawn' each fail a new test. The queue is empty, so no card reads the copies while they change. The design file is unchanged."
+}

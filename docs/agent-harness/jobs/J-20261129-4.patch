@@ -1,0 +1,28 @@
+diff --git a/harness.host.toml b/harness.host.toml
+index ae87c2f..6504ddc 100644
+--- a/harness.host.toml
++++ b/harness.host.toml
+@@ -267,6 +267,11 @@ FXL-29 = ["acc-findings.test.js"]
+ FXL-30 = ["acc-headless.test.js"]
+ FXL-31 = ["acc-leftout.test.js"]
+ FXL-32 = ["acc-findings-page.test.js"]
++FXL-33 = ["acc-values.test.js"]
++FXL-34 = ["acc-leftout-cancelled.test.js"]
++FXL-35 = ["acc-groups.test.js"]
++FXL-36 = ["acc-group-findings.test.js"]
++FXL-37 = ["acc-groups-page.test.js"]
+ 
+ # D20: the runner finishes tickets itself. The loader puts an unassigned `accept <KEY>` card after
+ # each ticket's scribe; whatever follows waits on it, and only the runner completes it, after the
+diff --git a/tests/test_d24.py b/tests/test_d24.py
+index 553edbf..872861f 100644
+--- a/tests/test_d24.py
++++ b/tests/test_d24.py
+@@ -194,4 +194,7 @@ def test_the_reviewed_table_matches_the_order():
+         "FXL-27": ["acc-structure.test.js"], "FXL-28": ["acc-values.test.js"],
+         "FXL-29": ["acc-findings.test.js"], "FXL-30": ["acc-headless.test.js"],
+         "FXL-31": ["acc-leftout.test.js"], "FXL-32": ["acc-findings-page.test.js"],
++        "FXL-33": ["acc-values.test.js"], "FXL-34": ["acc-leftout-cancelled.test.js"],
++        "FXL-35": ["acc-groups.test.js"], "FXL-36": ["acc-group-findings.test.js"],
++        "FXL-37": ["acc-groups-page.test.js"],
+     }}  # fmt: skip

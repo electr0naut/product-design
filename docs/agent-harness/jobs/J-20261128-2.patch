@@ -1,0 +1,299 @@
+diff --git a/docs/BUILD_SPEC.md b/docs/BUILD_SPEC.md
+index e7992e4..5938531 100644
+--- a/docs/BUILD_SPEC.md
++++ b/docs/BUILD_SPEC.md
+@@ -117,7 +117,7 @@ agent-harness/
+   src/harness/               driver package (M2 to M6)
+   schemas/                   JSON Schemas for stage outputs (M2)
+   template/                  copied into a target repo by `harness install` (M1)
+-    AGENTS.md  CLAUDE.md  ci/gitlab-ci.yml
++    AGENTS.md  CLAUDE.md
+     .claude/settings.json  .claude/agents/*.md  .claude/hooks/*.py  .claude/skills/*/SKILL.md
+   eval/fixture/              benchmark (M5): repo/, tickets/, hidden/, reference/, variants.toml
+   tests/                     pytest suite, including the stub CLIs
+@@ -889,7 +889,7 @@ Package: `src/harness/`, run as `python -m harness`. Use `tomllib`, `json`, `sub
+ python -m harness --version
+ python -m harness install <repo> [--config harness.toml]
+ python -m harness queue [--tickets local|jira]
+-python -m harness run <KEY>|--all [--profile tiered|baseline] [--stub] [--from <stage>] [--forge local|gitlab] [--tickets local|jira]
++python -m harness run <KEY>|--all [--profile tiered|baseline] [--stub] [--from <stage>] [--forge local|remote] [--tickets local|jira]
+ python -m harness gates --base <sha> [--head <sha>] [--ticket <KEY>] [--report <path>]
+ python -m harness review --base <sha> [--head <sha>] [--ticket <KEY>] [--mr <iid>] [--post-notes]
+ python -m harness eval --profile tiered|baseline [--stub] [--tickets K1,K2] [--max-usd X]
+@@ -1284,7 +1284,7 @@ File: `schemas/proof.json`
+ | `config.py` | Load and validate `harness.toml` into frozen dataclasses; apply the selected profile | `load(path, profile) -> Config` |
+ | `claude.py` | Run one stage agent headless and return a structured result | `run_agent(stage, prompt, cwd, model=None) -> AgentResult` |
+ | `tickets.py` | Ticket model, local adapter, dependency ordering | `load_local(dir) -> list[Ticket]`, `order(tickets) -> list[Ticket]` |
+-| `forge.py` | Branches, commits, MR text, merge (local forge here; GitLab in M6) | `start(ticket)`, `open_mr(ticket, body)`, `merge(ticket)` |
++| `forge.py` | Branches, commits, MR text, merge (local forge here; a code host in M6) | `start(ticket)`, `open_mr(ticket, body)`, `merge(ticket)` |
+ | `pipeline.py` | Per-ticket state machine with resume | `run_ticket(cfg, ticket, profile) -> TicketState` |
+ | `stages.py` | Prompt assembly and output handling per stage | one function per stage |
+ | `gates.py` | Deterministic gates (M3) | `run_gates(cfg, base, head, implement) -> GateReport` |
+@@ -1294,7 +1294,7 @@ File: `schemas/proof.json`
+ | `ledger.py` | Append-only JSONL ledger | `record(entry)`, `load(path)` |
+ | `wiki.py` | Optional wiki commands | `search(query)`, `update(ticket, handoff)` |
+ | `eval.py` | Benchmark runs and reports (M5) | `run_eval(...)`, `run_eval_review(...)`, `compare(...)` |
+-| `jira.py`, `gitlab.py` | Adapters (M6) | see M6 |
++| `jira.py`, `forge_remote.py` | Adapters (M6) | see M6 |
+ 
+ Error rule (all modules): an error message states what failed and the value that caused it. Raise
+ `HarnessError(message)`, which the CLI prints before exiting with code 2. Never swallow an exception
+@@ -2338,7 +2338,7 @@ entry:
+ Expect some false failures where hidden tests depend on internal names the agent chose differently.
+ Report them separately; do not tune the harness to them.
+ 
+-## 8. M6: Jira, GitLab and CI
++## 8. M6: Jira, the code host and CI
+ 
+ Build this only after M5 shows the targets are met.
+ 
+@@ -2375,66 +2375,34 @@ Build this only after M5 shows the targets are met.
+ - **Data Center:** `/rest/api/2/search` with `startAt` paging; descriptions are wiki markup. Implement this
+   only if you need it.
+ 
+-### 8.2 `gitlab.py`
+-
+-- **Authentication:** `GITLAB_URL`, `GITLAB_TOKEN` (a project access token with `api` scope) and
+-  `GITLAB_PROJECT_ID`.
+-- **Create MR:** `POST /api/v4/projects/:id/merge_requests` with `source_branch`, `target_branch`, `title`,
+-  `description` and `remove_source_branch: true`.
+-- **Notes:** `POST /api/v4/projects/:id/merge_requests/:iid/notes` with `body`.
+-- **State:** `GET /api/v4/projects/:id/merge_requests/:iid`, where `state == "merged"` means done.
+-- **Premium:** add to a merge train with `POST /api/v4/projects/:id/merge_trains/merge_requests/:iid`.
+-  Set MR dependencies in the UI or through the API. Verify both on your instance before relying on them.
+-- **Push:** `git push` to a remote URL that carries the token. CI job tokens usually cannot push.
+-
+-File: `template/ci/gitlab-ci.yml`
+-```yaml
+-# Include from the project's .gitlab-ci.yml. Needs CI/CD variables: HARNESS_IMAGE, ANTHROPIC_API_KEY
+-# (masked) or the Bedrock/Vertex variables, GITLAB_TOKEN, and JIRA_* when tickets come from Jira.
+-stages:
+-  - harness-gates
+-  - harness-review
+-  - harness-ticket
+-
+-variables:
+-  GIT_DEPTH: "0"
+-
+-.harness:
+-  image: $HARNESS_IMAGE
+-  before_script:
+-    - python -m harness --version
+-
+-harness-gates:
+-  extends: .harness
+-  stage: harness-gates
+-  rules:
+-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+-  script:
+-    - python -m harness gates --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA" --report gates.json
+-  artifacts:
+-    when: always
+-    paths:
+-      - gates.json
+-
+-harness-review:
+-  extends: .harness
+-  stage: harness-review
+-  needs: [harness-gates]
+-  # Shadow mode: findings are posted as notes and never fail the pipeline. Remove to start gating.
+-  allow_failure: true
+-  rules:
+-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+-  script:
+-    - python -m harness review --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA" --mr "$CI_MERGE_REQUEST_IID" --post-notes
+-
+-harness-ticket:
+-  extends: .harness
+-  stage: harness-ticket
+-  rules:
+-    - if: $HARNESS_TICKET
+-  script:
+-    - python -m harness run "$HARNESS_TICKET" --forge gitlab --tickets jira
+-```
++### 8.2 `forge_remote.py`
++
++One adapter per code host, behind the interface of `forge.py`. Whatever the host, it needs these
++operations, each through the host's own API:
++
++- **Authentication:** the host's URL, a project identifier and a token that may open and comment on merge
++  requests, all read from the environment.
++- **Create MR:** source branch, target branch, title and description; the source branch is removed on
++  merge.
++- **Notes:** post a comment on a merge request.
++- **State:** read whether a merge request has merged.
++- **Merge queue and MR dependencies:** use them where the host has them. Verify both on your instance
++  before relying on them.
++- **Push:** `git push` with the token. CI job tokens usually cannot push.
++
++### 8.3 CI jobs
++
++Three jobs, written in the syntax of the host's CI. Each runs the harness image and starts with
++`python -m harness --version`. They need the model credentials, the code host token, and `JIRA_*` when
++tickets come from Jira, as masked CI variables.
++
++| Job | When | Command |
++|---|---|---|
++| gates | every merge request pipeline, full history fetched | `python -m harness gates --base <MR base sha> --head <commit sha> --report gates.json`; keep `gates.json` as an artifact even on failure |
++| review | after gates, on merge request pipelines | `python -m harness review --base <MR base sha> --head <commit sha> --mr <MR id> --post-notes` |
++| ticket | when the variable `HARNESS_TICKET` is set | `python -m harness run "$HARNESS_TICKET" --forge remote --tickets jira` |
++
++In shadow mode the review job is allowed to fail: findings are posted as notes and never fail the pipeline.
+ 
+ In merge request pipelines, `review` takes the Jira key from the MR title or source branch
+ (`<key_prefix>-<n>`) and loads the criteria from Jira. Without a key, it uses the MR description as the
+@@ -2449,7 +2417,7 @@ ticket text.
+    - the MR create and note request bodies.
+ 
+ ```bash
+-python -m pytest tests/test_jira.py tests/test_gitlab.py -q
++python -m pytest tests/test_jira.py tests/test_forge_remote.py -q
+ ```
+ 
+ 2. **Read-only dry run against real Jira.** Prints the order and the readiness verdicts; nothing is
+@@ -2459,7 +2427,7 @@ python -m pytest tests/test_jira.py tests/test_gitlab.py -q
+ python -m harness queue --tickets jira
+ ```
+ 
+-3. **Sandbox GitLab project.** Run one fixture ticket end to end with `--forge gitlab`, and check the MR
++3. **Sandbox project on the code host.** Run one fixture ticket end to end with `--forge remote`, and check the MR
+    description and the notes.
+ 
+ ## 9. Rollout
+diff --git a/docs/DESIGN.md b/docs/DESIGN.md
+index 238b3cf..f1f7933 100644
+--- a/docs/DESIGN.md
++++ b/docs/DESIGN.md
+@@ -5,7 +5,7 @@ Companion file: `BUILD_SPEC.md` (what to build, in order, with acceptance checks
+ 
+ ## 1. Goal
+ 
+-Push Jira tickets through GitLab one at a time, in dependency order, so that each merge request is:
++Push tickets through the code host one at a time, in dependency order, so that each merge request is:
+ 
+ - reviewed enough to catch critical bugs,
+ - free of regressions,
+@@ -77,7 +77,7 @@ Jira (or local tickets/)
+   -> review     [sonnet finder -> other-lab refuter -> sonnet prover -> harness runs the proof]
+   -> fix loop   (max 2) -> escalate to a human with a summary
+   -> handoff    [haiku scribe]  handoff.md + wiki update
+-  -> MR with an evidence table -> human review -> merge (merge train on Premium)
++  -> MR with an evidence table -> human review -> merge (through a merge queue where the code host has one)
+ ```
+ 
+ | Stage | Runs as | Model | Input | Output | Stops when |
+@@ -156,7 +156,7 @@ How routing is enforced:
+    passes on base does not test the change, so it is flagged for deletion.
+ 3. **AC coverage gate.** Every criterion has at least one valid FAIL_TO_PASS test.
+ 4. **PASS_TO_PASS gate.** The affected existing tests must still pass. The full suite runs before merge
+-   (or in the merge train).
++   (or in the merge queue).
+ 5. **Test budget.** When the count goes over `k` per criterion, or tests are flagged, the Haiku test critic
+    prunes against Kent Beck's Test Desiderata (behavioural, structure-insensitive, specific,
+    deterministic) [P4]. The gates then run again.
+@@ -222,7 +222,7 @@ Rules:
+ 
+   The human reviewer reads evidence, not a wall of comments.
+ 
+-## 10. Ticket order and GitLab
++## 10. Ticket order and the code host
+ 
+ - **Order.**
+   - The queue is a topological sort over Jira "Blocks" links, with rank breaking ties. A cycle is an error
+@@ -234,13 +234,13 @@ Rules:
+   the scope has to be bounded, and the blockers have to be done. If not, the ticket gets a Jira comment with
+   questions, and no implementation tokens are spent. Atlassian's guidance on writing tickets for agents
+   supports this [V3]. Keep tickets small: spec-driven tools turn large specs into review burden [P5].
+-- **GitLab Premium or Ultimate.** MR dependencies block a dependent merge request until its dependencies
+-  merge. Merge trains test each merge request against the ones ahead of it [T3].
+-- **GitLab Free.** The driver serialises the work: one open MR at a time, and the full suite on the
+-  rebased branch before merge.
+-- **CI.** Claude Code's GitLab CI/CD integration is in beta and maintained by GitLab. It supports an API
+-  key, Bedrock through OIDC, and Vertex through workload identity [C4]. The harness only needs `claude -p`
+-  inside your image.
++- **A code host with merge request dependencies and a merge queue.** Dependencies block a dependent merge
++  request until the ones it depends on merge. The queue tests each merge request against the ones ahead
++  of it.
++- **A code host without them.** The driver serialises the work: one open MR at a time, and the full suite
++  on the rebased branch before merge.
++- **CI.** The harness needs nothing from the code host's CI beyond a job that runs your image: it only
++  needs `claude -p` inside it.
+ 
+ ## 11. Budget controls
+ 
+@@ -332,7 +332,7 @@ setup may have them as well:
+ - **Other tools:**
+   - cargo-mutants `--in-diff`;
+   - whether Gemini CLI reads `AGENTS.md`;
+-  - the GitLab merge-train and MR-dependency API calls;
++  - the code host's merge-queue and MR-dependency API calls;
+   - Jira "Blocks" link direction on your instance (record one issue's JSON as a test fixture);
+   - Jira Data Center differences: it uses `/rest/api/2/search` and wiki-markup descriptions.
+ 
+@@ -363,7 +363,6 @@ Retrieved during this research unless marked "(not re-fetched)".
+ - [C1] Claude Code, Subagents: https://code.claude.com/docs/en/sub-agents
+ - [C2] Claude Code, Hooks: https://code.claude.com/docs/en/hooks
+ - [C3] Claude Code, CLI reference: https://code.claude.com/docs/en/cli-reference (also model configuration: https://code.claude.com/docs/en/model-config)
+-- [C4] Claude Code, GitLab CI/CD: https://code.claude.com/docs/en/gitlab-ci-cd
+ - [A1] Anthropic, Effective harnesses for long-running agents: https://anthropic.com/engineering/effective-harnesses-for-long-running-agents
+ - [A2] Anthropic, Effective context engineering for AI agents: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents (not re-fetched)
+ - [A3] Anthropic, How we built our multi-agent research system: https://www.anthropic.com/engineering/multi-agent-research-system (not re-fetched)
+@@ -380,7 +379,6 @@ Retrieved during this research unless marked "(not re-fetched)".
+ - [R4] Jimenez et al., SWE-bench (ICLR 2024): https://www.swebench.com (not re-fetched)
+ - [T1] StrykerJS incremental mode: https://stryker-mutator.io/docs/stryker-js/incremental/
+ - [T2] Atlassian, Run JQL search query using Jira Cloud REST API: https://confluence.atlassian.com/jirakb/run-jql-search-query-using-jira-cloud-rest-api-1289424308.html
+-- [T3] GitLab merge trains: https://docs.gitlab.com/ci/pipelines/merge_trains/ and MR dependencies: https://docs.gitlab.com/user/project/merge_requests/dependencies
+ - [V1] Augment Code, AI code review accuracy (cites the CodeRabbit study; vendor source): https://www.augmentcode.com/guides/ai-code-review-accuracy
+ - [V2] Community gist on Haiku retrieval false negatives (anecdotal): https://gist.github.com/christophermark/da8972564a630ae4583c5d54c481fe3c
+ - [V3] Atlassian, Writing tickets for AI agents: https://www.atlassian.com/blog/jira/writing-tickets-for-ai-agents
+diff --git a/template/ci/gitlab-ci.yml b/template/ci/gitlab-ci.yml
+deleted file mode 100644
+index ef94b21..0000000
+--- a/template/ci/gitlab-ci.yml
++++ /dev/null
+@@ -1,45 +0,0 @@
+-# Include from the project's .gitlab-ci.yml. Needs CI/CD variables: HARNESS_IMAGE, ANTHROPIC_API_KEY
+-# (masked) or the Bedrock/Vertex variables, GITLAB_TOKEN, and JIRA_* when tickets come from Jira.
+-stages:
+-  - harness-gates
+-  - harness-review
+-  - harness-ticket
+-
+-variables:
+-  GIT_DEPTH: "0"
+-
+-.harness:
+-  image: $HARNESS_IMAGE
+-  before_script:
+-    - python -m harness --version
+-
+-harness-gates:
+-  extends: .harness
+-  stage: harness-gates
+-  rules:
+-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+-  script:
+-    - python -m harness gates --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA" --report gates.json
+-  artifacts:
+-    when: always
+-    paths:
+-      - gates.json
+-
+-harness-review:
+-  extends: .harness
+-  stage: harness-review
+-  needs: [harness-gates]
+-  # Shadow mode: findings are posted as notes and never fail the pipeline. Remove to start gating.
+-  allow_failure: true
+-  rules:
+-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+-  script:
+-    - python -m harness review --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA" --mr "$CI_MERGE_REQUEST_IID" --post-notes
+-
+-harness-ticket:
+-  extends: .harness
+-  stage: harness-ticket
+-  rules:
+-    - if: $HARNESS_TICKET
+-  script:
+-    - python -m harness run "$HARNESS_TICKET" --forge gitlab --tickets jira

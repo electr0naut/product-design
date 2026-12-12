@@ -1,0 +1,14 @@
+{
+  "id": "D-20261201-14",
+  "action": "retire_hidden",
+  "key": "FXL-60",
+  "tests": [
+    "test/acc-pick.test.js > a half is still found when the whole part has eight, nine or ten digits",
+    "test/acc-pick.test.js > a thousand averages on a half, each checked against decimal arithmetic",
+    "test/acc-pick.test.js > an average exactly on a half is rounded away from zero",
+    "test/acc-pick.test.js > quantities and the net on a half: away from zero on both sides",
+    "test/acc-pick.test.js > values that are not on a half round as before",
+    "test/acc-trades.test.js > figures: four decimals at most, no trailing zeros, no thousands separator, zero net without a sign"
+  ],
+  "reason": "acceptance/README.md (the FXL-54 note): these six tests were replaced on purpose when the hidden suite was rewritten for FXL-54 (exact decimals, AC-097; AC-045 reworded on 2026-12-01 after Ubay Gonzalez answered 'ok on recommended'). They are no longer in the hidden files, so they count as regressions on every run; they held FXL-54 (released by D-20261201-11) and would hold FXL-60 the same way. FXL-54 landed with 780 of 780 and the rewritten files passing in full. The reviewer should have filed this with the load D-20261201-10."
+}

@@ -1,0 +1,1273 @@
+From c31560cf26ad59c8b21f39af9e3b5d5718fb0508 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sat, 12 Dec 2026 05:12:15 +0100
+Subject: [PATCH] FXL-92: Bound fields, cells, gzip members, and numeric inputs
+
+---
+ src/decimal.js                       |  15 +-
+ src/filework.js                      |  22 +-
+ src/framing.js                       |  91 +++++---
+ src/groups.js                        |   3 +-
+ src/i18n/en.js                       |   5 +
+ src/i18n/es.js                       |   5 +
+ src/limits.js                        |   8 +-
+ src/pieces.js                        |  36 ++-
+ src/present.js                       |  12 +-
+ src/readers/delimited.js             |  64 +++++-
+ src/sessions.js                      |   3 +-
+ src/timeline.js                      |   3 +-
+ test/filepage-display-limits.test.js |   4 +-
+ test/fxl87-catalog.test.js           |   6 +-
+ test/fxl87-paste-page.test.js        |   1 -
+ test/fxl89-catalog.test.js           |   6 +-
+ test/fxl92-limits.test.js            | 330 +++++++++++++++++++++++++++
+ test/i18n-catalog-bytes.check.js     |   4 +-
+ test/i18n.test.js                    |   4 +-
+ test/page-display-limits.test.js     |   6 +-
+ test/present-display-limits.test.js  |   6 +-
+ test/shown-text-contract.test.js     |   8 +-
+ test/shown-text.test.js              |   2 +-
+ test/summary.test.js                 |  10 +-
+ 24 files changed, 559 insertions(+), 95 deletions(-)
+ create mode 100644 test/fxl92-limits.test.js
+
+diff --git a/src/decimal.js b/src/decimal.js
+index bf90f49..70f9e74 100644
+--- a/src/decimal.js
++++ b/src/decimal.js
+@@ -1,8 +1,11 @@
+ // A decimal is a signed integer times 10 to the power of minus its scale.
+ const decimalPattern = /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
+ 
++export const NUMBER_CHARS = 64;
++const decimalForm = value => typeof value === 'string' && decimalPattern.test(value);
++
+ export function isDecimal(value) {
+-  return typeof value === 'string' && decimalPattern.test(value);
++  return typeof value === 'string' && value.length <= NUMBER_CHARS && decimalForm(value);
+ }
+ 
+ const DISPLAY_SCALE = 8;
+@@ -13,7 +16,15 @@ const unitsAtScale = (decimal, scale) => decimal.units * powerOfTen(scale - deci
+ export const ZERO = Object.freeze({ units: 0n, scale: 0 });
+ 
+ export function parse(value) {
+-  if (!isDecimal(value)) return null;
++  return isDecimal(value) ? fromDecimalForm(value) : null;
++}
++
++// Computed totals can be wider than any single input.
++export function exact(value) {
++  return decimalForm(value) ? fromDecimalForm(value) : null;
++}
++
++function fromDecimalForm(value) {
+   const [whole, fraction = ''] = value.split('.');
+   return { units: BigInt(whole + fraction), scale: fraction.length };
+ }
+diff --git a/src/filework.js b/src/filework.js
+index 3f3cb9a..a24f4aa 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -1,4 +1,4 @@
+-import { createPieceReader, FILE_LIMITS, PIECE_BYTES } from './pieces.js';
++import { createPieceReader, FILE_COUNT_LIMITS, FILE_LIMITS, PIECE_BYTES } from './pieces.js';
+ import { coreRecord, valueOf } from './core.js';
+ import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
+ import { fileMatcher, fileSearch, prepareView } from './present.js';
+@@ -30,7 +30,14 @@ class DamagedGzip extends Error {
+   }
+ }
+ 
+-function gzipInput(file, prefix, checkActive) {
++class TooManyGzipMembers extends Error {
++  constructor(file, limit) {
++    super(t('filework.tooManyMembers', { name: shownText(file.name), limit: limit.toLocaleString('en-US') }));
++    this.file = file;
++  }
++}
++
++function gzipInput(file, prefix, checkActive, maxMembers) {
+   let storedRead = prefix.length;
+   let carry;
+   let finished = false;
+@@ -76,7 +83,9 @@ function gzipInput(file, prefix, checkActive) {
+     let produced;
+     let fed;
+     let trailer;
++    let members = 0;
+     function startMember() {
++      if (++members > maxMembers) throw new TooManyGzipMembers(file, maxMembers);
+       const stream = new DecompressionStream('gzip');
+       reader = stream.readable.getReader();
+       writer = stream.writable.getWriter();
+@@ -379,7 +388,7 @@ function fileScope(emit, queue, now, limits, turn) {
+         inputs.push(source);
+         if (prefix[0] === 0x1f && prefix[1] === 0x8b) {
+           source.probeStarted = now();
+-          source.gzip = gzipInput(file, prefix, checkActive);
++          source.gzip = gzipInput(file, prefix, checkActive, limits.members ?? FILE_COUNT_LIMITS.members);
+           source.probe = [];
+           prefix = await probeGzip(source, SNIFF_BYTES, checkActive);
+           checkActive();
+@@ -409,10 +418,11 @@ function fileScope(emit, queue, now, limits, turn) {
+       if (multi) inputs.sort(compareSources);
+       await scan(inputs, duplicates);
+     } catch (error) {
+-      if (!(error instanceof DamagedGzip)) throw error;
++      const damaged = error instanceof DamagedGzip;
++      if (!damaged && !(error instanceof TooManyGzipMembers)) throw error;
+       const { file } = error;
+-      post({ type: 'refused', reason: error.message, file: file.name, bytes: file.size,
+-        messages: 0, damaged: true, others: files.length - 1 });
++      post({ type: 'refused', reason: error.message, file: file.name, bytes: file.size, messages: 0,
++        ...(damaged ? { damaged: true, others: files.length - 1 } : {}) });
+     } finally {
+       await Promise.all(inputs.map(source => source.gzip?.close()));
+     }
+diff --git a/src/framing.js b/src/framing.js
+index aedbc34..a7dc1c2 100644
+--- a/src/framing.js
++++ b/src/framing.js
+@@ -1,4 +1,7 @@
++import { NUMBER_CHARS } from './decimal.js';
+ import { t } from './i18n/index.js';
++export const MESSAGE_FIELDS = 100_000;
++
+ // Scan the pasted string without rewriting it: offsets are UTF-16 code units.
+ const SOH = "\x01";
+ const encoder = new TextEncoder();
+@@ -25,6 +28,11 @@ function startsTag(text, start, limit) {
+   return i > start && i < limit && text[i] === "=";
+ }
+ 
++function checksumAt(text, start, end) {
++  return end - start === 6 && text.startsWith("10=", start) &&
++    isDigitAt(text, start + 3) && isDigitAt(text, start + 4) && isDigitAt(text, start + 5);
++}
++
+ function findFieldBoundary(text, position, delim, limit) {
+   let end = position;
+   for (; end < limit && !isLineEnd(text[end]); end++) {
+@@ -32,31 +40,39 @@ function findFieldBoundary(text, position, delim, limit) {
+     const next = end + delim.length;
+     if (next > limit) continue;
+     if (delim === SOH || next === limit || isLineEnd(text[next]) ||
+-        (end - position === 6 && isChecksum(text.slice(position, end))) ||
++        checksumAt(text, position, end) ||
+         startsTag(text, next, limit)) {
+-      return { end, next };
++      return end;
+     }
+     // A literal spelling cannot overlap another occurrence of itself.
+     end = next - 1;
+   }
+   // No separator: keep the final piece, but do not consume the line break.
+-  return { end, next: end };
++  return end;
+ }
+ 
+ // The same scan supplies both public field offsets and validation's wire spans.
+-function scanCandidate(text, start, limit) {
++function scanCandidate(text, start, limit, fieldBudget = Infinity, messageFields = Infinity) {
+   const delim = detectDelimiter(text, start, limit);
+   const pieces = [];
++  let count = 0;
+   let position = start;
+   while (position < limit && !isLineEnd(text[position])) {
+     // Once inside a candidate, only a real separator can introduce a new one.
+     if (position !== start && text.startsWith("8=FIX", position)) break;
+-    const { end, next } = findFieldBoundary(text, position, delim, limit);
+-    const field = text.slice(position, end);
+-    const equals = field.indexOf("=");
+-    pieces.push({ field, equals, position, separated: next > end });
++    if (++count > fieldBudget) break;
++    const end = findFieldBoundary(text, position, delim, limit);
++    const separated = end < limit && !isLineEnd(text[end]);
++    const next = separated ? end + delim.length : end;
++    if (count <= messageFields) {
++      const field = text.slice(position, end);
++      pieces.push({ field, equals: field.indexOf("="), position, separated });
++    } else if (count === messageFields + 1) {
++      pieces.length = 0;
++    }
++    const checksum = checksumAt(text, position, end);
+     position = next;
+-    if (isChecksum(field)) {
++    if (checksum) {
+       // Keep the prior end convention for a checksum with no explicit delimiter.
+       if (next === end && position < limit && isLineEnd(text[position])) {
+         position += text[position] === "\r" && text[position + 1] === "\n" && position + 1 < limit ? 2 : 1;
+@@ -64,7 +80,7 @@ function scanCandidate(text, start, limit) {
+       break;
+     }
+   }
+-  return { delim, pieces, end: position };
++  return { delim, pieces, count, end: position };
+ }
+ 
+ // Return the length of a delimiter ending at offset, without crossing the line start.
+@@ -95,13 +111,23 @@ function isHeadlessLine(text, start, end) {
+ 
+ /** Return candidates in discovery order, with exclusive ends and original offsets. */
+ export function splitMessages(text, most = Infinity) {
+-  if (typeof text !== "string" || text.length === 0 || most <= 0) return [];
++  return frameLog(text, { messages: most }).candidates;
++}
++
++export function frameLog(text, {
++  messages = Infinity, fields = Infinity, messageFields = MESSAGE_FIELDS, countPastMessages = false,
++} = {}) {
++  const candidates = [];
++  const result = { candidates, fields: 0, over: false };
++  if (typeof text !== "string" || text.length === 0 || (messages <= 0 && !countPastMessages)) return result;
+   // For large stretches of ordinary log text neither kind of candidate is
+   // possible without one of these markers. Native searches skip those runs.
+-  if (text.length > 65_536 && !text.includes("8=FIX") && !text.includes("10=")) return [];
+-  const candidates = [];
+-  const addCandidate = (start, end, fields) => {
+-    candidates.push({ number: candidates.length + 1, start, end, fields });
++  if (text.length > 65_536 && !text.includes("8=FIX") && !text.includes("10=")) return result;
++  const addCandidate = (start, end, fields, count = 0) => {
++    if (candidates.length >= messages) return;
++    const candidate = { number: candidates.length + 1, start, end, fields };
++    if (count > messageFields) candidate.tooManyFields = messageFields;
++    candidates.push(candidate);
+   };
+ 
+   // Scan starts and line ends together so reaching the cap does not require
+@@ -113,16 +139,25 @@ export function splitMessages(text, most = Infinity) {
+     const start = match.index;
+     if (match[0] === "8=FIX") {
+       if (isDigitAt(text, start - 1)) continue;
+-      const { pieces, end } = scanCandidate(text, start, text.length);
+-      const fields = [];
+-      for (const { field, equals, position } of pieces) {
+-        const tag = field.slice(0, equals);
+-        if (equals !== -1 && isTag(tag)) {
+-          fields.push({ tag: Number(tag), value: field.slice(equals + 1), position });
++      const collect = candidates.length < messages;
++      const { pieces, count, end } = scanCandidate(text, start, text.length, fields - result.fields,
++        collect ? messageFields : 0);
++      result.fields += count;
++      if (result.fields > fields) {
++        result.over = true;
++        return result;
++      }
++      if (collect) {
++        const decoded = [];
++        for (const { field, equals, position } of pieces) {
++          const tag = field.slice(0, equals);
++          if (equals !== -1 && isTag(tag)) {
++            decoded.push({ tag: Number(tag), value: field.slice(equals + 1), position });
++          }
+         }
++        addCandidate(start, end, decoded, count);
++        if (candidates.length >= messages && !countPastMessages) return result;
+       }
+-      addCandidate(start, end, fields);
+-      if (candidates.length >= most) return candidates;
+       markers.lastIndex = end;
+       // A bare checksum can consume the line break itself.
+       framedLine = !isLineEnd(text[end - 1]);
+@@ -130,7 +165,7 @@ export function splitMessages(text, most = Infinity) {
+     } else {
+       if (!framedLine && isHeadlessLine(text, lineStart, start)) {
+         addCandidate(lineStart, start, []);
+-        if (candidates.length >= most) return candidates;
++        if (candidates.length >= messages && !countPastMessages) return result;
+       }
+       lineStart = markers.lastIndex;
+       framedLine = false;
+@@ -139,7 +174,7 @@ export function splitMessages(text, most = Infinity) {
+   if (!framedLine && lineStart < text.length && isHeadlessLine(text, lineStart, text.length)) {
+     addCandidate(lineStart, text.length, []);
+   }
+-  return candidates;
++  return result;
+ }
+ 
+ // Retry with ISO-8859-1 only if the candidate is representable and non-ASCII.
+@@ -170,6 +205,10 @@ export function checkMessage(candidate, text, { bytes = false, offset = 0 } = {}
+     return { number, position, rule, text: t('framing.error', { number, problem, position }) };
+   }
+ 
++  if (candidate.tooManyFields !== undefined) {
++    const limit = candidate.tooManyFields.toLocaleString('en-US');
++    return error("too_many_fields", start, t('framing.tooManyFields', { limit }));
++  }
+   if (candidate.fields.length === 0) return error("no_begin_string", start, t('framing.noBeginString'));
+   const { delim, pieces } = scanCandidate(text, start, end);
+ 
+@@ -194,7 +233,7 @@ export function checkMessage(candidate, text, { bytes = false, offset = 0 } = {}
+ 
+   const bodyLength = pieces[1];
+   const lengthValue = bodyLength.field.slice(2);
+-  if (!/^[0-9]+$/.test(lengthValue)) return error("body_length", bodyLength.position, t('framing.bodyLengthNotNumber'));
++  if (lengthValue.length > NUMBER_CHARS || !/^[0-9]+$/.test(lengthValue)) return error("body_length", bodyLength.position, t('framing.bodyLengthNotNumber'));
+ 
+   // Only actual separators contribute a wire SOH. Literal spellings stay in
+   // the field text. In byte mode each code unit is already a wire byte.
+diff --git a/src/groups.js b/src/groups.js
+index 0f0ba40..241a839 100644
+--- a/src/groups.js
++++ b/src/groups.js
+@@ -1,3 +1,4 @@
++import { NUMBER_CHARS } from './decimal.js';
+ import { groupDef, lookup, messageDef } from './dictionary.js';
+ import { t, tn } from './i18n/index.js';
+ 
+@@ -91,7 +92,7 @@ export function readGroups({ fields }) {
+     const frame = stack.pop();
+     finishEntry(frame);
+     const { tag, value } = fields[frame.countIndex];
+-    if (value !== '' && !/[^0-9]/.test(value) && Number(value) !== frame.entry) {
++    if (value !== '' && value.length <= NUMBER_CHARS && !/[^0-9]/.test(value) && Number(value) !== frame.entry) {
+       findings.push({ rule: 'group_count', tag, index: frame.countIndex,
+         text: tn('groups.count', frame.entry, {
+           label: label(tag), value,
+diff --git a/src/i18n/en.js b/src/i18n/en.js
+index 685dc4f..cc6763b 100644
+--- a/src/i18n/en.js
++++ b/src/i18n/en.js
+@@ -51,6 +51,7 @@ export default Object.freeze({
+   'filework.capture': '{name} is a network capture. FIX Lens cannot read it yet.',
+   'filework.notText': '{name} is not a text file.',
+   'filework.damaged': '{name} is damaged and cannot be read',
++  'filework.tooManyMembers': '{name} has more than {limit} gzip members; FIX Lens does not read gzip files with that many.',
+   'filework.openOne': 'Open at least one file.',
+   'filework.files': '{count} files',
+   'filework.empty': 'No FIX messages found in the file.',
+@@ -63,9 +64,11 @@ export default Object.freeze({
+ 
+   'pieces.tooLarge': 'Log has {bytes} bytes and {messages} message candidates; split the log into smaller chunks.',
+   'pieces.lineTooLong': 'A line of the log is longer than {limit} bytes; FIX Lens does not read lines that long.',
++  'pieces.tooManyFields': 'Log has more than {limit} fields; split the log into smaller chunks.',
+ 
+   'limits.tooLarge': 'Log has {bytes} bytes and {messages} message candidates; split the log into smaller chunks.',
+   'limits.tooManyBytes': 'Pasted text has {bytes} bytes; the limit is {limit} bytes. Split it into smaller parts.',
++  'limits.tooManyFields': 'Pasted log has more than {limit} fields; split the log into smaller chunks.',
+ 
+   'framing.error': 'Message {number}: {problem} at position {position}',
+   'framing.noBeginString': 'no BeginString',
+@@ -77,6 +80,7 @@ export default Object.freeze({
+   'framing.bodyLengthNotNumber': 'BodyLength (9) not a number',
+   'framing.bodyLengthMismatch': 'BodyLength (9) says {expected}, actual {actual}',
+   'framing.checksumMismatch': 'CheckSum mismatch',
++  'framing.tooManyFields': 'more than {limit} fields',
+ 
+   'decode.unknownValue': 'unknown value',
+   'decode.unknownTag': 'Unknown tag {tag}',
+@@ -286,4 +290,5 @@ export default Object.freeze({
+   'delimited.executor': 'Executor',
+   'delimited.rowError': 'Row {number}: {count} values where the header has {expected}',
+   'delimited.tooLarge': 'Text has {bytes} bytes and {messages} rows; split it into smaller parts.',
++  'delimited.tooManyCells': 'Text has more than {limit} cells; split it into smaller parts.',
+ });
+diff --git a/src/i18n/es.js b/src/i18n/es.js
+index 4e5d63c..51b9816 100644
+--- a/src/i18n/es.js
++++ b/src/i18n/es.js
+@@ -51,6 +51,7 @@ export default Object.freeze({
+   'filework.capture': '{name} es una captura de red. FIX Lens aún no puede leerla.',
+   'filework.notText': '{name} no es un archivo de texto.',
+   'filework.damaged': '{name} está dañado y no se puede leer',
++  'filework.tooManyMembers': '{name} tiene más de {limit} miembros gzip; FIX Lens no lee archivos gzip con tantos miembros.',
+   'filework.openOne': 'Abra al menos un archivo.',
+   'filework.files': '{count} archivos',
+   'filework.empty': 'No se han encontrado mensajes FIX en el archivo.',
+@@ -63,9 +64,11 @@ export default Object.freeze({
+ 
+   'pieces.tooLarge': 'El log tiene {bytes} bytes y {messages} posibles mensajes; divídalo en partes más pequeñas.',
+   'pieces.lineTooLong': 'Una línea del log tiene más de {limit} bytes; FIX Lens no lee líneas tan largas.',
++  'pieces.tooManyFields': 'El log tiene más de {limit} campos; divídalo en partes más pequeñas.',
+ 
+   'limits.tooLarge': 'El log tiene {bytes} bytes y {messages} posibles mensajes; divídalo en partes más pequeñas.',
+   'limits.tooManyBytes': 'El texto pegado tiene {bytes} bytes; el límite es de {limit} bytes. Divídalo en partes más pequeñas.',
++  'limits.tooManyFields': 'El log pegado tiene más de {limit} campos; divídalo en partes más pequeñas.',
+ 
+   'framing.error': 'Mensaje {number}: {problem} en la posición {position}',
+   'framing.noBeginString': 'sin BeginString',
+@@ -77,6 +80,7 @@ export default Object.freeze({
+   'framing.bodyLengthNotNumber': 'BodyLength (9) no es un número',
+   'framing.bodyLengthMismatch': 'BodyLength (9) indica {expected}, la longitud real es {actual}',
+   'framing.checksumMismatch': 'CheckSum no coincide',
++  'framing.tooManyFields': 'más de {limit} campos',
+ 
+   'decode.unknownValue': 'valor desconocido',
+   'decode.unknownTag': 'Tag desconocido {tag}',
+@@ -286,4 +290,5 @@ export default Object.freeze({
+   'delimited.executor': 'Ejecutor',
+   'delimited.rowError': 'Fila {number}: {count} valores, pero la cabecera tiene {expected}',
+   'delimited.tooLarge': 'El texto tiene {bytes} bytes y {messages} filas; divídalo en partes más pequeñas.',
++  'delimited.tooManyCells': 'El texto tiene más de {limit} celdas; divídalo en partes más pequeñas.',
+ });
+diff --git a/src/limits.js b/src/limits.js
+index 1b7e9fb..e058518 100644
+--- a/src/limits.js
++++ b/src/limits.js
+@@ -1,5 +1,5 @@
+ import { t } from './i18n/index.js';
+-import { splitMessages } from "./framing.js";
++import { frameLog } from "./framing.js";
+ 
+ const BYTE_LIMIT = 10_485_760;
+ 
+@@ -28,7 +28,11 @@ export function framePaste(text) {
+     const warning = t('limits.tooManyBytes', { bytes, limit: BYTE_LIMIT });
+     return { limit: { ok: false, bytes, messages: null, warning }, candidates: [] };
+   }
+-  const candidates = splitMessages(text, 10_001);
++  const { candidates, over } = frameLog(text, { messages: 10_001, fields: 500_000 });
++  if (over) {
++    const warning = t('limits.tooManyFields', { limit: '500,000' });
++    return { limit: { ok: false, bytes, messages: null, warning }, candidates: [] };
++  }
+   const messages = candidates.length;
+   const ok = messages <= 10_000;
+   const warning = ok
+diff --git a/src/pieces.js b/src/pieces.js
+index 3caf1a0..df42922 100644
+--- a/src/pieces.js
++++ b/src/pieces.js
+@@ -1,8 +1,9 @@
+ import { t } from './i18n/index.js';
+-import { checkMessage, splitMessages } from './framing.js';
++import { checkMessage, frameLog, MESSAGE_FIELDS } from './framing.js';
+ 
+ export const PIECE_BYTES = 4_194_304;
+ export const FILE_LIMITS = { bytes: 1_073_741_824, messages: 500_000 };
++export const FILE_COUNT_LIMITS = Object.freeze({ fields: 10_000_000, messageFields: MESSAGE_FIELDS, members: 10_000 });
+ 
+ const LINE_LIMIT = 268_435_456;
+ const LF = 0x0a;
+@@ -46,7 +47,8 @@ function* framingTexts(parts) {
+ 
+ /** Read line-aligned FIX candidates from consecutive pieces of a byte log. */
+ export function createPieceReader(limits = FILE_LIMITS) {
+-  const { bytes: maxBytes, messages: maxMessages } = limits;
++  const { bytes: maxBytes, messages: maxMessages,
++    fields: maxFields = FILE_COUNT_LIMITS.fields, messageFields = FILE_COUNT_LIMITS.messageFields } = limits;
+   let pending = new Uint8Array(0);
+   let pendingLength = 0;
+   // The pending window has no LF, but LF precedence can leave a lone CR in it.
+@@ -55,6 +57,7 @@ export function createPieceReader(limits = FILE_LIMITS) {
+   let line = 1;
+   let bytes = 0;
+   let messages = 0;
++  let fieldsRead = 0;
+   let lineBytes = 0;
+   let refusal = null;
+ 
+@@ -80,10 +83,18 @@ export function createPieceReader(limits = FILE_LIMITS) {
+   function frame(parts) {
+     const candidates = [];
+     for (const text of framingTexts(parts)) {
+-      const framed = splitMessages(text, maxMessages - messages + 1);
++      // Finish counting fields in this push even after the message budget runs
++      // out. Keep only the candidates needed for the usual message count.
++      const framed = frameLog(text, { messages: maxMessages - messages + 1,
++        fields: maxFields - fieldsRead, messageFields, countPastMessages: true });
+       const firstNumber = messages + 1;
+-      messages += framed.length;
+-      if (messages > maxMessages) return [];
++      messages += framed.candidates.length;
++      fieldsRead += framed.fields;
++      if (framed.over || messages > maxMessages) {
++        candidates.length = 0;
++        if (framed.over) break;
++        continue;
++      }
+ 
+       let cursor = 0;
+       let lineStart = 0;
+@@ -101,7 +112,7 @@ export function createPieceReader(limits = FILE_LIMITS) {
+         }
+       }
+ 
+-      for (const candidate of framed) {
++      for (const candidate of framed.candidates) {
+         const { start, end, fields } = candidate;
+         advanceLine(start);
+         const number = firstNumber + candidate.number - 1;
+@@ -118,6 +129,13 @@ export function createPieceReader(limits = FILE_LIMITS) {
+     return candidates;
+   }
+ 
++  function countRefusal() {
++    if (fieldsRead > maxFields) {
++      return refuse(t('pieces.tooManyFields', { limit: maxFields.toLocaleString('en-US') }));
++    }
++    return messages > maxMessages ? refuse() : null;
++  }
++
+   function push(piece) {
+     if (refusal) return refusal;
+     bytes += piece.length;
+@@ -149,7 +167,8 @@ export function createPieceReader(limits = FILE_LIMITS) {
+       const used = Math.min(cut, pendingLength);
+       const fromPiece = cut - used;
+       candidates = frame([pending.subarray(0, used), piece.subarray(0, fromPiece)]);
+-      if (messages > maxMessages) return refuse();
++      const exceeded = countRefusal();
++      if (exceeded) return exceeded;
+       pending = pending.slice(used, pendingLength);
+       pendingLength -= used;
+       piece = piece.subarray(fromPiece);
+@@ -165,8 +184,7 @@ export function createPieceReader(limits = FILE_LIMITS) {
+     pendingLength = 0;
+     pendingCR = -1;
+     const candidates = frame([part]);
+-    if (messages > maxMessages) return refuse();
+-    return { candidates, refused: null };
++    return countRefusal() ?? { candidates, refused: null };
+   }
+ 
+   return { push, end };
+diff --git a/src/present.js b/src/present.js
+index 928fc23..6f30bd5 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -1,6 +1,6 @@
+ import { findOrder, orderGroups } from './orders.js';
+ import { tradeSummary, leftOutFills } from './summary.js';
+-import { ZERO, compare, parse, quotient, shown, subtract } from './decimal.js';
++import { ZERO, compare, exact, quotient, shown, subtract } from './decimal.js';
+ import { filterOptions, applyFilters, hasFindings, parseQuery, matches } from './filters.js';
+ import { PAGE_SIZE, pageOf, pageLabel, panelPageLabel } from './paging.js';
+ import { LANGUAGES, language, t, tn } from './i18n/index.js';
+@@ -19,13 +19,13 @@ const omission = (key, count) => count === 0 ? null
+ 
+ // Sums arrive from the summary as exact decimal text; the display scale lives in decimal.js.
+ const figure = ({ text, rounded }) => rounded ? `≈${text}` : text;
+-const sideQuantity = side => figure(shown(parse(side.filledQty)));
++const sideQuantity = side => figure(shown(exact(side.filledQty)));
+ const sideAverage = side => {
+-  const average = quotient(parse(side.notional), parse(side.pricedQty));
++  const average = quotient(exact(side.notional), exact(side.pricedQty));
+   return average === null ? NOT_AVAILABLE : figure(average);
+ };
+ const netText = (buy, sell) => {
+-  const net = subtract(parse(buy.filledQty), parse(sell.filledQty));
++  const net = subtract(exact(buy.filledQty), exact(sell.filledQty));
+   const netShown = shown(net);
+   const signed = compare(net, ZERO) > 0 && netShown.text !== '0' ? `+${netShown.text}` : netShown.text;
+   return figure({ text: signed, rounded: netShown.rounded });
+@@ -152,7 +152,7 @@ function orderStateText(entry) {
+   if (hasText(state.shown)) parts.push(state.shown);
+   if (hasText(state.rejReason)) parts.push(t('present.reason', { reason: state.rejReason }));
+   if (hasText(state.text)) parts.push(`"${state.text}"`);
+-  const quantity = filled == null ? null : parse(filled);
++  const quantity = filled == null ? null : exact(filled);
+   if (quantity !== null && compare(quantity, ZERO) > 0) {
+     const text = figure(shown(quantity));
+     parts.push(avgPx ? t('present.filledAt', { quantity: text, price: figure(avgPx) })
+@@ -173,7 +173,7 @@ function orderStoryOf(group, orders, entry) {
+ }
+ 
+ const orderFilledText = filled => {
+-  const quantity = filled == null ? null : parse(filled);
++  const quantity = filled == null ? null : exact(filled);
+   return quantity === null ? NOT_AVAILABLE : figure(shown(quantity));
+ };
+ const orderAverageText = average => average == null ? NOT_AVAILABLE : figure(average);
+diff --git a/src/readers/delimited.js b/src/readers/delimited.js
+index 86baf6f..e09d16a 100644
+--- a/src/readers/delimited.js
++++ b/src/readers/delimited.js
+@@ -1,4 +1,6 @@
+ import { t, tn } from '../i18n/index.js';
++export const MAX_CELLS = 1_000_000;
++
+ const aliases = {
+   time: ['time', 'timestamp', 'datetime', 'transacttime'],
+   kind: ['event', 'type', 'exectype', 'status'],
+@@ -91,24 +93,38 @@ function* logicalRows(text, source, delimiter) {
+   }
+ }
+ 
+-function split(line, delimiter) {
+-  if (!line.includes('"')) return line.split(delimiter);
+-  const cells = [];
++// Share quote and separator handling between counting, detection and splitting.
++// A count-only scan never makes a value, even for an unterminated quoted cell.
++function scanCells(line, delimiter, max, visit) {
++  let count = 0;
+   let start = 0;
+   do {
+-    let value = '';
++    if (++count > max) break;
+     let suffix = start;
++    let quote = -1;
+     if (line[start] === '"') {
+       const close = closingQuote(line, start + 1);
+-      const quote = close === -1 ? line.length : close;
+-      value = line.slice(start + 1, quote).replaceAll('""', '"');
++      quote = close === -1 ? line.length : close;
+       suffix = Math.min(quote + 1, line.length);
+     }
+     const end = line.indexOf(delimiter, suffix);
+-    cells.push(value + line.slice(suffix, end === -1 ? line.length : end));
+-    if (end === -1) break;
++    if (visit?.(start, quote, suffix, end === -1 ? line.length : end) === false || end === -1) break;
+     start = end + 1;
+   } while (start <= line.length);
++  return count;
++}
++
++function cellValue(line, start, quote, suffix, end) {
++  const prefix = quote === -1 ? '' : line.slice(start + 1, quote).replaceAll('""', '"');
++  return prefix + line.slice(suffix, end);
++}
++
++function split(line, delimiter) {
++  if (!line.includes('"')) return line.split(delimiter);
++  const cells = [];
++  scanCells(line, delimiter, Infinity, (start, quote, suffix, end) => {
++    cells.push(cellValue(line, start, quote, suffix, end));
++  });
+   return cells;
+ }
+ 
+@@ -149,8 +165,19 @@ function detect(text) {
+   const lineEnd = /[\r\n]/g;
+   lineEnd.lastIndex = 4096 - 1;
+   const end = lineEnd.exec(text)?.index ?? text.length;
+-  const { columns } = header(lines(text.slice(0, end)).next().value?.[0]);
+-  return columns.has('symbol') && columns.has('side') && orderIds.some(key => columns.has(key)) ? 0.9 : 0;
++  const line = lines(text.slice(0, end)).next().value?.[0];
++  if (line === undefined) return 0;
++  const columns = new Set();
++  let detected = false;
++  scanCells(line, delimiterFor(line), MAX_CELLS, (start, quote, suffix, end) => {
++    if (start === end) return;
++    const key = factOf(cellValue(line, start, quote, suffix, end));
++    if (key === undefined) return;
++    columns.add(key);
++    detected = columns.has('symbol') && columns.has('side') && orderIds.some(id => columns.has(id));
++    if (detected) return false;
++  });
++  return detected ? 0.9 : 0;
+ }
+ 
+ function record(number, values, { names, keys, columns }, filters) {
+@@ -181,6 +208,9 @@ function record(number, values, { names, keys, columns }, filters) {
+   };
+ }
+ 
++// Normalize line ends and skip empty or space-only continuation lines, as lines() does.
++const rowText = (text, start, end) => text.slice(start, end).replace(/[\r\n]+(?: +[\r\n]+)*/g, '\n');
++
+ function read(text) {
+   const bytes = new TextEncoder().encode(text).length;
+   const maxRows = 10_000;
+@@ -206,13 +236,23 @@ function read(text) {
+   };
+   if (!ok) return reading;
+ 
++  let cells = headerLine === undefined ? 0 : scanCells(headerLine, delimiter, MAX_CELLS);
++  for (const [start, end] of rows) {
++    if (cells > MAX_CELLS) break;
++    cells += scanCells(rowText(text, start, end), delimiter, MAX_CELLS - cells);
++  }
++  if (cells > MAX_CELLS) {
++    reading.ok = false;
++    reading.limit = { ok: false, bytes, messages: null,
++      warning: t('delimited.tooManyCells', { limit: '1,000,000' }) };
++    return reading;
++  }
+   const layout = header(headerLine, delimiter);
+   const expected = layout.names.length;
+   reading.filters = filterKeys.filter(key => layout.columns.has(key)).map(key => ({ key, label: t(`delimited.${key}`) }));
+   rows.forEach(([start, end], index) => {
+     const number = index + 1;
+-    // Normalize line ends and skip empty or space-only continuation lines, as lines() does.
+-    const line = text.slice(start, end).replace(/[\r\n]+(?: +[\r\n]+)*/g, '\n');
++    const line = rowText(text, start, end);
+     const values = split(line, layout.delimiter);
+     if (values.length === expected) {
+       reading.decoded.push(record(number, values, layout, reading.filters));
+diff --git a/src/sessions.js b/src/sessions.js
+index 24b4921..0c93310 100644
+--- a/src/sessions.js
++++ b/src/sessions.js
+@@ -1,3 +1,4 @@
++import { NUMBER_CHARS } from './decimal.js';
+ import { t, tn } from './i18n/index.js';
+ import { buildTimeline } from './timeline.js';
+ import { identityOf, valueOf } from './core.js';
+@@ -33,7 +34,7 @@ function sequenceBreaks(messages) {
+   const breaks = { comp: 0, sub: 0 };
+   const seen = new Set();
+   for (const { seq, possDup, sender, senderKey, fullKey, message } of messages) {
+-    if (possDup || seq === '' || /\D/.test(seq)) continue;
++    if (possDup || seq === '' || seq.length > NUMBER_CHARS || /\D/.test(seq)) continue;
+     // Identical fields imply the same endpoints under either candidate rule.
+     const key = identityOf(message);
+     if (seen.has(key)) continue;
+diff --git a/src/timeline.js b/src/timeline.js
+index 70454a4..2fdb1d1 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -1,3 +1,4 @@
++import { NUMBER_CHARS } from './decimal.js';
+ import { t } from './i18n/index.js';
+ import { enumName, lookup } from './dictionary.js';
+ import { executionKind } from './execution.js';
+@@ -15,7 +16,7 @@ const ORDER_NAMES = {
+ };
+ 
+ function integer(value) {
+-  return !value || /\D/.test(value) ? null : BigInt(value);
++  return !value || value.length > NUMBER_CHARS || /\D/.test(value) ? null : BigInt(value);
+ }
+ 
+ function describeReject(event, type, value, carried) {
+diff --git a/test/filepage-display-limits.test.js b/test/filepage-display-limits.test.js
+index bfcdfdc..46a32f2 100644
+--- a/test/filepage-display-limits.test.js
++++ b/test/filepage-display-limits.test.js
+@@ -114,10 +114,10 @@ test('test_filepage_worker_wide_card_renders_localized_field_notice', async () =
+     assertFieldNotice(rows, text);
+   };
+   check(await open(file('overflow.fix', wide(2001))), 2000, '1 more field is not shown.');
+-  check(await open(file('wide.fix', wide(200014))), 2000, '198,014 more fields are not shown.');
++  check(await open(file('wide.fix', wide(100000))), 2000, '98,000 more fields are not shown.');
+   spanish();
+   await workers.at(-1).flush();
+-  check(workers.at(-1), 2000, 'No se muestran 198,014 campos más.');
++  check(workers.at(-1), 2000, 'No se muestran 98,000 campos más.');
+   for (const lang of ['es', 'en']) {
+     if (lang === 'en') await startFiles();
+     for (const count of [2000, 24]) check(await open(file('ordinary.fix', wide(count))), count, null);
+diff --git a/test/fxl87-catalog.test.js b/test/fxl87-catalog.test.js
+index 169e4d6..8ca7a2c 100644
+--- a/test/fxl87-catalog.test.js
++++ b/test/fxl87-catalog.test.js
+@@ -7,14 +7,14 @@ test('test_catalogs_byte_warning_follows_candidate_warning', () => {
+   const key = 'limits.tooManyBytes';
+   for (const [catalog, warning, digest] of [
+     [en, 'Pasted text has {bytes} bytes; the limit is {limit} bytes. Split it into smaller parts.',
+-      '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
++      'f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850'],
+     [es, 'El texto pegado tiene {bytes} bytes; el límite es de {limit} bytes. Divídalo en partes más pequeñas.',
+-      'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
++      '199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72'],
+   ]) {
+     const keys = Object.keys(catalog);
+     expect(catalog[key]).toBe(warning);
+     expect(keys[keys.indexOf('limits.tooLarge') + 1]).toBe(key);
+-    expect(keys).toHaveLength(269);
++    expect(keys).toHaveLength(274);
+     // Verify the updated ordered pin against the actual catalogue under instrumentation too.
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(digest);
+   }
+diff --git a/test/fxl87-paste-page.test.js b/test/fxl87-paste-page.test.js
+index 5ebd0ca..3214a7d 100644
+--- a/test/fxl87-paste-page.test.js
++++ b/test/fxl87-paste-page.test.js
+@@ -64,7 +64,6 @@ test('test_page_oversized_paste_shows_byte_warning_then_recovers', async () => {
+   decode(buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1]]));
+   expect(get('#decode .warning')).toBeNull();
+   expect(get('#decode article.card')).not.toBeNull();
+-  expect(splitMessages).toHaveBeenCalledTimes(1);
+ });
+ 
+ test('test_page_oversized_paste_warning_follows_hash_language', async () => {
+diff --git a/test/fxl89-catalog.test.js b/test/fxl89-catalog.test.js
+index 64087b8..49309b9 100644
+--- a/test/fxl89-catalog.test.js
++++ b/test/fxl89-catalog.test.js
+@@ -15,8 +15,8 @@ test('test_catalogs_resend_summary_entries_match_order_and_placeholders', () =>
+   const places = text => [...text.matchAll(/\{(\w+)\}/g)].map(([, word]) => word).sort();
+   for (const key of keys) expect(places(es[key]), key).toEqual(places(en[key]));
+   // The new pin values describe both ordered runtime catalogues; the standalone check pins the source bytes.
+-  expect(keys).toHaveLength(269);
++  expect(keys).toHaveLength(274);
+   const digest = catalog => createHash('sha256').update(JSON.stringify(catalog)).digest('hex');
+-  expect(digest(en)).toBe('3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8');
+-  expect(digest(es)).toBe('c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815');
++  expect(digest(en)).toBe('f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850');
++  expect(digest(es)).toBe('199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72');
+ });
+diff --git a/test/fxl92-limits.test.js b/test/fxl92-limits.test.js
+new file mode 100644
+index 0000000..593df60
+--- /dev/null
++++ b/test/fxl92-limits.test.js
+@@ -0,0 +1,330 @@
++import { afterEach, expect, test, vi } from 'vitest';
++import { crc32, createInflateRaw, gzipSync } from 'node:zlib';
++import { analyse } from '../src/analyse.js';
++import * as decimal from '../src/decimal.js';
++import { createFileWork } from '../src/filework.js';
++import * as framing from '../src/framing.js';
++import en from '../src/i18n/en.js';
++import es from '../src/i18n/es.js';
++import { setLanguage, shownText, t } from '../src/i18n/index.js';
++import { framePaste } from '../src/limits.js';
++import * as pieces from '../src/pieces.js';
++import { present } from '../src/present.js';
++import * as delimited from '../src/readers/delimited.js';
++import { leftOutFills, tradeSummary } from '../src/summary.js';
++import { buildMessage } from './helpers/fix.js';
++
++const { splitMessages, checkMessage } = framing;
++const { createPieceReader, FILE_LIMITS } = pieces;
++const { delimitedReader } = delimited;
++const encode = text => new TextEncoder().encode(text);
++const fix = (type, fields = []) => buildMessage([[8, 'FIX.4.4'], [35, type], ...fields]);
++const wide = count => fix('0', Array.from({ length: count - 4 }, () => [58, 'x']));
++const fileOf = (data, name = 'x.log.gz') => ({ name, size: data.length,
++  slice(start, end) {
++    return { async arrayBuffer() { return Uint8Array.from(data.subarray(start, end)).buffer; } };
++  } });
++const combine = (...parts) => Buffer.concat(parts);
++function worker(limits) {
++  let reply;
++  const { handle } = createFileWork(value => { reply = value; }, { limits, turn: Infinity });
++  return {
++    async open(files, language = 'en') { await handle({ type: 'open', files, language }); return reply; },
++    async view() { await handle({ type: 'view', id: 1 }); return reply.presented; },
++  };
++}
++afterEach(() => { setLanguage('en'); vi.unstubAllGlobals(); });
++
++// Independent single-member decoder for these fixtures. Node's raw inflater
++// stops at the DEFLATE end and reports how many bytes it consumed. The wrapper
++// checks the gzip trailer and rejects any following byte in the same stream.
++function strictGzip(onStart) {
++  vi.stubGlobal('DecompressionStream', class extends TransformStream {
++    constructor(format) {
++      expect(format).toBe('gzip');
++      onStart();
++      const inflate = createInflateRaw();
++      let header = Buffer.alloc(0);
++      let trailer = Buffer.alloc(0);
++      let checksum = 0;
++      let size = 0;
++      let consumed = 0;
++      let controller;
++      let failure;
++      inflate.on('error', error => { failure?.(error); });
++      inflate.on('data', chunk => {
++        checksum = crc32(chunk, checksum);
++        size += chunk.length;
++        controller.enqueue(chunk);
++      });
++      super({
++        async transform(bytes, output) {
++          controller = output;
++          let data = Buffer.from(bytes);
++          if (header !== null) {
++            header = combine(header, data);
++            if (header.length < 10) return;
++            if (header[0] !== 31 || header[1] !== 139 || header[2] !== 8 || (header[3] & ~8)) throw new TypeError('header');
++            const end = header[3] & 8 ? header.indexOf(0, 10) + 1 : 10;
++            if (!end) return;
++            data = header.subarray(end);
++            header = null;
++          }
++          if (!data.length) return;
++          if (!trailer.length) {
++            await new Promise((resolve, reject) => {
++              failure = reject;
++              inflate.write(data, resolve);
++            });
++            const used = inflate.bytesWritten - consumed;
++            consumed += used;
++            data = data.subarray(used);
++          }
++          trailer = combine(trailer, data);
++          if (trailer.length > 8 || (trailer.length === 8 &&
++              (trailer.readUInt32LE() !== checksum || trailer.readUInt32LE(4) !== size))) {
++            inflate.destroy();
++            throw new TypeError('bad trailer or trailing bytes');
++          }
++        },
++        flush() {
++          inflate.destroy();
++          if (trailer.length !== 8) throw new TypeError('truncated member');
++        },
++      });
++    }
++  });
++}
++
++test('constants expose the six named values and FILE_LIMITS is unchanged', () => {
++  expect(framing).toHaveProperty('MESSAGE_FIELDS', 100_000);
++  expect(pieces).toHaveProperty('FILE_COUNT_LIMITS', { fields: 10_000_000, messageFields: 100_000, members: 10_000 });
++  expect(Object.isFrozen(pieces.FILE_COUNT_LIMITS)).toBe(true);
++  expect(delimited).toHaveProperty('MAX_CELLS', 1_000_000);
++  expect(decimal).toHaveProperty('NUMBER_CHARS', 64);
++  expect(FILE_LIMITS).toEqual({ bytes: 1_073_741_824, messages: 500_000 });
++});
++
++test('pasted message of exactly 100000 fields decodes with 100000 fields and no error', () => {
++  expect(splitMessages(wide(100_001))[0].tooManyFields).toBe(100_000);
++  const result = analyse(wide(100_000));
++  expect(result.ok).toBe(true);
++  expect(result.errors).toEqual([]);
++  expect(result.decoded[0].fields).toHaveLength(100_000);
++}, 30_000);
++
++test('pasted log with a 100001-field message reports too_many_fields and decodes neighbours', () => {
++  const small = wide(4);
++  const big = wide(100_001);
++  const text = `${small}\n${big}\n${small}`;
++  const start = small.length + 1;
++  expect(splitMessages(text)[1].tooManyFields).toBe(100_000);
++  expect(splitMessages(text)[1]).toEqual({ number: 2, start, end: start + big.length, fields: [], tooManyFields: 100_000 });
++  for (const [locale, message] of [
++    ['en', `Message 2: more than 100,000 fields at position ${start + 1}`],
++    ['es', `Mensaje 2: más de 100,000 campos en la posición ${start + 1}`],
++  ]) {
++    setLanguage(locale);
++    const result = analyse(text);
++    expect(result.ok).toBe(true);
++    expect(result.decoded.map(card => card.number)).toEqual([1, 3]);
++    expect(result.errors).toEqual([{ number: 2, position: start + 1, rule: 'too_many_fields', text: message }]);
++  }
++}, 30_000);
++
++test('createPieceReader with messageFields 50 reads 50-field message and refuses 51 with too_many_fields', async () => {
++  const limits = { ...FILE_LIMITS, messageFields: 50 };
++  const text = `${wide(50)}\n${wide(51)}\n${wide(4)}\n`;
++  const { candidates, refused } = createPieceReader(limits).push(encode(text));
++  expect(refused).toBeNull();
++  expect(candidates.map(candidate => [candidate.number, candidate.line, candidate.column, candidate.fields.length, candidate.error?.rule]))
++    .toEqual([[1, 1, 1, 50, undefined], [2, 2, 1, 0, 'too_many_fields'], [3, 3, 1, 4, undefined]]);
++  const work = worker(limits);
++  expect(await work.open([fileOf(encode(text), 'input.fix')])).toMatchObject({ type: 'ready', messages: 3 });
++  expect((await work.view()).cards).toMatchObject([
++    { number: '#1' }, { number: '#2', malformed: true, error: 'Message 2: more than 50 fields at line 2, column 1' }, { number: '#3' },
++  ]);
++});
++
++test('createPieceReader with fields 40 reads 40 fields and refuses 41 with the named warning', async () => {
++  const limits = { ...FILE_LIMITS, fields: 40 };
++  const exact = `${wide(40)}\n`;
++  expect(createPieceReader(limits).push(encode(exact))).toMatchObject({ refused: null, candidates: [{ error: null }] });
++  const text = `${wide(36)}\n`;
++  const malformed = '8=FIX\x019=x\x01\x01bad\x0110=000\n';
++  const reader = createPieceReader({ ...limits, messageFields: 35, messages: 1 });
++  expect(reader.push(encode(text))).toMatchObject({ refused: null, candidates: [{ error: { rule: 'too_many_fields' } }] });
++  expect(reader.push(encode(malformed))).toEqual({ candidates: [], refused: {
++    bytes: text.length + malformed.length, messages: 1, warning: 'Log has more than 40 fields; split the log into smaller chunks.',
++  } });
++  const both = createPieceReader({ ...limits, messages: 1 });
++  expect(both.push(encode(`${wide(4)}\n${wide(4)}\n${wide(33)}\n`)).refused).toMatchObject({ messages: 2,
++    warning: 'Log has more than 40 fields; split the log into smaller chunks.' });
++  const last = createPieceReader(limits);
++  expect(last.push(encode(wide(41))).refused).toBeNull();
++  expect(last.end().refused).toMatchObject({ bytes: wide(41).length, messages: 0 });
++  expect(t('pieces.tooManyFields', { limit: '10,000,000' })).toContain('10,000,000 fields');
++  const work = worker(limits);
++  expect(await work.open([fileOf(encode(text), 'a.fix'), fileOf(encode(malformed), 'b.fix')], 'es'))
++    .toMatchObject({ type: 'refused', messages: 1, bytes: text.length + malformed.length,
++      reason: 'El log tiene más de 40 campos; divídalo en partes más pequeñas.' });
++});
++
++test('frameLog reports over true and fields n+1 past the limit and only earlier candidates', () => {
++  expect(framing).toHaveProperty('frameLog');
++  const log = '35=0|10=000\n8=FIX|58=a|b|c|10=000|8=FIX\x01\x01broken\x010=x\x0110=000';
++  const expected = splitMessages(log);
++  expect(framing.frameLog(log, { fields: 8 })).toEqual({ over: false, fields: 8, candidates: expected });
++  expect(framing.frameLog(log, { fields: 6 })).toEqual({ over: true, fields: 7, candidates: expected.slice(0, 2) });
++  expect(framing.frameLog(log, { fields: 6, messages: 2 })).toEqual({ over: false, fields: 3, candidates: expected.slice(0, 2) });
++});
++
++test('pasted log of 500000 fields is analysed; 500001 fields returns the named limit refusal', () => {
++  const prefix = `${wide(100_000)}\n`.repeat(4);
++  for (const text of [wide(500_001), prefix + wide(100_001)]) {
++    const result = analyse(text);
++    expect(result.limit).toEqual({ ok: false, bytes: text.length, messages: null,
++      warning: 'Pasted log has more than 500,000 fields; split the log into smaller chunks.' });
++    expect(result).toMatchObject({ decoded: [], errors: [], sessions: [] });
++    expect(present(result)).not.toHaveProperty('cards');
++  }
++  expect(analyse(prefix + wide(100_000))).toMatchObject({ ok: true, errors: [], decoded: Array.from({ length: 5 }, () => expect.any(Object)) });
++  expect(framePaste(`${wide(4)}\n`.repeat(10_001) + wide(500_001)).limit).toMatchObject({ ok: false, messages: 10_001 });
++  expect(framePaste(wide(500_001) + 'x'.repeat(10_485_761)).limit.warning).toContain('bytes');
++}, 30_000);
++
++test('delimited read of 1000 cells x 1000 rows succeeds; one more cell refuses with the named warning', () => {
++  const header = 'clordid,symbol,side';
++  const text = header + ','.repeat(997) + `\nA,X,1${','.repeat(997)}`.repeat(999);
++  function refused(input, warning = 'Text has more than 1,000,000 cells; split it into smaller parts.') {
++    const result = analyse(input, {}, 'delimited');
++    expect(result.limit).toEqual({ ok: false, bytes: input.length, messages: null, warning });
++    expect(result).toMatchObject({ decoded: [], errors: [], orders: [] });
++  }
++  refused(text + ',');
++  const accepted = delimitedReader.read(text);
++  expect(accepted.errors).toEqual([]);
++  expect(accepted.decoded).toHaveLength(999);
++  expect(accepted.decoded.every(record => record.fields.length === 1000)).toBe(true);
++  setLanguage('es');
++  refused(text + ',', 'El texto tiene más de 1,000,000 celdas; divídalo en partes más pequeñas.');
++  setLanguage('en');
++  const hugeHeader = header + ','.repeat(999_997);
++  expect(delimitedReader.read(hugeHeader)).toMatchObject({ ok: true, decoded: [], errors: [] });
++  refused(hugeHeader + '\nA');
++  expect(delimitedReader.detect(hugeHeader + ',')).toBe(0.9);
++  refused(hugeHeader + ',');
++  const quoted = header + ','.repeat(97) + '\nA,"X,Y","1\n2"'.concat(','.repeat(97)).repeat(9999);
++  const logical = delimitedReader.read(quoted);
++  expect(logical.decoded).toHaveLength(9999);
++  expect(logical.decoded.at(-1).fields.slice(1, 3).map(field => field.value)).toEqual(['X,Y', '1\n2']);
++  refused(quoted + ',"extra,cell"');
++}, 30_000);
++
++test('delimited row limit wins over cell limit and detect stops at cell 1,000,000', () => {
++  const header = 'clordid,symbol,side';
++  const rows = '\nA,X,1'.repeat(10_000);
++  for (const [text, messages] of [[header + rows + '\nA,X,1', 10_001], [header + rows + '\n' + ','.repeat(1_000_000) + '\nA,X,1', 10_002]]) {
++    expect(delimitedReader.read(text).limit).toEqual({ ok: false, messages, bytes: text.length,
++      warning: `Text has ${text.length} bytes and ${messages} rows; split it into smaller parts.` });
++  }
++  expect(delimitedReader.detect(','.repeat(999_997) + header)).toBe(0.9);
++  expect(delimitedReader.detect(','.repeat(999_998) + header)).toBe(0);
++});
++
++test('gzip member limit refuses the fourth member with the named reason and lets another file open', async () => {
++  let started = 0;
++  strictGzip(() => started++);
++  const work = worker({ ...FILE_LIMITS, members: 3 });
++  const member = gzipSync(wide(4) + '\n');
++  const empty = gzipSync('');
++  const three = fileOf(combine(member, member, member));
++  expect(await work.open([three])).toMatchObject({ type: 'ready', messages: 3 });
++  const name = 'extra\t.log.gz';
++  const five = fileOf(combine(member, empty, member, member, member), name);
++  const before = started;
++  expect(await work.open([five])).toEqual({ type: 'refused', file: name, bytes: five.size, messages: 0,
++    reason: `${shownText(name)} has more than 3 gzip members; FIX Lens does not read gzip files with that many.` });
++  expect(started - before).toBe(3);
++  const other = fileOf(combine(member, member, member), 'other.gz');
++  expect(await work.open([three, other])).toMatchObject({ type: 'ready', messages: 6 });
++  const four = fileOf(combine(member, member, member, member), name);
++  expect(await work.open([three, other, four], 'es')).toEqual({ type: 'refused', file: name, bytes: four.size, messages: 0,
++    reason: `${shownText(name)} tiene más de 3 miembros gzip; FIX Lens no lee archivos gzip con tantos miembros.` });
++  expect(await work.open([fileOf(combine(member, member.subarray(0, -2)))])).toMatchObject({ type: 'refused', damaged: true });
++  expect(await work.open([three])).toMatchObject({ type: 'ready' });
++  const defaults = worker();
++  const data = Buffer.concat([member, ...Array(9_999).fill(empty)]);
++  expect(await defaults.open([fileOf(data)])).toMatchObject({ type: 'ready', messages: 1 });
++  expect(await defaults.open([fileOf(combine(data, empty))])).toMatchObject({ type: 'refused', reason: expect.stringContaining('10,000 gzip members') });
++}, 60_000);
++
++const qty64 = '9'.repeat(64);
++const qty65 = qty64 + '9';
++const fill = (qty, price, seq) => fix('8', [[34, seq], [49, 'A'], [56, 'B'], [37, 'O'], [17, seq],
++  [150, 'F'], [39, 2], [55, 'X'], [54, 1], [32, qty], [31, price]]);
++
++test('isDecimal and parse accept 64 chars and reject 65; exact reads any length', () => {
++  for (const value of [qty64, '-' + '9'.repeat(63), '0.' + '9'.repeat(62)]) {
++    expect(decimal.isDecimal(value)).toBe(true);
++    expect(decimal.parse(value)).not.toBeNull();
++    expect(decimal.isDecimal(value + '0')).toBe(false);
++    expect(decimal.parse(value + '0')).toBeNull();
++  }
++  expect(decimal.text(decimal.exact(qty65))).toBe(qty65);
++  const result = analyse([fill(qty64, '2', 1), fill(qty65, '2', 2), fill('1', '0.' + '9'.repeat(5_000_000), 3)].join('\n'));
++  expect(leftOutFills(result.decoded)).toBe(2);
++  expect(tradeSummary(result.decoded).rows[0].buy).toMatchObject({ fills: 1, filledQty: qty64,
++    pricedQty: qty64, notional: String(2n * BigInt(qty64)) });
++  const many = analyse(Array.from({ length: 10_000 }, (_, i) => fill(qty64, '2', i + 1)).join('\n'));
++  const total = String(BigInt(qty64) * 10_000n);
++  expect(total).toHaveLength(68);
++  expect(JSON.stringify(present(many).trades)).toContain(total);
++}, 30_000);
++
++test('64-digit integer fields are used and 65-digit fields are treated as not-a-number at every caller', () => {
++  const channel = [[49, 'A'], [56, 'B']];
++  const inSession = (type, fields) => fix(type, [...channel, ...fields]);
++  for (const [value, valid] of [[qty64, true], [qty65, false]]) {
++    const read = messages => analyse(messages.join('\n'));
++    const seq = read([inSession('0', [[34, 1], [50, 'X']]), inSession('0', [[34, value], [50, 'X']]), inSession('0', [[50, 'Y']])]);
++    expect(seq.timeline.some(event => event.name === 'SequenceGap')).toBe(valid);
++    expect(seq.pairs[0].breaks).toEqual({ comp: Number(valid), sub: Number(valid) });
++    const heartbeat = read([inSession('A', [[34, 1], [108, value]])]);
++    expect(heartbeat.sessions[0].heartbeat.interval).toBe(valid ? Number(value) : null);
++    const resend = read([inSession('2', [[34, 1], [7, value], [16, value]])]);
++    expect(Boolean(resend.timeline.find(event => event.name === 'ResendRequest').resend)).toBe(valid);
++    const reject = read([inSession('3', [[34, 1], [45, value]])]);
++    expect(Boolean(reject.timeline.find(event => event.name === 'SessionReject').detail?.includes(value))).toBe(valid);
++    const group = read([inSession('D', [[453, value], [448, 'P'], [38, value]])]).decoded[0];
++    const has = (rule, tag) => group.findings.some(finding => finding.rule === rule && finding.tag === tag);
++    expect(has('group_count', 453)).toBe(valid);
++    expect(has('bad_format', 38)).toBe(!valid);
++    expect(heartbeat.decoded[0].findings.some(f => f.rule === 'bad_format' && f.tag === 108)).toBe(false);
++    const text = wide(4).replace(/9=[0-9]+/, `9=${value}`);
++    expect(checkMessage(splitMessages(text)[0], text)).toMatchObject({ rule: 'body_length',
++      text: expect.stringContaining(valid ? String(Number(value)) : t('framing.bodyLengthNotNumber')) });
++  }
++});
++
++test('both catalogues put the five limit warnings after their named neighbours', () => {
++  const keys = Object.keys(en);
++  expect(Object.keys(es)).toEqual(keys);
++  for (const [previous, added] of [
++    ['filework.damaged', 'filework.tooManyMembers'], ['pieces.lineTooLong', 'pieces.tooManyFields'],
++    ['limits.tooManyBytes', 'limits.tooManyFields'], ['framing.checksumMismatch', 'framing.tooManyFields'],
++    ['delimited.tooLarge', 'delimited.tooManyCells'],
++  ]) {
++    expect(keys[keys.indexOf(previous) + 1]).toBe(added);
++    expect(en[added]).toContain('{limit}');
++    expect(es[added]).toContain('{limit}');
++  }
++});
++
++test('wide-card display keeps the existing omission budget below the new framing refusal', () => {
++  const accepted = present(analyse(wide(100_000))).cards[0];
++  expect(accepted.fields).toHaveLength(2000);
++  expect(accepted.moreFields).toBe('98,000 more fields are not shown.');
++  const rejected = present(analyse(wide(100_001))).cards[0];
++  expect(rejected).toMatchObject({ malformed: true, error: 'Message 1: more than 100,000 fields at position 1' });
++}, 30_000);
+diff --git a/test/i18n-catalog-bytes.check.js b/test/i18n-catalog-bytes.check.js
+index 12bf8f8..76bdffd 100644
+--- a/test/i18n-catalog-bytes.check.js
++++ b/test/i18n-catalog-bytes.check.js
+@@ -6,8 +6,8 @@ import { test } from 'node:test';
+ 
+ test('test_catalogs_source_matches_ticket_bytes', () => {
+   for (const [file, digest] of [
+-    ['en.js', '798b5f6d001f6a31d6f41d3c17b47cbe33fd19fadcf55005ec609494d15db8fc'],
+-    ['es.js', '7934035228876b941088e72680e0a074d2f59237563425a091a5acf5012daf74'],
++    ['en.js', 'd81817aec4aa9f609085e6db14ab23cb36c33827f2b2a6e70709baac694669ae'],
++    ['es.js', 'f4190a220fe854129ea4e8bcc211bd3dd77e58f553189994fd9f364b27970a8b'],
+   ]) {
+     const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
+     assert.equal(createHash('sha256').update(source).digest('hex'), digest, file);
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+index 0ac5c7b..0ddd497 100644
+--- a/test/i18n.test.js
++++ b/test/i18n.test.js
+@@ -95,8 +95,8 @@ test('test_catalogs_export_frozen_matching_entries', async () => {
+ test('test_catalogs_export_the_exact_ordered_translations', async () => {
+   // Hash the ordered exports here; the separate Node check verifies the pristine source bytes.
+   for (const [file, digest] of [
+-    ['en', '3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8'],
+-    ['es', 'c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815'],
++    ['en', 'f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850'],
++    ['es', '199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72'],
+   ]) {
+     const { default: catalog } = await load(file);
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex'), file).toBe(digest);
+diff --git a/test/page-display-limits.test.js b/test/page-display-limits.test.js
+index 2e2cc22..8b16b5c 100644
+--- a/test/page-display-limits.test.js
++++ b/test/page-display-limits.test.js
+@@ -83,10 +83,10 @@ test('test_page_pasted_wide_card_renders_localized_field_notice', async () => {
+   // Exercise an inexpensive overflow before the large fixture.
+   paste(wide(2001));
+   assertFieldNotice(2000, '1 more field is not shown.');
+-  paste(wide(200014));
+-  assertFieldNotice(2000, '198,014 more fields are not shown.');
++  paste(wide(100000));
++  assertFieldNotice(2000, '98,000 more fields are not shown.');
+   spanish();
+-  assertFieldNotice(2000, 'No se muestran 198,014 campos más.');
++  assertFieldNotice(2000, 'No se muestran 98,000 campos más.');
+   for (const lang of ['es', 'en']) {
+     if (lang === 'en') await start();
+     for (const count of [2000, 24]) {
+diff --git a/test/present-display-limits.test.js b/test/present-display-limits.test.js
+index e378fbe..fa9b0f3 100644
+--- a/test/present-display-limits.test.js
++++ b/test/present-display-limits.test.js
+@@ -32,11 +32,11 @@ test('test_present_field_boundaries_keep_order_and_localize_omissions', () => {
+ });
+ 
+ test('test_present_huge_message_returns_bounded_cloneable_data', () => {
+-  const result = analyse(wide(200014));
+-  expect(result.decoded[0].fields).toHaveLength(200014);
++  const result = analyse(wide(100000));
++  expect(result.decoded[0].fields).toHaveLength(100000);
+   const view = present(result);
+   expect(view.cards[0].fields).toHaveLength(2000);
+-  expect(view.cards[0].moreFields).toBe('198,014 more fields are not shown.');
++  expect(view.cards[0].moreFields).toBe('98,000 more fields are not shown.');
+   expect(JSON.stringify(view).length).toBeLessThan(2000000);
+   expect(structuredClone(view)).toEqual(view);
+ }, 30000);
+diff --git a/test/shown-text-contract.test.js b/test/shown-text-contract.test.js
+index e73d163..676e8bf 100644
+--- a/test/shown-text-contract.test.js
++++ b/test/shown-text-contract.test.js
+@@ -24,12 +24,12 @@ test('test_styles_display_text_uses_exact_isolation_selectors', () => {
+ test('test_catalog_regressions_ticket_hash_updates_are_exact', () => {
+   const files = [
+     ['i18n-catalog-bytes.check.js', '5d51889583b8db7d64dc5570a21ce28504f61ba27c64ad25a9d325a7444647eb', [
+-      ['798b5f6d001f6a31d6f41d3c17b47cbe33fd19fadcf55005ec609494d15db8fc', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
+-      ['7934035228876b941088e72680e0a074d2f59237563425a091a5acf5012daf74', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++      ['d81817aec4aa9f609085e6db14ab23cb36c33827f2b2a6e70709baac694669ae', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
++      ['f4190a220fe854129ea4e8bcc211bd3dd77e58f553189994fd9f364b27970a8b', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
+     ]],
+     ['i18n.test.js', 'c7c9d989447cdf0a187ba83907eb125f8fa99f6c6e5ea5b28e2577c26c6719ee', [
+-      ['3794344e841c244d5d75c071fc32851e5b796167ea44be39744cc98f127c92a8', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
+-      ['c993b39fe66072fd25778804a51a5c4e78ff541d3ab1999867a2d0e9a1567815', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
++      ['f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
++      ['199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
+     ]],
+   ];
+   for (const [file, digest, replacements] of files) {
+diff --git a/test/shown-text.test.js b/test/shown-text.test.js
+index 70830ea..cd56b7f 100644
+--- a/test/shown-text.test.js
++++ b/test/shown-text.test.js
+@@ -98,7 +98,7 @@ test('test_catalogs_ticket_entries_match_order_and_translation', () => {
+   for (const [lang, catalog, groups] of [['en', en, enGroups], ['es', es, esGroups]]) {
+     setLanguage(lang);
+     const entries = Object.entries(catalog);
+-    expect(entries).toHaveLength(269);
++    expect(entries).toHaveLength(274);
+     for (const [anchor, group] of Object.entries(groups)) {
+       const offset = entries.findIndex(([key]) => key === anchor);
+       expect(offset).toBeGreaterThanOrEqual(0);
+diff --git a/test/summary.test.js b/test/summary.test.js
+index 4a5b8ba..ff9c21c 100644
+--- a/test/summary.test.js
++++ b/test/summary.test.js
+@@ -221,15 +221,15 @@ test('test_tradeSummary_matched_correct_with_invalid_last_qty_preserves_executio
+ });
+ 
+ test('test_tradeSummary_nonfinite_numeric_inputs_do_not_poison_totals', () => {
+-  const tooLarge = `1${'0'.repeat(309)}`;
++  const tooLarge = `1${'0'.repeat(63)}`;
+   const decoded = decodeLog([
+     '35=D 55=IBM 54=1', `35=D 55=IBM 54=1 38=${tooLarge}`, '35=D 55=IBM 54=1 38=',
+     '35=D 55=IBM 54=1 38=7', noIdFill, '35=8 150=F 55=IBM 54=1 32=4',
+     `35=8 150=F 55=IBM 54=1 32=5 31=${tooLarge}`,
+   ]);
+-  // A three-hundred-digit decimal is still a decimal, so it now sums exactly instead of being dropped.
++  // A decimal of sixty-four digits (the longest read) is still a decimal, so it sums exactly instead of being dropped.
+   expect(tradeSummary(decoded)).toEqual({
+-    rows: [row('IBM', metrics(4, `1${'0'.repeat(308)}7`, 3, 12, `5${'0'.repeat(308)}6`, 8))],
++    rows: [row('IBM', metrics(4, `1${'0'.repeat(62)}7`, 3, 12, `5${'0'.repeat(62)}6`, 8))],
+     unmatched: 0,
+   });
+ });
+@@ -281,7 +281,7 @@ test('test_tradeSummary_one_thousand_valid_orders_summarize_under_one_second', (
+ });
+ 
+ test('test_tradeSummary_opposing_overflowing_notionals_do_not_produce_nan', () => {
+-  const large = `1${'0'.repeat(308)}`;
++  const large = `1${'0'.repeat(63)}`;
+   const decoded = decodeLog([
+     `35=8 150=F 55=IBM 54=1 32=${large} 31=10`,
+     `35=8 150=F 55=IBM 54=1 32=${large} 31=-10`,
+@@ -290,7 +290,7 @@ test('test_tradeSummary_opposing_overflowing_notionals_do_not_produce_nan', () =
+   expect(rows[0].buy.fills).toBe(2);
+   // Exact decimal sums cancel to zero instead of overflowing into a NaN total.
+   expect(rows[0].buy.notional).toBe('0');
+-  expect(rows[0].buy.filledQty).toBe(`2${'0'.repeat(308)}`);
++  expect(rows[0].buy.filledQty).toBe(`2${'0'.repeat(63)}`);
+ });
+ 
+ 
+-- 
+2.43.0
+

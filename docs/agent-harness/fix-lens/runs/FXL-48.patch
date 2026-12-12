@@ -1,0 +1,479 @@
+From 658ea3623d334044faf002c64537c2e22738877d Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 30 Nov 2026 18:19:08 +0100
+Subject: [PATCH] FXL-48: Report late heartbeats and link test requests
+
+---
+ src/readers/fix.js    |   7 +-
+ src/sessions.js       |  27 ++++++-
+ src/timeline.js       |  85 ++++++++++++++++++--
+ test/readers.test.js  |  18 +++++
+ test/sessions.test.js |  35 ++++++++-
+ test/timeline.test.js | 177 ++++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 336 insertions(+), 13 deletions(-)
+
+diff --git a/src/readers/fix.js b/src/readers/fix.js
+index 169b185..52f10e1 100644
+--- a/src/readers/fix.js
++++ b/src/readers/fix.js
+@@ -4,7 +4,7 @@ import { decode } from '../decode.js';
+ import { readGroups } from '../groups.js';
+ import { validate } from '../validate.js';
+ import { buildTimeline } from '../timeline.js';
+-import { sessions } from '../sessions.js';
++import { applyHeartbeat, composeSessions } from '../sessions.js';
+ import { facts } from '../facts.js';
+ 
+ const reader = { id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.' };
+@@ -49,8 +49,9 @@ const sessionCounts = {
+ 
+ function reread(result, chosen) {
+   if (!result.ok) return result;
+-  const composition = sessions(result.messages, chosen);
+-  const { events, repeatsByNumber } = buildTimeline(result.messages, composition);
++  const composition = composeSessions(result.messages, chosen);
++  const { events, repeatsByNumber, heartbeatBySession } = buildTimeline(result.messages, composition);
++  applyHeartbeat(composition.sessions, heartbeatBySession);
+   const decoded = result.decoded.map(message => {
+     const record = {
+       ...message, ...composition.of.get(message.number), repeats: repeatsByNumber.get(message.number) ?? null,
+diff --git a/src/sessions.js b/src/sessions.js
+index 67b6403..6cb5b79 100644
+--- a/src/sessions.js
++++ b/src/sessions.js
+@@ -1,3 +1,5 @@
++import { buildTimeline } from './timeline.js';
++
+ const sessionTags = new Set([8, 49, 50, 142, 56, 57, 143, 34, 35, 43, 52]);
+ 
+ // A structured key preserves field order, duplicate tags and checksum without delimiter collisions.
+@@ -85,7 +87,7 @@ function createSession(id, { pairKey, beginString, sender, target }, split) {
+   };
+ }
+ 
+-export function sessions(messages, chosen = {}) {
++export function composeSessions(messages, chosen = {}) {
+   const log = messages.map(readMessage);
+   const byPair = new Map();
+   for (const message of log) {
+@@ -126,3 +128,26 @@ export function sessions(messages, chosen = {}) {
+   }
+   return { pairs, sessions: found, of };
+ }
++
++export function applyHeartbeat(sessions, heartbeatBySession) {
++  for (const session of sessions) {
++    const { sawLogon, firstInterval, unreadable, late } = heartbeatBySession.get(session.id);
++    let note = null;
++    if (!sawLogon) note = 'No Logon in the log, so late heartbeats are not checked.';
++    else if (firstInterval === null) note = 'The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.';
++    else if (unreadable > 0) {
++      const subject = unreadable === 1 ? '1 message has' : `${unreadable} messages have`;
++      const verb = unreadable === 1 ? 'is' : 'are';
++      note = `${subject} no readable SendingTime (52) and ${verb} not checked for late heartbeats.`;
++    }
++    session.heartbeat = { interval: firstInterval === null ? null : Number(firstInterval), note };
++    session.late = late;
++  }
++}
++
++export function sessions(messages, chosen = {}) {
++  const composition = composeSessions(messages, chosen);
++  const { heartbeatBySession } = buildTimeline(messages, composition);
++  applyHeartbeat(composition.sessions, heartbeatBySession);
++  return composition;
++}
+diff --git a/src/timeline.js b/src/timeline.js
+index b915a93..7cbf77a 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -1,5 +1,5 @@
+ import { executionKind } from './execution.js';
+-import { fieldIdentity, sessions } from './sessions.js';
++import { composeSessions, fieldIdentity } from './sessions.js';
+ 
+ // Keep timeline labels independent of dictionary enum names.
+ const SESSION_NAMES = {
+@@ -84,8 +84,58 @@ function recordAnswer(pending, seq, last, isGapFill) {
+   }
+ }
+ 
++// Round-trip through ISO to reject dates JavaScript would otherwise normalize.
++function utcMilliseconds(value) {
++  const match = /^(\d{4})(\d{2})(\d{2})-(\d{2}:\d{2}:\d{2})(\.\d{3})?(?![\s\S])/.exec(value);
++  if (!match) return null;
++  const [, year, month, day, clock, fraction = '.000'] = match;
++  const iso = `${year}-${month}-${day}T${clock}${fraction}Z`;
++  const ms = Date.parse(iso);
++  return Number.isFinite(ms) && new Date(ms).toISOString() === iso ? ms : null;
++}
++
++function checkHeartbeat(stats, stream, common, type, value) {
++  const { sendingTime, sender } = common;
++  const ms = utcMilliseconds(sendingTime);
++  const previous = stream.lastTime;
++  // Even an unreadable SendingTime is the predecessor of the next message.
++  stream.lastTime = { text: sendingTime, ms };
++  if (ms === null) stats.unreadable += 1;
++  if (type === 'A') {
++    const interval = integer(value(108));
++    stats.sawLogon = true;
++    stats.activeInterval = interval > 0n ? interval : null;
++    stats.firstInterval ??= stats.activeInterval;
++    return null;
++  }
++  const interval = stats.activeInterval;
++  if (interval === null || ms === null || !previous || previous.ms === null ||
++      BigInt(ms - previous.ms) <= interval * 1200n) return null;
++  stats.late += 1;
++  const detail = `nothing from ${sender} between ${previous.text.slice(9)} and ${sendingTime.slice(9)}; the interval is ${interval} s`;
++  return { ...common, kind: 'session', name: 'HeartbeatLate', detail };
++}
++
++function queueTestRequest(event, id, waiting) {
++  if (!id) {
++    event.detail = 'no TestReqID (112)';
++    return;
++  }
++  event.detail = 'not answered in this log';
++  if (!waiting.has(id)) waiting.set(id, []);
++  waiting.get(id).push(event);
++}
++
++function answerTestRequests(event, id, waiting) {
++  const requests = waiting.get(id);
++  if (!requests) return;
++  event.detail = `answers #${requests[0].number}`;
++  for (const request of requests) request.detail = `answered by #${event.number}`;
++  waiting.delete(id);
++}
++
+ /** Build ordered FIX events with sequence state local to each session and direction. */
+-export function timeline(messages, found = sessions(messages)) {
++export function timeline(messages, found = composeSessions(messages)) {
+   return buildTimeline(messages, found).events;
+ }
+ 
+@@ -93,11 +143,15 @@ export function timeline(messages, found = sessions(messages)) {
+ export function buildTimeline(messages, found) {
+   const events = [];
+   const repeatsByNumber = new Map();
++  const heartbeatBySession = new Map();
+   const streams = new Map();
+   function streamFor(session, direction) {
+     const key = `${session}:${direction}`;
+     if (!streams.has(key)) {
+-      streams.set(key, { expected: undefined, carried: new Map(), firstByFields: new Map(), highest: 0n, pending: [] });
++      streams.set(key, {
++        expected: undefined, carried: new Map(), firstByFields: new Map(), highest: 0n, pending: [],
++        lastTime: null, testRequests: new Map(),
++      });
+     }
+     return streams.get(key);
+   }
+@@ -157,7 +211,17 @@ export function buildTimeline(messages, found) {
+       if (!carried.has(seq)) carried.set(seq, { type, number: message.number });
+     }
+ 
+-    if (repeats !== null) repeatsByNumber.set(message.number, repeats);
++    if (repeats !== null) {
++      repeatsByNumber.set(message.number, repeats);
++    } else {
++      if (!heartbeatBySession.has(session)) {
++        heartbeatBySession.set(session, {
++          sawLogon: false, activeInterval: null, firstInterval: null, unreadable: 0, late: 0,
++        });
++      }
++      const late = checkHeartbeat(heartbeatBySession.get(session), stream, common, type, value);
++      if (late) events.push(late);
++    }
+     const isOrder = type === '8' || Object.hasOwn(ORDER_NAMES, type);
+     let name = null;
+     if (type === '4') name = isGapFill ? 'GapFill' : 'Reset';
+@@ -173,13 +237,18 @@ export function buildTimeline(messages, found) {
+         execRefId: name === 'TradeCancel' || name === 'TradeCorrect' ? value(19) : null,
+         detail, repeats,
+       };
+-      if (type === '2' && repeats === null) {
+-        const opposite = streamFor(session, direction === 'ab' ? 'ba' : 'ab');
+-        queueRequest(event, integer(value(7)), integer(value(16)), value(8), opposite);
++      if (repeats === null) {
++        if (type === '2' || type === '1') {
++          const opposite = streamFor(session, direction === 'ab' ? 'ba' : 'ab');
++          if (type === '2') queueRequest(event, integer(value(7)), integer(value(16)), value(8), opposite);
++          else queueTestRequest(event, value(112), opposite.testRequests);
++        } else if (type === '0') {
++          answerTestRequests(event, value(112), stream.testRequests);
++        }
+       }
+       events.push(event);
+     }
+   }
+   for (const stream of streams.values()) finishRequests(stream);
+-  return { events, repeatsByNumber };
++  return { events, repeatsByNumber, heartbeatBySession };
+ }
+diff --git a/test/readers.test.js b/test/readers.test.js
+index 9cb2eab..79df59e 100644
+--- a/test/readers.test.js
++++ b/test/readers.test.js
+@@ -219,3 +219,21 @@ test('test_main_export_then_fix_paste_switches_reader_and_cards', async () => {
+     expect(get('#summary .order-story')).toBeNull();
+   });
+ });
++
++
++test('test_readers_fix_late_counts_are_per_session', async () => {
++  const { fixReader } = await fix();
++  const frame = (type, seq, sender, clock, tags = []) => buildMessage([
++    [8, 'FIX.4.4'], [35, type], [34, seq], [49, sender], [56, 'BUY'], [52, `20261130-${clock}`], ...tags,
++  ]);
++  const result = fixReader.read([
++    frame('A', 1, 'BRK', '10:00:00', [[108, '30']]), frame('A', 1, 'OTHER', '10:00:00', [[108, '120']]),
++    frame('0', 2, 'BRK', '10:00:37'), frame('0', 2, 'OTHER', '10:00:45'), frame('0', 3, 'BRK', '10:01:14'),
++  ].join('\n'));
++  expect(result.errors).toEqual([]);
++  for (const read of [result, fixReader.reread(result)]) {
++    expect(read.timeline.filter(e => e.name === 'HeartbeatLate').map(e => [e.number, e.session])).toEqual([[3, 1], [5, 1]]);
++    expect(read.sessions.map(s => s.late)).toEqual([2, 0]);
++    expect(read.sessions.map(s => s.heartbeat)).toEqual([{ interval: 30, note: null }, { interval: 120, note: null }]);
++  }
++});
+diff --git a/test/sessions.test.js b/test/sessions.test.js
+index b6abbb9..9971120 100644
+--- a/test/sessions.test.js
++++ b/test/sessions.test.js
+@@ -153,7 +153,7 @@ test('test_sessions_session_without_sending_time_has_exact_defaults', () => {
+   expect(result.sessions).toEqual([{
+     id: 1, pair: key(), beginString: 'FIX.4.4', a: end('A'), b: end('B'), count: { ab: 2, ba: 0 },
+     first: null, last: null, gaps: 0, tooLow: 0, resends: 0, rejects: 0, restarts: 0, late: 0,
+-    cleanEnd: false, heartbeat: null,
++    cleanEnd: false, heartbeat: { interval: null, note: 'No Logon in the log, so late heartbeats are not checked.' },
+   }]);
+ });
+ 
+@@ -201,3 +201,36 @@ test('test_sessions_default_choice_preserves_sparse_message_number_map', () => {
+   ]);
+   expect(sessions([])).toEqual({ pairs: [], sessions: [], of: new Map() });
+ });
++
++
++const noLogon = 'No Logon in the log, so late heartbeats are not checked.';
++const readable = '20261130-10:00:00';
++function heartbeatLogon(number, interval, time = readable) {
++  const logon = message(number, { type: 'A', time });
++  logon.fields.push({ tag: 108, value: interval });
++  return logon;
++}
++const heartbeatSummary = (...log) => sessions(log).sessions[0].heartbeat;
++
++test('test_sessions_heartbeat_summary_uses_first_usable_logon', () => {
++  expect(heartbeatSummary(heartbeatLogon(1, '0'), heartbeatLogon(2, '030'), heartbeatLogon(3, '10'),
++    message(4, { time: readable }))).toEqual({ interval: 30, note: null });
++});
++
++test('test_sessions_heartbeat_notes_follow_logon_precedence', () => {
++  expect(heartbeatSummary(message(1))).toEqual({ interval: null, note: noLogon });
++  expect(heartbeatSummary(heartbeatLogon(1, '0', null), heartbeatLogon(2, 'abc', null), message(3))).toEqual({
++    interval: null, note: 'The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.',
++  });
++});
++
++test('test_sessions_heartbeat_notes_count_only_nonrepeat_unreadable_messages', () => {
++  for (const [time, count, note] of [[readable, 1, '1 message has'], [null, 2, '2 messages have']]) {
++    const first = message(2, { seq: '2', time });
++    const log = [heartbeatLogon(1, '30'), first, { ...first, number: 3 },
++      message(4, { seq: '3', time: 'bad' }), message(5, { seq: '2', dup: 'Y', time: 'invalid' })];
++    expect(heartbeatSummary(...log), String(count)).toEqual({ interval: 30,
++      note: `${note} no readable SendingTime (52) and ${count === 1 ? 'is' : 'are'} not checked for late heartbeats.`,
++    });
++  }
++});
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index b1a7b09..556f248 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -734,3 +734,180 @@ test("test_timeline_resend_million_sequences_stay_in_three_runs", () => {
+     unanswered: [[1, 499999], [500001, 1000000]],
+   });
+ });
++
++
++const utc = clock => `20261130-${clock}`;
++function timed(type, seq, clock, tags = [], sender = "BRK", target = "BUY") {
++  return [type, seq, [...(clock === null ? [] : [[52, utc(clock)]]), ...tags], "FIX.4.2", sender, target];
++}
++const beat = (seq, clock, tags) => timed("0", seq, clock, tags);
++const logon = (seq, clock, interval) => timed("A", seq, clock,
++  interval === null ? [] : [[108, interval]], "BUY", "BRK");
++const lateEvents = events => events.filter(e => e.name === "HeartbeatLate");
++const lateNumbers = events => lateEvents(events).map(e => e.number);
++const runTimeline = (...specs) => timeline(messages(specs));
++
++test("test_timeline_heartbeat_late_requires_more_than_120_percent", () => {
++  const start = [logon(1, "09:59:59", "30"), beat(1, "10:00:00.000")];
++  expect(lateEvents(runTimeline(...start, beat(2, "10:00:36.000")))).toEqual([]);
++  const events = runTimeline(...start, beat(2, "10:00:36.001"));
++  expect(eventLinks(events.slice(-2))).toEqual([
++    [3, "HeartbeatLate", "nothing from BRK between 10:00:00.000 and 10:00:36.001; the interval is 30 s", null],
++    [3, "Heartbeat", null, null],
++  ]);
++  expect(lateNumbers(events)).toEqual([3]);
++});
++
++test("test_timeline_opposite_logon_replaces_the_active_interval", () => {
++  const events = runTimeline(beat(1, "09:58:50"), beat(2, "09:59:50"), logon(1, "09:59:59", "30"),
++    beat(3, "10:00:00"), beat(4, "10:00:13"), logon(2, "10:00:14", "10"), beat(5, "10:00:26"));
++  expect(eventLinks(lateEvents(events))).toEqual([
++    [7, "HeartbeatLate", "nothing from BRK between 10:00:13 and 10:00:26; the interval is 10 s", null],
++  ]);
++});
++
++test("test_timeline_unusable_logon_disables_interval_until_valid_logon", () => {
++  for (const bad of ["0", "abc", "1.5", null, "+10", " 10", "10\n"]) {
++    const input = messages([logon(1, "09:59:59", "10"), beat(1, "10:00:00"),
++      logon(2, "10:00:01", bad === "10\n" ? "10" : bad), beat(2, "10:01:00"),
++      logon(3, "10:01:01", "30"), beat(3, "10:01:37")]);
++    // The framer treats a newline as end-of-line, so exercise this field through the timeline API.
++    if (bad === "10\n") input[2].fields.find(f => f.tag === 108).value = bad;
++    expect(lateNumbers(timeline(input)), JSON.stringify(bad)).toEqual([6]);
++  }
++});
++
++test("test_timeline_logon_is_not_late_but_becomes_next_predecessor", () => {
++  const events = runTimeline(logon(1, "10:00:00", "30"), logon(2, "10:00:40", "30"),
++    timed("0", 3, "10:01:17", [], "BUY", "BRK"));
++  expect(eventLinks(lateEvents(events))).toEqual([
++    [3, "HeartbeatLate", "nothing from BUY between 10:00:40 and 10:01:17; the interval is 30 s", null],
++  ]);
++});
++
++test("test_timeline_heartbeat_late_ignores_interleaved_direction_and_session", () => {
++  const events = runTimeline(logon(1, "10:00:00", "30"), beat(1, "10:00:00"),
++    timed("A", 1, "10:00:15", [[108, "60"]], "OTHER", "BUY"),
++    timed("0", 2, "10:00:20", [], "BUY", "BRK"), timed("0", 2, "10:00:30", [], "OTHER", "BUY"),
++    beat(2, "10:00:37"));
++  expect(eventLinks(lateEvents(events))).toEqual([
++    [6, "HeartbeatLate", "nothing from BRK between 10:00:00 and 10:00:37; the interval is 30 s", null],
++  ]);
++});
++
++test("test_timeline_unreadable_sending_times_break_adjacency", () => {
++  for (const bad of ["20261130-10:00", "20260230-10:00:00", "20261130-24:00:00",
++    "20261130-10:00:00.1234", null, "20261130-10:60:00", "20261130-10:00:60",
++    "20260229-10:00:00", "20261301-10:00:00", "20261130-10:01:18\n"]) {
++    const input = messages([logon(1, "09:59:59", "30"), beat(1, "10:00:00"),
++      beat(2, bad === null ? null : "10:00:00"), beat(3, "10:00:40"), beat(4, "10:01:17")]);
++    if (bad !== null) input[2].fields.find(f => f.tag === 52).value = bad;
++    expect(lateNumbers(timeline(input)), JSON.stringify(bad)).toEqual([5]);
++  }
++});
++
++test("test_timeline_utc_leap_day_rollover_is_late_in_log_order", () => {
++  const earlier = "20240229-23:59:50", later = "20240301-00:00:30";
++  const eventsFor = (first, second) => runTimeline(logon(1, null, "30"),
++    beat(1, null, [[52, first]]), beat(2, null, [[52, second]]));
++  expect(eventLinks(lateEvents(eventsFor(earlier, later)))).toEqual([
++    [3, "HeartbeatLate", "nothing from BRK between 23:59:50 and 00:00:30; the interval is 30 s", null],
++  ]);
++  expect(lateEvents(eventsFor(later, earlier))).toEqual([]);
++});
++
++test("test_timeline_heartbeat_late_has_exact_shape_after_sequence_event", () => {
++  for (const [seq, tags, sequenceName] of [[5, [], "SequenceGap"], [1, [], "SequenceTooLow"], [1, possDup, "Resent"]]) {
++    const events = runTimeline(logon(1, null, "030"), beat(2, "10:00:00"), beat(seq, "10:00:37", tags));
++    expect(names(events.filter(e => e.number === 3))).toEqual([sequenceName, "HeartbeatLate", "Heartbeat"]);
++    expect(lateEvents(events)).toEqual([{
++      number: 3, sendingTime: utc("10:00:37"), sender: "BRK", target: "BUY", seqNum: String(seq), session: 1,
++      kind: "session", name: "HeartbeatLate", clOrdId: null, orderId: null, origClOrdId: null,
++      execRefId: null, repeats: null, detail: "nothing from BRK between 10:00:00 and 10:00:37; the interval is 30 s",
++    }]);
++  }
++});
++
++test("test_timeline_heartbeat_late_is_emitted_without_own_event", () => {
++  const events = runTimeline(logon(1, null, "30"), beat(1, "10:00:00"), timed("Z", 2, "10:00:37"));
++  expect(names(events.filter(e => e.number === 3))).toEqual(["HeartbeatLate"]);
++});
++
++test("test_timeline_identical_repeat_does_not_replace_heartbeat_predecessor", () => {
++  const first = beat(1, "10:00:30");
++  const events = runTimeline(logon(1, null, "30"), first, beat(2, "10:00:50"), first,
++    beat(3, "10:01:20"), beat(4, "10:01:57"));
++  expect(eventLinks(events.filter(e => e.number === 4))).toEqual([[4, "Heartbeat", null, 2]]);
++  expect(lateNumbers(events)).toEqual([6]);
++});
++
++test("test_timeline_linked_resend_does_not_hide_heartbeat_silence", () => {
++  const events = runTimeline(logon(1, null, "30"), beat(1, "10:00:00"),
++    beat(1, "10:00:20", possDup), beat(2, "10:00:37"));
++  expect(eventLinks(events.filter(e => e.number === 3))).toEqual([
++    [3, "Resent", "repeats #2", null], [3, "Heartbeat", null, 2],
++  ]);
++  expect(eventLinks(lateEvents(events))).toEqual([
++    [4, "HeartbeatLate", "nothing from BRK between 10:00:00 and 10:00:37; the interval is 30 s", null],
++  ]);
++});
++
++test("test_timeline_repeat_logon_does_not_change_current_interval", () => {
++  const initial = timed("A", 1, "10:00:00", [[108, "30"]]);
++  for (const copy of [initial, timed("A", 1, "10:00:08", [[108, "30"], ...possDup])]) {
++    const events = runTimeline(initial, beat(2, "10:00:02"), logon(1, "10:00:05", "10"), copy,
++      beat(3, "10:00:15"));
++    expect(eventLinks(events.filter(e => e.number === 4 && e.name === "Logon"))).toEqual([[4, "Logon", null, 1]]);
++    expect(eventLinks(lateEvents(events))).toEqual([
++      [5, "HeartbeatLate", "nothing from BRK between 10:00:02 and 10:00:15; the interval is 10 s", null],
++    ]);
++  }
++});
++
++function testTraffic(type, seq, id, { reverse = false, other = false, clock = null, dup = false } = {}) {
++  const sender = reverse ? "BUY" : "BRK", target = reverse ? (other ? "OTHER" : "BRK") : "BUY";
++  return timed(type, seq, clock, [...(id === null ? [] : [[112, id]]), ...(dup ? possDup : [])], sender, target);
++}
++const request = (seq, id, options) => testTraffic("1", seq, id, options);
++const reply = (seq, id, options) => testTraffic("0", seq, id, { reverse: true, ...options });
++const testLinks = events => eventLinks(events.filter(e => e.name === "Heartbeat" || e.name === "TestRequest"));
++
++test("test_timeline_test_request_links_first_later_matching_heartbeat", () => {
++  const events = runTimeline(reply(1, "T1"), request(1, "T1", { clock: "10:00:30" }), reply(2, "T2"),
++    reply(2, "T1", { reverse: false }), reply(1, "T1", { other: true }),
++    reply(3, "T1", { clock: "10:00:00" }), reply(4, "T1"));
++  expect(testLinks(events)).toEqual([
++    [1, "Heartbeat", null, null], [2, "TestRequest", "answered by #6", null], [3, "Heartbeat", null, null],
++    [4, "Heartbeat", null, null], [5, "Heartbeat", null, null], [6, "Heartbeat", "answers #2", null],
++    [7, "Heartbeat", null, null],
++  ]);
++});
++
++test("test_timeline_test_request_details_distinguish_absent_id_and_no_reply", () => {
++  const events = runTimeline(request(1, "T1"), request(2, null), request(3, ""),
++    reply(1, null), reply(2, ""), reply(3, "unrelated"));
++  expect(testLinks(events)).toEqual([
++    [1, "TestRequest", "not answered in this log", null], [2, "TestRequest", "no TestReqID (112)", null],
++    [3, "TestRequest", "no TestReqID (112)", null], [4, "Heartbeat", null, null],
++    [5, "Heartbeat", null, null], [6, "Heartbeat", null, null],
++  ]);
++});
++
++test("test_timeline_one_heartbeat_answers_all_waiting_requests_with_its_id", () => {
++  expect(testLinks(runTimeline(request(1, "T1"), request(2, "T1"), reply(1, "T1"), request(3, "T1")))).toEqual([
++    [1, "TestRequest", "answered by #3", null], [2, "TestRequest", "answered by #3", null],
++    [3, "Heartbeat", "answers #1", null], [4, "TestRequest", "not answered in this log", null],
++  ]);
++});
++
++test("test_timeline_repeated_test_requests_and_heartbeats_do_not_participate", () => {
++  const first = request(1, "T1"), answer = reply(1, "T1");
++  for (const [repeatRequest, repeatReply] of [[first, answer], [request(1, "T1", { dup: true }), reply(1, "T1", { dup: true })]]) {
++    const events = runTimeline(first, repeatRequest, answer, request(2, "T1"), repeatReply);
++    expect(testLinks(events)).toEqual([
++      [1, "TestRequest", "answered by #3", null], [2, "TestRequest", null, 1],
++      [3, "Heartbeat", "answers #1", null], [4, "TestRequest", "not answered in this log", null],
++      [5, "Heartbeat", null, 3],
++    ]);
++  }
++});
+-- 
+2.43.0
+

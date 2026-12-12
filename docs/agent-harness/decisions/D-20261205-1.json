@@ -1,0 +1,8 @@
+{
+  "id": "D-20261205-1",
+  "action": "refresh_copies",
+  "repo": "recon-desk",
+  "key": "RCD-11",
+  "commit": "84f3594ed95f58ae270419655ca4e1aa45f3e89a",
+  "reason": "Recon Desk phase 2: technical design v2.0 sections 15 to 25 (Ubay Gonzalez approved the design in advance on 2026-12-05 (\"preapproved, I dont want it stopped\")), tickets RCD-11 to RCD-18 and 71 new hidden tests in eight files (254 in all). Six phase 1 hidden tests change only as design section 23 allows (whole objects and exact key sets accept new keys; one counts test uses a CANCEL with no ref_exec_id, still rejected; the OpenAPI test allows the phase 2 routes). One test is retired by D-20261205-2. Checked in a throwaway container: on the landed RCD-10 code 183 hidden tests pass and the 71 new ones fail; on a reference build of RCD-11 to RCD-18 made by a second agent from the design and tickets alone, all 254 pass, and at each of its eight commits every test due by that ticket passes with no test that passed earlier failing later. No card runs (STATE.md: last change FXL-70 finished, 2026-12-04 22:52), so no card reads the copies while they change."
+}

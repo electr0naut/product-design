@@ -1,0 +1,7 @@
+{
+  "id": "D-20261209-4",
+  "action": "refresh_copies",
+  "key": "FXL-84",
+  "commit": "5cc4ec19ebfe3a18e064f065ac3fbd9fba3ac338",
+  "reason": "After FXL-84, which landed with no regression (1,164 of 1,184 on the runner; the reviewer's own run of the whole hidden suite on the landed code gives the same count and the same 20 failing tests, all of FXL-85 and FXL-86): acc-filepage, acc-i18n-page, acc-keep, acc-page and acc-release are replaced by the copies FXL-85 needs, run with the whole hidden suite on the reference build (84 files, 1,184 tests, none failed). No FIX Lens card runs: the queue is empty."
+}

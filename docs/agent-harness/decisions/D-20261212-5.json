@@ -1,0 +1,7 @@
+{
+  "id": "D-20261212-5",
+  "action": "refresh_copies",
+  "key": "FXL-91",
+  "commit": "ff48bdb750e316f402a9f52328837ddec50e3d4b",
+  "reason": "After FXL-90, which landed with no regression (1,323 of 1,323 hidden tests on the runner, no fix pass, no blocking finding; the reviewer applied its patch to FXL-89, found its test-line edits identical to the fifteen permitted lines and no new catalogue pin, and ran the repository suite: 1,180 of 1,180): acc-filepage, acc-headers-meta and acc-page are replaced by the copies FXL-91 needs, and acc-policy-meta and acc-vendor-hashes are new (91 files). Checked with the whole hidden suite on the reference change; only the edited tests change result. No FIX Lens card runs: FXL-90 completed."
+}

@@ -1,0 +1,484 @@
+From 135a76011bb3ef2a4642b426699f099e7f7910c7 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Sun, 6 Dec 2026 00:06:30 +0100
+Subject: [PATCH] RCD-17: Add day sign-off and history
+
+---
+ src/recondesk/api/brokers.py              |   3 +-
+ src/recondesk/api/days.py                 | 103 ++++++++++++--
+ src/recondesk/ingest.py                   |  14 +-
+ src/recondesk/migrations/0011_signoff.sql |  16 +++
+ tests/test_migrate.py                     |  20 +--
+ tests/test_openapi.py                     |   2 +
+ tests/test_signoffs.py                    | 163 ++++++++++++++++++++++
+ 7 files changed, 293 insertions(+), 28 deletions(-)
+ create mode 100644 src/recondesk/migrations/0011_signoff.sql
+ create mode 100644 tests/test_signoffs.py
+
+diff --git a/src/recondesk/api/brokers.py b/src/recondesk/api/brokers.py
+index 23e7a38..175535a 100644
+--- a/src/recondesk/api/brokers.py
++++ b/src/recondesk/api/brokers.py
+@@ -121,7 +121,8 @@ def _store(
+             # Matching locks only its day and reads the committed setting without
+             # taking the advisory lock. If it sees the old value, this requeues it.
+             conn.execute(
+-                "UPDATE days SET requested_seq = requested_seq + 1 WHERE broker = %s",
++                "UPDATE days SET requested_seq = requested_seq + 1"
++                " WHERE broker = %s AND signoff_id IS NULL",
+                 (broker,),
+             )
+         return _detail(conn, broker, tolerance), changed
+diff --git a/src/recondesk/api/days.py b/src/recondesk/api/days.py
+index a741d00..197a26d 100644
+--- a/src/recondesk/api/days.py
++++ b/src/recondesk/api/days.py
+@@ -1,4 +1,4 @@
+-"""Read days, their counts and pending records (sections 8, 10 and 21)."""
++"""Read days and pending records, and manage sign-off (sections 8, 10, 19 and 21)."""
+ 
+ from __future__ import annotations
+ 
+@@ -18,11 +18,16 @@ router = APIRouter()
+ #: The break types a day always counts, whatever breaks it holds.
+ BREAK_TYPES = ("MISSING_INTERNAL", "MISSING_BROKER", "MISMATCH")
+ 
+-#: The columns read from ``days``, in the order of the answer's fields.
+-COLUMNS = "broker, trade_date, requested_seq, matched_seq, last_matched_at"
++#: Read active sign-off metadata via the day's reference, not the history's newest row.
++DAY_SELECT = (
++    "SELECT d.broker, d.trade_date, d.requested_seq, d.matched_seq, d.last_matched_at,"
++    " d.signoff_id, d.changed_by_load, s.signed_by, s.signed_at"
++    " FROM days AS d LEFT JOIN signoffs AS s ON s.id = d.signoff_id"
++)
++DAY_DETAIL = DAY_SELECT + " WHERE d.broker = %s AND d.trade_date = %s"
+ 
+ #: The order the design states: trade date descending, then broker.
+-ORDER = " ORDER BY trade_date DESC, broker ASC LIMIT %s OFFSET %s"
++ORDER = " ORDER BY d.trade_date DESC, d.broker ASC LIMIT %s OFFSET %s"
+ 
+ 
+ @router.get("/api/v1/days")
+@@ -64,6 +69,77 @@ def get_day(
+     return day
+ 
+ 
++@router.post("/api/v1/days/{broker}/{trade_date}/signoff", status_code=201)
++def sign_off(
++    request: Request,
++    broker: str,
++    trade_date: str,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Sign off a fully matched day with no open breaks (operator only via middleware)."""
++    scope = (_broker(broker), _trade_date(trade_date))
++    with db.connect(request.app.state.settings.database_url) as conn:
++        # Matching, operator pairing, and requeueing all serialize on this row.
++        day = conn.execute(
++            "SELECT requested_seq, matched_seq, signoff_id FROM days"
++            " WHERE broker = %s AND trade_date = %s FOR UPDATE",
++            scope,
++        ).fetchone()
++        if day is None:
++            raise ApiError(404, NOT_FOUND, "Not found.")
++        requested_seq, matched_seq, signoff_id = day
++        if requested_seq > matched_seq:
++            raise ApiError(409, "DAY_BEING_MATCHED", "The day is being matched.")
++        if signoff_id is not None:
++            raise ApiError(409, "ALREADY_SIGNED_OFF", "The day is already signed off.")
++        (open_breaks,) = conn.execute(
++            "SELECT count(*) FROM breaks WHERE broker = %s AND trade_date = %s AND state = 'OPEN'",
++            scope,
++        ).fetchone()
++        if open_breaks:
++            raise ApiError(
++                409, "DAY_HAS_OPEN_BREAKS", "The day has open breaks.",
++                details={"open_breaks": open_breaks},
++            )
++        (signoff_id,) = conn.execute(
++            "INSERT INTO signoffs (broker, trade_date, signed_by) VALUES (%s, %s, %s) RETURNING id",
++            (*scope, account),
++        ).fetchone()
++        conn.execute(
++            "UPDATE days SET signoff_id = %s, changed_by_load = NULL"
++            " WHERE broker = %s AND trade_date = %s",
++            (signoff_id, *scope),
++        )
++        row = conn.execute(DAY_DETAIL, scope).fetchone()
++        return _day_item(conn, row)
++
++
++@router.get("/api/v1/days/{broker}/{trade_date}/signoffs")
++def list_signoffs(
++    request: Request,
++    broker: str,
++    trade_date: str,
++    account: str = Depends(authenticate),
++) -> list[dict[str, Any]]:
++    """List a day's entire sign-off history, oldest first."""
++    scope = (_broker(broker), _trade_date(trade_date))
++    with db.connect(request.app.state.settings.database_url) as conn:
++        day = conn.execute(
++            "SELECT 1 FROM days WHERE broker = %s AND trade_date = %s", scope
++        ).fetchone()
++        if day is None:
++            raise ApiError(404, NOT_FOUND, "Not found.")
++        rows = conn.execute(
++            "SELECT id, signed_by, signed_at FROM signoffs"
++            " WHERE broker = %s AND trade_date = %s ORDER BY signed_at, id",
++            scope,
++        ).fetchall()
++    return [
++        {"id": entry_id, "signed_by": actor, "signed_at": values.write_time(at)}
++        for entry_id, actor, at in rows
++    ]
++
++
+ @router.get("/api/v1/days/{broker}/{trade_date}/held")
+ def list_held(
+     request: Request,
+@@ -131,11 +207,11 @@ def _read_days(
+     limit: int,
+ ) -> dict[str, Any]:
+     """One page of the days, on a connection of this request's own."""
+-    where = "" if broker is None else " WHERE broker = %s"
++    where = "" if broker is None else " WHERE d.broker = %s"
+     params: tuple[Any, ...] = () if broker is None else (broker,)
+     # Only whole, fixed fragments are joined here; every value travels as a parameter.
+-    count_statement = f"SELECT count(*) FROM days{where}"
+-    statement = f"SELECT {COLUMNS} FROM days{where}{ORDER}"
++    count_statement = f"SELECT count(*) FROM days AS d{where}"
++    statement = DAY_SELECT + where + ORDER
+     with db.connect(database_url) as conn:
+         total = conn.execute(count_statement, params).fetchone()[0]
+         rows = conn.execute(statement, (*params, limit, offset)).fetchall()
+@@ -145,15 +221,17 @@ def _read_days(
+ 
+ def _read_day(database_url: str, broker: str, trade_date: date) -> dict[str, Any] | None:
+     """The day with this key and its counts, or None."""
+-    statement = f"SELECT {COLUMNS} FROM days WHERE broker = %s AND trade_date = %s"
+     with db.connect(database_url) as conn:
+-        row = conn.execute(statement, (broker, trade_date)).fetchone()
++        row = conn.execute(DAY_DETAIL, (broker, trade_date)).fetchone()
+         return None if row is None else _day_item(conn, row)
+ 
+ 
+ def _day_item(conn: Any, row: tuple[Any, ...]) -> dict[str, Any]:
+     """One day, with its counts, as the design writes it."""
+-    broker, trade_date, requested_seq, matched_seq, last_matched_at = row
++    (
++        broker, trade_date, requested_seq, matched_seq, last_matched_at,
++        signoff_id, changed_by_load, signed_by, signed_at,
++    ) = row
+     return {
+         "broker": broker,
+         "trade_date": values.write_date(trade_date),
+@@ -162,6 +240,11 @@ def _day_item(conn: Any, row: tuple[Any, ...]) -> dict[str, Any]:
+             None if last_matched_at is None else values.write_time(last_matched_at)
+         ),
+         "counts": _counts(conn, broker, trade_date),
++        "signed_off": signoff_id is not None,
++        "signed_off_at": None if signed_at is None else values.write_time(signed_at),
++        "signed_off_by": signed_by,
++        "changed_after_signoff": changed_by_load is not None,
++        "changed_by_load": changed_by_load,
+     }
+ 
+ 
+diff --git a/src/recondesk/ingest.py b/src/recondesk/ingest.py
+index b0624e7..05de538 100644
+--- a/src/recondesk/ingest.py
++++ b/src/recondesk/ingest.py
+@@ -66,7 +66,7 @@ def store(
+     rejections.extend(result.rejections)
+     _insert_rejections(conn, load_id, rejections)
+     for broker, trade_date in sorted(days):
+-        _bump_day(conn, broker, trade_date)
++        _bump_day(conn, broker, trade_date, load_id)
+     held = conn.execute(
+         "SELECT count(*) FROM held_records WHERE load_id = %s AND outcome IS NULL", (load_id,)
+     ).fetchone()[0]
+@@ -314,14 +314,14 @@ def _insert_rejections(conn: psycopg.Connection, load_id: int, rejections: list[
+         )
+ 
+ 
+-def _bump_day(conn: psycopg.Connection, broker: str, trade_date: date) -> None:
+-    """Create the day's row if needed and mark that a load asked for a match."""
++def _bump_day(conn: psycopg.Connection, broker: str, trade_date: date, load_id: int) -> None:
++    """Create the day's row if needed and record the load that asked for a match."""
+     conn.execute(
+-        "INSERT INTO days (broker, trade_date, requested_seq, matched_seq)"
+-        " VALUES (%s, %s, 1, 0)"
++        "INSERT INTO days (broker, trade_date, requested_seq, matched_seq, last_load_id)"
++        " VALUES (%s, %s, 1, 0, %s)"
+         " ON CONFLICT (broker, trade_date)"
+-        " DO UPDATE SET requested_seq = days.requested_seq + 1",
+-        (broker, trade_date),
++        " DO UPDATE SET requested_seq = days.requested_seq + 1, last_load_id = EXCLUDED.last_load_id",
++        (broker, trade_date, load_id),
+     )
+ 
+ 
+diff --git a/src/recondesk/migrations/0011_signoff.sql b/src/recondesk/migrations/0011_signoff.sql
+new file mode 100644
+index 0000000..d1c500e
+--- /dev/null
++++ b/src/recondesk/migrations/0011_signoff.sql
+@@ -0,0 +1,16 @@
++-- Day sign-off and retained history (technical design, section 19).
++CREATE TABLE signoffs (
++    id BIGSERIAL PRIMARY KEY,
++    broker TEXT NOT NULL,
++    trade_date DATE NOT NULL,
++    signed_by TEXT NOT NULL,
++    signed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    FOREIGN KEY (broker, trade_date) REFERENCES days (broker, trade_date)
++);
++
++CREATE INDEX signoffs_day_history ON signoffs (broker, trade_date, signed_at, id);
++
++ALTER TABLE days
++    ADD COLUMN signoff_id BIGINT REFERENCES signoffs (id),
++    ADD COLUMN changed_by_load BIGINT REFERENCES loads (id),
++    ADD COLUMN last_load_id BIGINT REFERENCES loads (id);
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index 47535db..a4324c1 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -47,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+-    assert migrate.current(database_url) == 10
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
++    assert migrate.current(database_url) == 11
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -122,9 +122,9 @@ def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
+     assert migrate.upgrade(database_url, tmp_path) == [1, 2]
+ 
+     _insert_execution(database_url, "SELL")
+-    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7, 8, 9, 10]
+-    assert migrate.current(database_url) == 10
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
++    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7, 8, 9, 10, 11]
++    assert migrate.current(database_url) == 11
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+     with psycopg.connect(database_url, autocommit=True) as conn:
+         kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
+     assert [tuple(row) for row in kept] == [("E-1", "SELL")]
+@@ -153,7 +153,7 @@ def test_upgrade_v4_with_stored_executions_backfills_version_one(tmp_path, setti
+     _insert_execution(database_url, "SELL_SHORT")
+     with psycopg.connect(database_url) as conn:
+         execution_id, load_id = conn.execute("SELECT id, load_id FROM executions").fetchone()
+-    assert migrate.upgrade(database_url) == [5, 6, 7, 8, 9, 10]
++    assert migrate.upgrade(database_url) == [5, 6, 7, 8, 9, 10, 11]
+     uri = f"/api/v1/executions/{execution_id}"
+     auth = ("operator", settings.operator_password)
+     with TestClient(create_app(settings)) as client:
+@@ -212,7 +212,7 @@ def test_upgrade_v5_with_existing_load_defaults_held_to_zero(tmp_path, settings,
+             "INSERT INTO loads (source, filename, loaded_by, loaded_at, accepted, repeats, rejected)"
+             " VALUES ('internal', 'old.csv', 'tester', '2026-02-03T14:30:00Z', 2, 1, 3) RETURNING id"
+         ).fetchone()
+-    assert migrate.upgrade(database_url) == [6, 7, 8, 9, 10]
++    assert migrate.upgrade(database_url) == [6, 7, 8, 9, 10, 11]
+     auth = ("viewer", settings.viewer_password)
+     with TestClient(create_app(settings)) as client:
+         load = client.get(f"/api/v1/loads/{load_id}", auth=auth)
+diff --git a/tests/test_openapi.py b/tests/test_openapi.py
+index 1e42364..b79ab9a 100644
+--- a/tests/test_openapi.py
++++ b/tests/test_openapi.py
+@@ -24,6 +24,8 @@ EXPECTED_PATHS = {
+     "/api/v1/days": {"get"},
+     "/api/v1/days/{broker}/{trade_date}": {"get"},
+     "/api/v1/days/{broker}/{trade_date}/held": {"get"},
++    "/api/v1/days/{broker}/{trade_date}/signoff": {"post"},
++    "/api/v1/days/{broker}/{trade_date}/signoffs": {"get"},
+     "/api/v1/executions": {"get"},
+     "/api/v1/executions/{id}": {"get"},
+     "/api/v1/executions/{id}/versions": {"get"},
+diff --git a/tests/test_signoffs.py b/tests/test_signoffs.py
+new file mode 100644
+index 0000000..a69e44e
+--- /dev/null
++++ b/tests/test_signoffs.py
+@@ -0,0 +1,163 @@
++"""Day sign-off and history (RCD-17)."""
++
++import psycopg
++
++from recondesk import matching, values
++from test_brokers import BREAKS, DAYS, _get, _put
++from test_days import OPERATOR, VIEWER, _post, _row
++
++FIRST = "2026-02-03"
++SECOND = "2026-02-04"
++DAY = f"{DAYS}/BRK1/{FIRST}"
++SIGNOFF = f"{DAY}/signoff"
++HISTORY = f"{DAY}/signoffs"
++UNSIGNED = {
++    "signed_off": False,
++    "signed_off_at": None,
++    "signed_off_by": None,
++    "changed_after_signoff": False,
++    "changed_by_load": None,
++}
++
++
++def _matched_day(client, database_url):
++    _post(client, [_row()])
++    _post(client, [_row()], source="internal")
++    assert matching.run_pending(database_url) == 1
++
++
++def _sign(client, day=DAY):
++    response = client.post(f"{day}/signoff", auth=OPERATOR)
++    assert response.status_code == 201, response.text
++    return response.json()
++
++
++def _error(response, status, code):
++    assert response.status_code == status, response.text
++    error = response.json()["error"]
++    assert error["code"] == code
++    return error["details"]
++
++
++def test_signoff_matched_day_returns_signed_day(client, database_url):
++    _matched_day(client, database_url)
++    before = _get(client, DAY)
++    # The five sign-off keys extend the day without renaming or dropping old keys.
++    assert before.keys() == (
++        {"broker", "trade_date", "matching", "last_matched_at", "counts"} | UNSIGNED.keys()
++    )
++    assert {key: before[key] for key in UNSIGNED} == UNSIGNED
++    assert _get(client, HISTORY) == []
++
++    signed = _sign(client)
++    assert values.parse_time(signed["signed_off_at"]) is not None
++    assert signed == dict(
++        before, signed_off=True, signed_off_by="operator", signed_off_at=signed["signed_off_at"]
++    )
++    assert _get(client, DAY) == signed
++    assert _get(client, DAYS)["items"] == [signed]
++    (entry,) = _get(client, HISTORY)
++    assert type(entry["id"]) is int
++    assert entry == {"id": entry["id"], "signed_by": "operator", "signed_at": signed["signed_off_at"]}
++
++
++def test_signoffs_multiple_history_rows_returns_oldest_first(client, database_url):
++    _post(client, [_row(), _row(trade_date=SECOND)])
++    assert _get(client, HISTORY) == []
++    with psycopg.connect(database_url) as conn:
++        ids = []
++        for day, timestamp in [(FIRST, 3), (FIRST, 2), (SECOND, 1), (FIRST, 2)]:
++            (entry_id,) = conn.execute(
++                "INSERT INTO signoffs (broker, trade_date, signed_by, signed_at)"
++                " VALUES ('BRK1', %s, 'operator', %s) RETURNING id",
++                (day, f"2026-03-0{timestamp}T00:00:00Z"),
++            ).fetchone()
++            ids.append(entry_id)
++    assert _get(client, HISTORY) == [
++        {"id": ids[index], "signed_by": "operator", "signed_at": f"2026-03-0{timestamp}T00:00:00Z"}
++        for index, timestamp in [(1, 2), (3, 2), (0, 3)]
++    ]
++    assert _get(client, DAY)["signed_off"] is False
++
++
++def test_signoff_two_open_breaks_returns_count(client, database_url):
++    _post(client, [_row(price="72.51"), _row(exec_id="E-2")])
++    _post(client, [_row()], source="internal")
++    assert matching.run_pending(database_url) == 1
++    details = _error(client.post(SIGNOFF, auth=OPERATOR), 409, "DAY_HAS_OPEN_BREAKS")
++    assert type(details["open_breaks"]) is int
++    assert details["open_breaks"] == 2
++    day = _get(client, DAY)
++    assert {key: day[key] for key in UNSIGNED} == UNSIGNED
++    assert _get(client, HISTORY) == []
++
++
++def test_signoff_already_signed_day_returns_conflict(client, database_url):
++    _matched_day(client, database_url)
++    signed = _sign(client)
++    history = _get(client, HISTORY)
++    assert len(history) == 1
++    _error(client.post(SIGNOFF, auth=OPERATOR), 409, "ALREADY_SIGNED_OFF")
++    assert _get(client, DAY) == signed
++    assert _get(client, HISTORY) == history
++
++
++def test_signoff_pending_day_returns_being_matched(client, database_url):
++    _post(client, [_row()])
++    _post(client, [_row()], source="internal")
++    _error(client.post(SIGNOFF, auth=OPERATOR), 409, "DAY_BEING_MATCHED")
++    assert _get(client, HISTORY) == []
++    assert matching.run_pending(database_url) == 1
++    _sign(client)
++    history = _get(client, HISTORY)
++    _post(client, [_row(exec_id="E-2")])
++    pending = _get(client, DAY)
++    assert pending["signed_off"] and pending["matching"]
++    _error(client.post(SIGNOFF, auth=OPERATOR), 409, "DAY_BEING_MATCHED")
++    assert _get(client, HISTORY) == history
++
++
++def test_signoff_unknown_day_returns_not_found(client):
++    _error(client.post(SIGNOFF, auth=OPERATOR), 404, "NOT_FOUND")
++    _error(client.get(HISTORY, auth=VIEWER), 404, "NOT_FOUND")
++    # Distinguish the route's unknown-day response from a missing route.
++    _post(client, [_row(trade_date=SECOND)])
++    assert _get(client, f"{DAYS}/BRK1/{SECOND}/signoffs") == []
++
++
++def test_signoff_viewer_post_returns_forbidden(client, database_url):
++    _matched_day(client, database_url)
++    _error(client.post(SIGNOFF, auth=VIEWER), 403, "FORBIDDEN")
++    assert _get(client, DAY)["signed_off"] is False
++    assert _get(client, HISTORY) == []
++
++
++def test_tolerance_change_signed_day_preserves_match(client, database_url):
++    _post(client, [_row(trade_date=day, price="72.51") for day in (FIRST, SECOND)])
++    _post(client, [_row(trade_date=day) for day in (FIRST, SECOND)], source="internal")
++    assert matching.run_pending(database_url) == 2
++    urls = {
++        item["trade_date"]: f"{BREAKS}/{item['id']}"
++        for item in _get(client, BREAKS)["items"]
++    }
++    assert urls.keys() == {FIRST, SECOND}
++    _put(client, "0.01")
++    assert matching.run_pending(database_url) == 2
++    signed = _sign(client)
++    first_break = _get(client, urls[FIRST])
++    second_break = _get(client, urls[SECOND])
++    assert first_break["state"] == second_break["state"] == "CLOSED"
++    assert signed["counts"]["agree"] == 1
++    second_day = f"{DAYS}/BRK1/{SECOND}"
++    assert _get(client, second_day)["counts"]["agree"] == 1
++
++    _put(client, "0")
++    assert _get(client, DAY) == signed
++    assert _get(client, second_day)["matching"] is True
++    assert matching.run_pending(database_url) == 1
++    assert _get(client, DAY) == signed
++    assert _get(client, urls[FIRST]) == first_break
++    assert _get(client, urls[SECOND])["state"] == "OPEN"
++    counts = _get(client, second_day)["counts"]
++    assert counts["agree"] == 0
++    assert counts["open_breaks"]["MISMATCH"] == 1
+-- 
+2.43.0
+
