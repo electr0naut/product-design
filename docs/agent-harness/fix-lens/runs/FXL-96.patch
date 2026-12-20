@@ -1,0 +1,82 @@
+From e100ffa1da4f2a849f0e4756ca04c591eb77c701 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 20 Dec 2026 10:12:45 +0100
+Subject: [PATCH] FXL-96: Count equal-CompID sequence breaks by direction
+
+---
+ src/sessions.js                      |  6 ++++-
+ test/fxl96-session-direction.test.js | 38 ++++++++++++++++++++++++++++
+ 2 files changed, 43 insertions(+), 1 deletion(-)
+ create mode 100644 test/fxl96-session-direction.test.js
+
+diff --git a/src/sessions.js b/src/sessions.js
+index 0c93310..2975778 100644
+--- a/src/sessions.js
++++ b/src/sessions.js
+@@ -29,6 +29,8 @@ function advance(streams, key, seq) {
+ }
+ 
+ function sequenceBreaks(messages) {
++  const { senderKey: firstSenderKey, compIds: [firstCompId, secondCompId] } = messages[0];
++  const equalCompIds = firstCompId === secondCompId;
+   const compStreams = new Map();
+   const subStreams = new Map();
+   const breaks = { comp: 0, sub: 0 };
+@@ -40,7 +42,9 @@ function sequenceBreaks(messages) {
+     if (seen.has(key)) continue;
+     seen.add(key);
+     const number = BigInt(seq);
+-    breaks.comp += advance(compStreams, sender.compId, number);
++    // Match composeSessions: with equal CompIDs, every other sender end shares the reverse stream.
++    const compDirection = equalCompIds ? senderKey === firstSenderKey : sender.compId;
++    breaks.comp += advance(compStreams, compDirection, number);
+     breaks.sub += advance(subStreams, JSON.stringify([fullKey, senderKey]), number);
+   }
+   return breaks;
+diff --git a/test/fxl96-session-direction.test.js b/test/fxl96-session-direction.test.js
+new file mode 100644
+index 0000000..187d0dd
+--- /dev/null
++++ b/test/fxl96-session-direction.test.js
+@@ -0,0 +1,38 @@
++import { expect, test } from 'vitest';
++import { composeSessions } from '../src/sessions.js';
++
++function compose(rows) {
++  return composeSessions(rows.map(([sender, target, seq, senderComp = 'X', targetComp = 'X'], index) => ({
++    number: index + 1,
++    fields: [[8, 'FIX.4.4'], [35, '0'], [49, senderComp], [56, targetComp], [50, sender], [57, target], [34, seq]]
++      .map(([tag, value]) => ({ tag, value })),
++  })));
++}
++
++test('test_sessions_equal_compids_contiguous_directions_keep_comp_rule', () => {
++  // Unequal CompIDs still separate the streams by sender CompID.
++  const unequal = compose([
++    ['A', 'B', '1', 'X', 'Y'], ['B', 'A', '1', 'Y', 'X'],
++    ['A', 'C', '2', 'X', 'Y'], ['B', 'A', '2', 'Y', 'X'],
++  ]);
++  expect(unequal.pairs).toHaveLength(1);
++  expect(unequal.pairs[0]).toMatchObject({ basis: 'sequence', rule: 'comp', breaks: { comp: 0, sub: 0 } });
++  expect(unequal.sessions).toHaveLength(1);
++
++  const result = compose([
++    ['A', 'B', '1'], ['B', 'A', '1'], ['A', 'C', '2'], ['B', 'A', '2'],
++  ]);
++  expect(result.pairs).toHaveLength(1);
++  expect(result.pairs[0]).toMatchObject({ basis: 'sequence', rule: 'comp', breaks: { comp: 0, sub: 0 } });
++  expect(result.sessions).toHaveLength(1);
++});
++
++test('test_sessions_equal_compids_shared_reverse_stream_selects_sub_rule', () => {
++  const result = compose([
++    ['A', 'C', '1'], ['B', 'C', '1'], ['D', 'C', '1'],
++    ['A', 'C', '2'], ['B', 'C', '2'], ['D', 'C', '2'],
++  ]);
++  expect(result.pairs).toHaveLength(1);
++  expect(result.pairs[0]).toMatchObject({ basis: 'sequence', rule: 'sub', breaks: { comp: 2, sub: 0 } });
++  expect(result.sessions).toHaveLength(3);
++});
+-- 
+2.43.0
+
