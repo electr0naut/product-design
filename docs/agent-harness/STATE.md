@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-12T06:02:56+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-20T07:54:22+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- finished: FXL-92
+- finished: FXL-93
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -119,6 +119,8 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-91** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-92** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
   - **mutation run errored** (no result): stryker hit the 900s cap before it wrote a report
+- **FXL-93** (finished): gatekeeper: done, gatekeeper (fix 1): done, implementer: done, implementer (fix 1): done, planner: done, reviewer (fix 1): done, scribe: done, triage: done
+- **FXL-94** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
@@ -127,10 +129,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-92', 'enabled': True, 'passed': 1400, 'total': 1400, 'regressions': [], 'trusted_main': 'c31560cf26ad59c8b21f39af9e3b5d5718fb0508'}
+{'ticket': 'FXL-93', 'enabled': True, 'passed': 1400, 'total': 1400, 'regressions': [], 'trusted_main': '808f38c1a0a082f38ab497c3a8a8a3ede54f3b0c'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-12 09:30 +0100: 2 calls, $3.09 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- `five_hour`, resets 2026-12-20 09:00 +0100: 4 calls, $3.27 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
 
 ## Profiles
 | profile | default | fallbacks |
