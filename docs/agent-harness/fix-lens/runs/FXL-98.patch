@@ -1,0 +1,646 @@
+From fe7ecc5437a3ed4319a4c56288e6b600976c1a5b Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Thu, 24 Dec 2026 04:12:47 +0100
+Subject: [PATCH] FXL-98: Rename analysis module to avoid release filter
+ collision
+
+---
+ src/filework.js                               |  2 +-
+ src/{analyse.js => interpret.js}              |  0
+ src/main.js                                   |  2 +-
+ test/cancel-before-fill.test.js               |  2 +-
+ test/core.test.js                             |  2 +-
+ test/delimited.test.js                        |  2 +-
+ test/filepage.test.js                         |  2 +-
+ test/filework.test.js                         |  2 +-
+ test/filters.test.js                          |  2 +-
+ test/framing-f1b.test.js                      |  2 +-
+ test/framing.test.js                          |  2 +-
+ test/fxl83-growth.test.js                     |  2 +-
+ test/fxl84-counting.test.js                   |  2 +-
+ test/fxl85-release.test.js                    |  2 +-
+ test/fxl85-worker-lifecycle.test.js           |  2 +-
+ test/fxl86-delimited.test.js                  |  2 +-
+ test/fxl86-orders.test.js                     |  2 +-
+ test/fxl86-sessions.test.js                   |  2 +-
+ test/fxl87-paste-limits.test.js               |  2 +-
+ test/fxl89-growth.test.js                     |  2 +-
+ test/fxl89-page.test.js                       |  2 +-
+ test/fxl89-resend.test.js                     |  2 +-
+ test/fxl92-limits.test.js                     |  2 +-
+ ...fxl95-symbol-less-early-adjustment.test.js |  2 +-
+ test/i18n.test.js                             |  2 +-
+ test/{analyse.test.js => interpret.test.js}   |  2 +-
+ test/logic-i18n.test.js                       |  2 +-
+ test/orderbook.test.js                        |  2 +-
+ test/orders.test.js                           |  2 +-
+ test/page-display-limits.test.js              |  4 ++--
+ test/page-i18n.test.js                        |  2 +-
+ test/performance.test.js                      |  2 +-
+ test/present-display-limits.test.js           |  2 +-
+ test/present.test.js                          |  2 +-
+ test/readers.test.js                          |  2 +-
+ test/release-script-names.test.js             | 23 +++++++++++++++++++
+ test/render-answer-row.test.js                |  2 +-
+ test/render.test.js                           |  2 +-
+ test/shown-text-contract.test.js              |  2 +-
+ test/shown-text-page.test.js                  |  4 ++--
+ test/static-checks.test.js                    |  6 ++---
+ test/summary.test.js                          |  2 +-
+ test/timeline.test.js                         |  2 +-
+ test/view-file-i18n.test.js                   |  2 +-
+ tools/build-release.mjs                       |  2 +-
+ 45 files changed, 70 insertions(+), 47 deletions(-)
+ rename src/{analyse.js => interpret.js} (100%)
+ rename test/{analyse.test.js => interpret.test.js} (99%)
+ create mode 100644 test/release-script-names.test.js
+
+diff --git a/src/filework.js b/src/filework.js
+index e16fe68..ac9127e 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -1,6 +1,6 @@
+ import { createPieceReader, FILE_COUNT_LIMITS, FILE_LIMITS, PIECE_BYTES } from './pieces.js';
+ import { coreRecord, valueOf } from './core.js';
+-import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
++import { analyseRecords, readRecordCard, reanalyse } from './interpret.js';
+ import { fileMatcher, fileSearch, prepareView } from './present.js';
+ import { setLanguage, shownText, t, tn } from './i18n/index.js';
+ 
+diff --git a/src/analyse.js b/src/interpret.js
+similarity index 100%
+rename from src/analyse.js
+rename to src/interpret.js
+diff --git a/src/main.js b/src/main.js
+index 46f7ae8..cb20bd1 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -1,4 +1,4 @@
+-import { analyse, reanalyse } from './analyse.js';
++import { analyse, reanalyse } from './interpret.js';
+ import { draw, render } from './render.js';
+ import { chooseLanguage, language, setLanguage, shownText, t, tn } from './i18n/index.js';
+ 
+diff --git a/test/cancel-before-fill.test.js b/test/cancel-before-fill.test.js
+index 29b3a5a..759963a 100644
+--- a/test/cancel-before-fill.test.js
++++ b/test/cancel-before-fill.test.js
+@@ -1,7 +1,7 @@
+ import { File } from 'node:buffer';
+ import { readFileSync } from 'node:fs';
+ import { expect, test } from 'vitest';
+-import { analyse, reanalyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/interpret.js';
+ import { parse, quotient } from '../src/decimal.js';
+ import { createFileWork } from '../src/filework.js';
+ import { language, setLanguage } from '../src/i18n/index.js';
+diff --git a/test/core.test.js b/test/core.test.js
+index 00a90ef..352d4a9 100644
+--- a/test/core.test.js
++++ b/test/core.test.js
+@@ -1,6 +1,6 @@
+ import { beforeEach, expect, test } from 'vitest';
+ import { serialize } from 'node:v8';
+-import * as analysis from '../src/analyse.js';
++import * as analysis from '../src/interpret.js';
+ import { createPieceReader } from '../src/pieces.js';
+ import { orderGroups } from '../src/orders.js';
+ import { applyFilters, filterOptions } from '../src/filters.js';
+diff --git a/test/delimited.test.js b/test/delimited.test.js
+index b0c5bbc..03be97c 100644
+--- a/test/delimited.test.js
++++ b/test/delimited.test.js
+@@ -2,7 +2,7 @@
+ import { afterEach, expect, test, vi } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { JSDOM } from 'jsdom';
+-import { analyse, reanalyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/interpret.js';
+ import { READERS } from '../src/readers/index.js';
+ import { fixReader } from '../src/readers/fix.js';
+ import { applyFilters, filterOptions } from '../src/filters.js';
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index 4f4ba4c..670aa74 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -2,7 +2,7 @@
+ import { afterEach, expect, test, vi } from 'vitest';
+ import { File } from 'node:buffer';
+ import { readFileSync } from 'node:fs';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { createFileWork } from '../src/filework.js';
+ import { present } from '../src/present.js';
+ import { buildMessage } from './helpers/fix.js';
+diff --git a/test/filework.test.js b/test/filework.test.js
+index 61244cc..94ffbf9 100644
+--- a/test/filework.test.js
++++ b/test/filework.test.js
+@@ -4,7 +4,7 @@ import { createCipheriv } from 'node:crypto';
+ import { readFileSync } from 'node:fs';
+ import { JSDOM } from 'jsdom';
+ import { auditSource } from '../tools/audit-source.mjs';
+-import { analyse, reanalyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/interpret.js';
+ import { createPieceReader, FILE_LIMITS, PIECE_BYTES } from '../src/pieces.js';
+ import { draw, render } from '../src/render.js';
+ 
+diff --git a/test/filters.test.js b/test/filters.test.js
+index 30a0799..e8ce6d1 100644
+--- a/test/filters.test.js
++++ b/test/filters.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { filterOptions, applyFilters } from '../src/filters.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+diff --git a/test/framing-f1b.test.js b/test/framing-f1b.test.js
+index 28cd2dc..85579fb 100644
+--- a/test/framing-f1b.test.js
++++ b/test/framing-f1b.test.js
+@@ -1,4 +1,4 @@
+-import { analyse } from "../src/analyse.js";
++import { analyse } from "../src/interpret.js";
+ import { describe, it, expect } from "vitest";
+ import { splitMessages, checkMessage } from "../src/framing.js";
+ 
+diff --git a/test/framing.test.js b/test/framing.test.js
+index a299170..40465ee 100644
+--- a/test/framing.test.js
++++ b/test/framing.test.js
+@@ -1,4 +1,4 @@
+-import { analyse } from "../src/analyse.js";
++import { analyse } from "../src/interpret.js";
+ import { describe, it, expect, test } from "vitest";
+ import { checkMessage, splitMessages } from "../src/framing.js";
+ import { checkLimits } from "../src/limits.js";
+diff --git a/test/fxl83-growth.test.js b/test/fxl83-growth.test.js
+index 8f22799..534d02b 100644
+--- a/test/fxl83-growth.test.js
++++ b/test/fxl83-growth.test.js
+@@ -1,6 +1,6 @@
+ // @vitest-environment node
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+ function retained(value, seen = new Set()) {
+diff --git a/test/fxl84-counting.test.js b/test/fxl84-counting.test.js
+index 068a378..9dbb3e0 100644
+--- a/test/fxl84-counting.test.js
++++ b/test/fxl84-counting.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { splitMessages } from '../src/framing.js';
+ import { checkLimits } from '../src/limits.js';
+ import { createPieceReader } from '../src/pieces.js';
+diff --git a/test/fxl85-release.test.js b/test/fxl85-release.test.js
+index 4e43561..0e9f6ad 100644
+--- a/test/fxl85-release.test.js
++++ b/test/fxl85-release.test.js
+@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
+ import { afterEach, expect, test } from 'vitest';
+ import * as builder from '../tools/build-release.mjs';
+ 
+-const sources = `src/analyse.js src/core.js src/decimal.js src/decode.js src/dictionary.js
++const sources = `src/interpret.js src/core.js src/decimal.js src/decode.js src/dictionary.js
+ src/dictionary/LICENSE src/dictionary/SOURCE.md src/dictionary/fix42.js src/dictionary/fix44.js
+ src/execution.js src/facts.js src/filework.js src/filters.js src/framing.js src/groups.js
+ src/i18n/en.js src/i18n/es.js src/i18n/index.js src/limits.js src/main.js src/orderbook.js
+diff --git a/test/fxl85-worker-lifecycle.test.js b/test/fxl85-worker-lifecycle.test.js
+index 2003460..8295064 100644
+--- a/test/fxl85-worker-lifecycle.test.js
++++ b/test/fxl85-worker-lifecycle.test.js
+@@ -88,7 +88,7 @@ function answerOpen(worker) {
+   return request;
+ }
+ async function answerView(worker, { id, view }, text) {
+-  const { analyse } = await import('../src/analyse.js');
++  const { analyse } = await import('../src/interpret.js');
+   const { present } = await import('../src/present.js');
+   worker.emit({ type: 'presented', id, presented: present(analyse(text), view) });
+ }
+diff --git a/test/fxl86-delimited.test.js b/test/fxl86-delimited.test.js
+index 3268732..ef75d8b 100644
+--- a/test/fxl86-delimited.test.js
++++ b/test/fxl86-delimited.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { present } from '../src/present.js';
+ 
+ const header = 'Symbol,Side,ClOrdID,Note';
+diff --git a/test/fxl86-orders.test.js b/test/fxl86-orders.test.js
+index bc40f90..e02ec32 100644
+--- a/test/fxl86-orders.test.js
++++ b/test/fxl86-orders.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { present } from '../src/present.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+diff --git a/test/fxl86-sessions.test.js b/test/fxl86-sessions.test.js
+index 80454bf..afe2504 100644
+--- a/test/fxl86-sessions.test.js
++++ b/test/fxl86-sessions.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { present } from '../src/present.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+diff --git a/test/fxl87-paste-limits.test.js b/test/fxl87-paste-limits.test.js
+index 6569a60..37ee213 100644
+--- a/test/fxl87-paste-limits.test.js
++++ b/test/fxl87-paste-limits.test.js
+@@ -1,6 +1,6 @@
+ import { Buffer } from 'node:buffer';
+ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { splitMessages } from '../src/framing.js';
+ import { language, setLanguage } from '../src/i18n/index.js';
+ import { checkLimits } from '../src/limits.js';
+diff --git a/test/fxl89-growth.test.js b/test/fxl89-growth.test.js
+index c90dc12..f47d0cf 100644
+--- a/test/fxl89-growth.test.js
++++ b/test/fxl89-growth.test.js
+@@ -1,6 +1,6 @@
+ // @vitest-environment node
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+ function retained(value, seen = new Set()) {
+diff --git a/test/fxl89-page.test.js b/test/fxl89-page.test.js
+index 41933c3..c7429b4 100644
+--- a/test/fxl89-page.test.js
++++ b/test/fxl89-page.test.js
+@@ -2,7 +2,7 @@
+ import { afterEach, expect, test, vi } from 'vitest';
+ import { File } from 'node:buffer';
+ import { readFileSync } from 'node:fs';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { createFileWork } from '../src/filework.js';
+ import { present } from '../src/present.js';
+ import { buildMessage } from './helpers/fix.js';
+diff --git a/test/fxl89-resend.test.js b/test/fxl89-resend.test.js
+index af04890..e86dad0 100644
+--- a/test/fxl89-resend.test.js
++++ b/test/fxl89-resend.test.js
+@@ -1,5 +1,5 @@
+ import { afterEach, expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { setLanguage } from '../src/i18n/index.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+diff --git a/test/fxl92-limits.test.js b/test/fxl92-limits.test.js
+index 593df60..04bd623 100644
+--- a/test/fxl92-limits.test.js
++++ b/test/fxl92-limits.test.js
+@@ -1,6 +1,6 @@
+ import { afterEach, expect, test, vi } from 'vitest';
+ import { crc32, createInflateRaw, gzipSync } from 'node:zlib';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import * as decimal from '../src/decimal.js';
+ import { createFileWork } from '../src/filework.js';
+ import * as framing from '../src/framing.js';
+diff --git a/test/fxl95-symbol-less-early-adjustment.test.js b/test/fxl95-symbol-less-early-adjustment.test.js
+index 71900f4..9f6cb82 100644
+--- a/test/fxl95-symbol-less-early-adjustment.test.js
++++ b/test/fxl95-symbol-less-early-adjustment.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { t } from '../src/i18n/index.js';
+ import { tradeSummary } from '../src/summary.js';
+ import { buildMessage } from './helpers/fix.js';
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+index 0ddd497..6c1cf2f 100644
+--- a/test/i18n.test.js
++++ b/test/i18n.test.js
+@@ -113,5 +113,5 @@ test('test_i18n_entry_preserves_existing_import_boundaries', () => {
+   expect(imports('i18n/index')).toEqual(['./en.js', './es.js']);
+   expect(imports('render').filter(specifier => specifier !== './i18n/index.js')).toEqual(['./present.js']);
+   expect(imports('readers/delimited').filter(specifier => specifier !== '../i18n/index.js')).toEqual([]);
+-  expect(imports('filework').filter(specifier => specifier !== './i18n/index.js')).toEqual(['./analyse.js', './core.js', './pieces.js', './present.js']);
++  expect(imports('filework').filter(specifier => specifier !== './i18n/index.js')).toEqual(['./core.js', './interpret.js', './pieces.js', './present.js']);
+ });
+diff --git a/test/analyse.test.js b/test/interpret.test.js
+similarity index 99%
+rename from test/analyse.test.js
+rename to test/interpret.test.js
+index f54c712..8fdca90 100644
+--- a/test/analyse.test.js
++++ b/test/interpret.test.js
+@@ -4,7 +4,7 @@ import { validate } from '../src/validate.js';
+ import { test, expect } from 'vitest';
+ import { sessions } from '../src/sessions.js';
+ import { timeline } from '../src/timeline.js';
+-import { analyse, reanalyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/interpret.js';
+ import { decode } from '../src/decode.js';
+ import { readGroups } from '../src/groups.js';
+ import { checkLimits } from '../src/limits.js';
+diff --git a/test/logic-i18n.test.js b/test/logic-i18n.test.js
+index df31dba..0362f72 100644
+--- a/test/logic-i18n.test.js
++++ b/test/logic-i18n.test.js
+@@ -1,6 +1,6 @@
+ import { expect, test, afterEach } from 'vitest';
+ import { setLanguage } from '../src/i18n/index.js';
+-import { analyse, analyseRecords } from '../src/analyse.js';
++import { analyse, analyseRecords } from '../src/interpret.js';
+ import { buildMessage } from './helpers/fix.js';
+ import { coreRecord } from '../src/core.js';
+ import { createPieceReader } from '../src/pieces.js';
+diff --git a/test/orderbook.test.js b/test/orderbook.test.js
+index 9441c15..f672bb9 100644
+--- a/test/orderbook.test.js
++++ b/test/orderbook.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse, reanalyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/interpret.js';
+ import { orderGroups } from '../src/orders.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+diff --git a/test/orders.test.js b/test/orders.test.js
+index 7111b6b..c939a9e 100644
+--- a/test/orders.test.js
++++ b/test/orders.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse, reanalyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/interpret.js';
+ import { findOrder, orderGroups } from '../src/orders.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+diff --git a/test/page-display-limits.test.js b/test/page-display-limits.test.js
+index 8b16b5c..7a98a06 100644
+--- a/test/page-display-limits.test.js
++++ b/test/page-display-limits.test.js
+@@ -110,7 +110,7 @@ test('test_page_pasted_order_with_late_fields_still_lists_order', async () => {
+ 
+ test('test_page_many_findings_render_prefix_and_omission_notice', async () => {
+   await start();
+-  const { analyse } = await import('../src/analyse.js');
++  const { analyse } = await import('../src/interpret.js');
+   const { present } = await import('../src/present.js');
+   const log = frame('0', [...header(), ...Array(1200).fill([112, ''])]);
+   const short = frame('0', [...header(), ...Array(50).fill([20001, ''])]);
+@@ -173,7 +173,7 @@ test('test_page_filter_and_clear_reuse_all_selects_and_options', async () => {
+ 
+ test('test_draw_reused_filter_dispatches_to_latest_handler', async () => {
+   await start();
+-  const { analyse } = await import('../src/analyse.js');
++  const { analyse } = await import('../src/interpret.js');
+   const { present } = await import('../src/present.js');
+   const { draw } = await import('../src/render.js');
+   const view = present(analyse(accounts(2)));
+diff --git a/test/page-i18n.test.js b/test/page-i18n.test.js
+index 183bc89..675b472 100644
+--- a/test/page-i18n.test.js
++++ b/test/page-i18n.test.js
+@@ -124,7 +124,7 @@ function ready(worker, selected) {
+   return request;
+ }
+ async function present(worker, { id, view }, log = heartbeat('FILE')) {
+-  const { analyse } = await import('../src/analyse.js');
++  const { analyse } = await import('../src/interpret.js');
+   const { present } = await import('../src/present.js');
+   worker.emit({ type: 'presented', id, presented: present(analyse(log), view) });
+ }
+diff --git a/test/performance.test.js b/test/performance.test.js
+index 0f1b608..ba28fad 100644
+--- a/test/performance.test.js
++++ b/test/performance.test.js
+@@ -1,5 +1,5 @@
+ import { test, expect } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { applyFilters } from '../src/filters.js';
+ import { orderGroups } from '../src/orders.js';
+ import { tradeSummary } from '../src/summary.js';
+diff --git a/test/present-display-limits.test.js b/test/present-display-limits.test.js
+index fa9b0f3..ae894f1 100644
+--- a/test/present-display-limits.test.js
++++ b/test/present-display-limits.test.js
+@@ -1,5 +1,5 @@
+ import { afterEach, expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { present } from '../src/present.js';
+ import { setLanguage } from '../src/i18n/index.js';
+ import { buildMessage } from './helpers/fix.js';
+diff --git a/test/present.test.js b/test/present.test.js
+index a035e9b..9a90280 100644
+--- a/test/present.test.js
++++ b/test/present.test.js
+@@ -1,6 +1,6 @@
+ // @vitest-environment node
+ import { beforeEach, expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+ const loaders = import.meta.glob('../src/present.js');
+diff --git a/test/readers.test.js b/test/readers.test.js
+index d1f3770..45f753b 100644
+--- a/test/readers.test.js
++++ b/test/readers.test.js
+@@ -2,7 +2,7 @@
+ import { test, expect, vi } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { JSDOM } from 'jsdom';
+-import { analyse, reanalyse } from '../src/analyse.js';
++import { analyse, reanalyse } from '../src/interpret.js';
+ import { render } from '../src/render.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+diff --git a/test/release-script-names.test.js b/test/release-script-names.test.js
+new file mode 100644
+index 0000000..26ba692
+--- /dev/null
++++ b/test/release-script-names.test.js
+@@ -0,0 +1,23 @@
++import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join, relative, sep } from 'node:path';
++import { expect, test } from 'vitest';
++import { buildRelease } from '../tools/build-release.mjs';
++
++const rules = ['/analyse.js', '/analytics.js', '/tracking.js', '/tracker.js', '/stats.js'];
++
++test('test_release_paths_generic_script_rules_match_no_files', () => {
++  const dir = mkdtempSync(join(tmpdir(), 'release-script-names-'));
++  try {
++    const out = join(dir, 'release');
++    buildRelease(out);
++    const paths = readdirSync(out, { recursive: true, withFileTypes: true })
++      .filter(entry => !entry.isDirectory())
++      .map(entry => '/' + relative(out, join(entry.parentPath, entry.name)).split(sep).join('/'));
++    expect(paths).toContain('/index.html');
++    const blocked = paths.filter(path => rules.some(rule => path.endsWith(rule)));
++    expect(blocked.sort()).toEqual([]);
++  } finally {
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
+diff --git a/test/render-answer-row.test.js b/test/render-answer-row.test.js
+index cdee816..cb45615 100644
+--- a/test/render-answer-row.test.js
++++ b/test/render-answer-row.test.js
+@@ -2,7 +2,7 @@
+ import { test, expect, beforeEach } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { render } from '../src/render.js';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+ const html = readFileSync('index.html', 'utf8');
+diff --git a/test/render.test.js b/test/render.test.js
+index 5a50bd6..c4260c7 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -2,7 +2,7 @@
+ import { test, expect, beforeEach, vi } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { render } from '../src/render.js';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { lookup, enumName } from '../src/dictionary.js';
+ import { buildMessage } from './helpers/fix.js';
+ import { tradeSummary } from '../src/summary.js';
+diff --git a/test/shown-text-contract.test.js b/test/shown-text-contract.test.js
+index 676e8bf..d8c1fba 100644
+--- a/test/shown-text-contract.test.js
++++ b/test/shown-text-contract.test.js
+@@ -27,7 +27,7 @@ test('test_catalog_regressions_ticket_hash_updates_are_exact', () => {
+       ['d81817aec4aa9f609085e6db14ab23cb36c33827f2b2a6e70709baac694669ae', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
+       ['f4190a220fe854129ea4e8bcc211bd3dd77e58f553189994fd9f364b27970a8b', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
+     ]],
+-    ['i18n.test.js', 'c7c9d989447cdf0a187ba83907eb125f8fa99f6c6e5ea5b28e2577c26c6719ee', [
++    ['i18n.test.js', '49d10398edf94959ffbe0d8ca15b1598f69d88a8bb32b932c03e8ea50e62bf4f', [
+       ['f21fc870cc6c20bcb8f4ff838d630052c5817a4faaf707dbf5ada05d6d39c850', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
+       ['199e37d7130e18332b00c74daf1f0cd819f29a3ca0576103da9b803c77365b72', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
+     ]],
+diff --git a/test/shown-text-page.test.js b/test/shown-text-page.test.js
+index 5b6155a..eef1d5d 100644
+--- a/test/shown-text-page.test.js
++++ b/test/shown-text-page.test.js
+@@ -111,7 +111,7 @@ test('test_pasted_log_control_characters_render_as_codes_after_picks', async ()
+ 
+ test('test_draw_card_control_in_tag_renders_as_text_code', async () => {
+   await boot();
+-  const { analyse } = await import('../src/analyse.js');
++  const { analyse } = await import('../src/interpret.js');
+   const { present } = await import('../src/present.js');
+   const { draw } = await import('../src/render.js');
+   const model = present(analyse(frame('0', [34, 1])), { filters: {}, page: 1 });
+@@ -173,7 +173,7 @@ test('test_file_page_untrusted_metadata_renders_as_display_text', async () => {
+   worker.emit({ type: 'ready', file: rawName, bytes: 1, messages: 1 });
+   expect(text('#file-label')).toBe(`${visibleName}, 1 byte, 1 message`);
+   const { id } = worker.posts.at(-1);
+-  const { analyse } = await import('../src/analyse.js');
++  const { analyse } = await import('../src/interpret.js');
+   const { present } = await import('../src/present.js');
+   worker.emit({ type: 'presented', id, presented: present(analyse(frame('0')), { filters: {}, page: 1 }) });
+ 
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index e09c6d0..2986864 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -194,7 +194,7 @@ test('test_static_checks_reader_consumers_have_no_tag_lookup_or_outside_imports'
+     const source = readFileSync(`src/${name}.js`, 'utf8');
+     const allowed = specifiers(name === 'render' ? ['present']
+       : name === 'present' ? ['orders', 'summary', 'filters', 'paging', 'decimal']
+-        : [...consumers.filter(module => module !== name), 'limits', 'analyse', 'decimal']);
++        : [...consumers.filter(module => module !== name), 'limits', 'interpret', 'decimal']);
+     expect(source, name).not.toMatch(/\bimport\s*(?:\/\*[^]*?\*\/\s*)?\(/);
+     for (const [, specifier] of source.matchAll(/^\s*(?:import\s*(?:[^;'"()]*?\bfrom\s*)?|export\s+[^;'"()]*?\bfrom\s*)['"]([^'"]+)['"]/gm)) {
+       expect(allowed, name).toContain(specifier);
+@@ -219,7 +219,7 @@ function moduleSpecifiers(path) {
+ }
+ 
+ test('test_static_checks_delimited_reader_and_registry_respect_import_boundaries', () => {
+-  expect(moduleSpecifiers('src/analyse.js')).toEqual(['./readers/index.js', './orders.js', './orderbook.js']);
++  expect(moduleSpecifiers('src/interpret.js')).toEqual(['./readers/index.js', './orders.js', './orderbook.js']);
+   expect(moduleSpecifiers('src/readers/index.js')).toEqual(['./fix.js', './delimited.js']);
+   expect(moduleSpecifiers('src/readers/delimited.js').filter(s => s !== '../i18n/index.js')).toEqual([]);
+ });
+@@ -245,7 +245,7 @@ test('test_static_checks_source_discovery_includes_readers', () => {
+ 
+ test('test_static_checks_worker_and_filework_respect_import_boundaries', () => {
+   expect(moduleSpecifiers('src/worker.js')).toEqual(['./filework.js']);
+-  expect(moduleSpecifiers('src/filework.js').filter(s => s !== './i18n/index.js').sort()).toEqual(['./analyse.js', './core.js', './pieces.js', './present.js']);
++  expect(moduleSpecifiers('src/filework.js').filter(s => s !== './i18n/index.js').sort()).toEqual(['./core.js', './interpret.js', './pieces.js', './present.js']);
+ });
+ 
+ 
+diff --git a/test/summary.test.js b/test/summary.test.js
+index ff9c21c..8c5a89e 100644
+--- a/test/summary.test.js
++++ b/test/summary.test.js
+@@ -1,5 +1,5 @@
+ import { expect, test } from 'vitest';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { facts } from '../src/facts.js';
+ import { orderGroups } from '../src/orders.js';
+ import { leftOutFills, tradeSummary } from '../src/summary.js';
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index 51bf6e8..b592541 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -1,5 +1,5 @@
+ import { test, expect } from "vitest";
+-import { analyse } from "../src/analyse.js";
++import { analyse } from "../src/interpret.js";
+ import { splitMessages } from "../src/framing.js";
+ import { buildMessage } from "./helpers/fix.js";
+ import { executionKind } from "../src/execution.js";
+diff --git a/test/view-file-i18n.test.js b/test/view-file-i18n.test.js
+index 260749f..2be2f09 100644
+--- a/test/view-file-i18n.test.js
++++ b/test/view-file-i18n.test.js
+@@ -2,7 +2,7 @@
+ import { test, expect, beforeEach, afterEach } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { draw, render } from '../src/render.js';
+-import { analyse } from '../src/analyse.js';
++import { analyse } from '../src/interpret.js';
+ import { setLanguage } from '../src/i18n/index.js';
+ import { buildMessage } from './helpers/fix.js';
+ import { gzipSync } from 'node:zlib';
+diff --git a/tools/build-release.mjs b/tools/build-release.mjs
+index 259e8dc..8376a5c 100644
+--- a/tools/build-release.mjs
++++ b/tools/build-release.mjs
+@@ -11,7 +11,7 @@ const entryTags = [
+ const notFound = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Not found</title></head><body>Not found.</body></html>\n';
+ 
+ export const SOURCE_FILES = [
+-  'src/analyse.js',
++  'src/interpret.js',
+   'src/core.js',
+   'src/decimal.js',
+   'src/decode.js',
+-- 
+2.43.0
+
