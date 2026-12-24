@@ -1,0 +1,6 @@
+{
+  "id": "D-20261208-8",
+  "action": "release",
+  "key": "FXL-82",
+  "reason": "The hold after FXL-82 names two tests. One is the old name of a test FXL-82 replaces on purpose, retired by D-20261208-7. The other is the timing check of validate, which FXL-82 cannot affect (it changes src/present.js, src/render.js and styles.css) and whose failure is the load of the host, reproduced and answered in D-20261208-6. The rest of the landing is as expected: acc-caps passes 20 of 20, the failing files are those of FXL-83 to FXL-86, the review found nothing, and the patch edits the lines of test/render.test.js on the permitted list and no other existing test. Mutation left 18 survivors of 141 in src/present.js and src/render.js; noted for the report of the gate."
+}

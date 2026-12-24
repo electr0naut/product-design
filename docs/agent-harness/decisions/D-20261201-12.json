@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-12",
+  "action": "refresh_copies",
+  "key": "FXL-60",
+  "commit": "556da39c8ac7da8d985ec3d2803a98e6c2a02046",
+  "reason": "Hidden tests for FXL-60 (design section 49, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'): acc-orders-page.test.js is new (13 tests) and ten tests in six files change (the banner's state gains 'as of message n', #summary gains the order list, a card's note follows its findings, hand-made results get matching orders). Checked in a throwaway container: on the reference build of FXL-54 21 of 793 fail, with the reference change all 793 pass in 57 files. FXL-54 has landed and the queue holds, so no card reads the copies while they change. The design file is unchanged."
+}

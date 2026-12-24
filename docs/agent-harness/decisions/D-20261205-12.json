@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-12",
+  "action": "hold",
+  "repo": "fix-lens",
+  "key": "FXL-73",
+  "reason": "Make a gap with no running card after FXL-72 lands, so Ubay can deploy the gates timeout fix (job J-20261205-5): RCD-11's gates were stopped at the host's 1500 s limit while Recon Desk's mutation run may take 1800 s. RCD-11 is blocked, so with FXL-73 held nothing starts after FXL-72. Released by a later decision once the fix is deployed."
+}

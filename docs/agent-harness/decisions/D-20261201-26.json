@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-26",
+  "action": "rerun_mutation",
+  "repo": "recon-desk",
+  "key": "RCD-3",
+  "reason": "RCD-3's rerun under D-20261201-24 gave no result: a test that reads source text failed on mutmut's rewritten copy. The kit with the fix (eb23f5a13ea07f0a69472670af3b6306216df31a, branch j29-proof-dotted-exception, jobs J-20261201-6 and J-20261201-7) is deployed: Ubay Gonzalez, 2026-12-01, 'deployed', in answer to the request to run harness-deploy on that commit. No card runs: RCD-4's reviewer card is blocked. Report-only; it changes nothing on the trusted repository."
+}

@@ -1,0 +1,6 @@
+{
+  "id": "D-20261207-6",
+  "action": "release",
+  "key": "FXL-78",
+  "reason": "The hold after FXL-78 is for one older hidden test that pinned the exact list of exports of src/paging.js; FXL-78 added an export and kept the three the PRD names, and the other tests of acc-paging pass. D-20261207-5 refreshes the test. FXL-78's own acc-i18n-present passed 24 of 25, the one failure being a test tied to the reference build's choice, narrowed by D-20261207-5. Gates passed, no fix pass, mutation complete (350 killed, 25 survived)."
+}

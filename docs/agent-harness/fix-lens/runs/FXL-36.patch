@@ -1,0 +1,270 @@
+From 606b658dc15b90390694975017021925a98f158e Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 07:17:49 +0100
+Subject: [PATCH] FXL-36 Use repeating group layout in validation and analysis
+
+---
+ src/analyse.js        |  5 ++-
+ src/validate.js       | 39 ++++++++--------------
+ test/analyse.test.js  | 75 +++++++++++++++++++++++++++++++++++++++++++
+ test/validate.test.js | 53 ++++++++++++++++++++++++++++++
+ 4 files changed, 145 insertions(+), 27 deletions(-)
+
+diff --git a/src/analyse.js b/src/analyse.js
+index ae1d386..c72d413 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -1,6 +1,7 @@
+ import { checkLimits } from './limits.js';
+ import { splitMessages, checkMessage } from './framing.js';
+ import { decode } from './decode.js';
++import { readGroups } from './groups.js';
+ import { validate } from './validate.js';
+ import { timeline } from './timeline.js';
+ 
+@@ -14,6 +15,8 @@ export function analyse(text) {
+     if (error) errors.push(error);
+     else messages.push(candidate);
+   }
+-  const decoded = messages.map(message => ({ ...decode(message, text), findings: validate(message) }));
++  const decoded = messages.map(message => ({
++    ...decode(message, text), findings: validate(message), groups: readGroups(message).rows,
++  }));
+   return { ok: true, limit, messages, errors, decoded, timeline: timeline(messages) };
+ }
+diff --git a/src/validate.js b/src/validate.js
+index 9c5fab1..483e293 100644
+--- a/src/validate.js
++++ b/src/validate.js
+@@ -1,6 +1,7 @@
+-import { baseType, groupDef, lookup, messageDef } from './dictionary.js';
++import { baseType, lookup, messageDef } from './dictionary.js';
+ import fix42Data from './dictionary/fix42.js';
+ import fix44Data from './dictionary/fix44.js';
++import { readGroups } from './groups.js';
+ 
+ const versions = new Map([
+   ['FIX.4.2', validationVersion(fix42Data)],
+@@ -79,22 +80,6 @@ export function checkValue(beginString, tag, value) {
+   return hasForm(kind, value) ? null : 'bad_format';
+ }
+ 
+-function groupMembers(beginString, groups) {
+-  const members = new Set();
+-  const visited = new Set();
+-  function visit(children) {
+-    for (const id of Object.values(children)) {
+-      if (visited.has(id)) continue;
+-      visited.add(id);
+-      const group = groupDef(beginString, id);
+-      for (const tag of group.fields) members.add(tag);
+-      visit(group.groups);
+-    }
+-  }
+-  visit(groups);
+-  return members;
+-}
+-
+ function definitionFor(beginString, msgType, definitions) {
+   const cached = definitions.get(msgType);
+   if (cached) return cached;
+@@ -104,7 +89,6 @@ function definitionFor(beginString, msgType, definitions) {
+     name: def.name,
+     required: def.required,
+     allowed: new Set(def.fields),
+-    members: groupMembers(beginString, def.groups),
+   };
+   // Cache only defined message types, not arbitrary values from the log.
+   definitions.set(msgType, definition);
+@@ -130,7 +114,8 @@ function isUserDefined(tag) {
+ }
+ 
+ /** Report dictionary findings without changing the message or its framing validity. */
+-export function validate({ fields }) {
++export function validate(message) {
++  const { fields } = message;
+   const beginString = fields.find(field => field.tag === 8)?.value;
+   const version = versions.get(beginString);
+   if (!version) return [];
+@@ -147,18 +132,20 @@ export function validate({ fields }) {
+     }
+   }
+ 
++  const layout = def ? readGroups(message) : null;
+   const seen = new Set();
++  let nextFinding = 0;
+   for (const [index, { tag, value }] of fields.entries()) {
+-    if (def && !isUserDefined(tag) && !def.members.has(tag)) {
+-      if (!def.allowed.has(tag)) {
+-        findings.push({ rule: 'not_in_message', tag, index,
+-          text: `${fieldLabel(beginString, tag)} is not defined for ${name} in ${beginString}` });
+-      } else if (seen.has(tag)) {
++    if (def && layout.rows[index].depth === 0 && def.allowed.has(tag) && !isUserDefined(tag)) {
++      if (seen.has(tag)) {
+         findings.push({ rule: 'duplicate_tag', tag, index,
+           text: `${fieldLabel(beginString, tag)} appears more than once` });
+-      } else {
+-        seen.add(tag);
+       }
++      seen.add(tag);
++    }
++    // The reader already orders structural findings by index and rule.
++    while (layout?.findings[nextFinding]?.index === index) {
++      findings.push(layout.findings[nextFinding++]);
+     }
+     const rule = checkValue(beginString, tag, value);
+     if (rule !== null) findings.push({ rule, tag, index, text: valueText(beginString, tag, rule) });
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index a3f10dd..d656bb6 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -3,6 +3,8 @@ import { tradeSummary } from '../src/summary.js';
+ import { validate } from '../src/validate.js';
+ import { test, expect } from 'vitest';
+ import { analyse } from '../src/analyse.js';
++import { decode } from '../src/decode.js';
++import { readGroups } from '../src/groups.js';
+ import { checkLimits } from '../src/limits.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+@@ -109,3 +111,76 @@ test('test_analyse_mixed_log_findings_do_not_change_other_results', () => {
+   expect(result.decoded.map(msg => msg.findings?.length === 0)).toEqual([true, false, false]);
+   for (const msg of result.decoded.slice(1)) expect(msg.findings.length).toBeGreaterThan(0);
+ });
++
++
++const orderTail = [[54, '1'], [60, sendingTime], [40, '2']];
++const orderHead = [[52, sendingTime], [11, 'C1']];
++const partyFields = [[453, 2], [448, 'P1'], [447, 'D'], [448, 'P2'], [447, 'D']];
++const rootRow = { depth: 0, entry: null, starts: false };
++const entryRow = (entry, starts = false) => ({ depth: 1, entry, starts });
++const finding = (rule, tag, index, text) => ({ rule, tag, index, text });
++
++test('test_analyse_repeated_party_members_reports_only_root_duplicate', () => {
++  const { decoded: [order], errors } = analyse(frame('D', 1, 'A', 'B', [
++    ...orderHead, ...partyFields, ...orderTail, [11, 'C2'],
++  ]));
++  expect(errors).toEqual([]);
++  expect(order.findings).toEqual([finding('duplicate_tag', 11, 16, 'ClOrdID (11) appears more than once')]);
++  expect(order.groups.slice(7, 13)).toEqual([
++    rootRow, rootRow, entryRow(1, true), entryRow(1), entryRow(2, true), entryRow(2),
++  ]);
++  expect(order.groups[16]).toEqual(rootRow);
++});
++
++test('test_analyse_unaccepted_tags_in_party_entry_report_membership_then_value', () => {
++  const { decoded: [order], errors } = analyse(frame('D', 1, 'A', 'B', [
++    ...orderHead, ...orderTail, [453, 1], [448, 'P1'], [4999, ''], [112, 'x'], [447, 'D'],
++  ]));
++  expect(errors).toEqual([]);
++  expect(order.findings).toEqual([
++    finding('not_in_message', 4999, 13, 'Unknown tag 4999 is not defined for NewOrderSingle in FIX.4.4'),
++    finding('empty_value', 4999, 13, 'Unknown tag 4999 has no value'),
++    finding('not_in_message', 112, 14, 'TestReqID (112) is not defined for NewOrderSingle in FIX.4.4'),
++  ]);
++  expect(order.groups.slice(13, 16)).toEqual([entryRow(1), entryRow(1), entryRow(1)]);
++});
++
++test('test_analyse_party_membership_context_preserves_custom_tag_exemptions', () => {
++  const { decoded: [order, beat], errors } = analyse(
++    frame('D', 1, 'A', 'B', [
++      ...orderHead, ...orderTail, [5001, 'a'], [5001, 'b'], [453, 2],
++      [448, 'P1'], [447, 'D'], [5001, 'c'], [5001, 'd'],
++      [448, 'P2'], [447, 'D'], [5001, 'e'], [5001, 'f'],
++    ]) + frame('0', 2, 'A', 'B', [[52, sendingTime], [453, 2], [448, 'P1'], [448, 'P2']]),
++  );
++  expect(errors).toEqual([]);
++  expect(order.findings).toEqual([]);
++  expect(beat.findings).toEqual([
++    finding('not_in_message', 453, 7, 'NoPartyIDs (453) is not defined for Heartbeat in FIX.4.4'),
++    finding('not_in_message', 448, 8, 'PartyID (448) is not defined for Heartbeat in FIX.4.4'),
++    finding('not_in_message', 448, 9, 'PartyID (448) is not defined for Heartbeat in FIX.4.4'),
++  ]);
++  expect([11, 12, 16, 17, 20, 21].map(index => order.groups[index])).toEqual([
++    rootRow, rootRow, entryRow(1), entryRow(1), entryRow(2), entryRow(2),
++  ]);
++  expect(beat.groups.slice(7, 10)).toEqual([rootRow, rootRow, rootRow]);
++});
++
++test('test_analyse_mixed_group_layouts_exposes_rows_aligned_to_decoded_fields', () => {
++  const body = [...orderHead, ...orderTail, ...partyFields];
++  const text = frame('D', 1, 'A', 'B', body) + frame('0', 2, 'A', 'B', [[52, sendingTime]])
++    + frame('D', 3, 'A', 'B', body, 'FIX.4.1');
++  const { messages, decoded, errors } = analyse(text);
++  expect(errors).toEqual([]);
++  expect(decoded).toHaveLength(3);
++  for (const [index, msg] of decoded.entries()) {
++    expect(Object.keys(msg).sort()).toEqual(['beginString', 'fields', 'findings', 'groups', 'label', 'number', 'supported']);
++    const { findings, groups, ...plain } = msg;
++    expect(plain).toEqual(decode(messages[index], text));
++    expect(groups).toHaveLength(msg.fields.length);
++    expect(groups).toEqual(readGroups(messages[index]).rows);
++    const expected = msg.fields.map(() => rootRow);
++    if (index === 0) expected.splice(12, 4, entryRow(1, true), entryRow(1), entryRow(2, true), entryRow(2));
++    expect(groups).toEqual(expected);
++  }
++});
+diff --git a/test/validate.test.js b/test/validate.test.js
+index 3e48be5..958f3d7 100644
+--- a/test/validate.test.js
++++ b/test/validate.test.js
+@@ -290,3 +290,56 @@ test('test_checkValue_single_space_accepts_uncoded_char', () => {
+   expectValues(fix44, 67, [' 5'], 'bad_format');
+   expectValues(fix44, 18, [' '], 'bad_format');
+ });
++
++
++const completeOrder = [...orderFields, [40, '2']];
++
++test('test_validate_repeated_nonfirst_party_member_reports_group_first', () => {
++  expect(validate(framed('D', [...completeOrder, [453, 2], [448, 'P1'], [447, 'D'], [447, 'D'], [452, '3']]))).toEqual([
++    finding('group_first', 447, 14, 'A NoPartyIDs entry must start with PartyID (448)'),
++  ]);
++});
++
++test('test_validate_party_count_mismatch_reports_actual_entry_total', () => {
++  expect(validate(framed('D', [...completeOrder, [453, 3], [448, 'P1'], [448, 'P2']]))).toEqual([
++    finding('group_count', 453, 11, 'NoPartyIDs (453) says 3, 2 entries found'),
++  ]);
++});
++
++test('test_validate_party_member_after_group_closes_reports_group_outside', () => {
++  expect(validate(framed('D', [[453, 1], [448, 'P1'], orderFields[0], [447, 'D'], ...completeOrder.slice(1)]))).toEqual([
++    finding('group_outside', 447, 10, 'PartyIDSource (447) belongs to the NoPartyIDs group and appears outside it'),
++  ]);
++});
++
++test('test_validate_repeated_group_count_reports_duplicate_before_count_mismatch', () => {
++  const message = framed('D', [...completeOrder, [453, 1], [448, 'P1'], [55, 'X'], [453, 1], [448, 'P2'], [448, 'P3']]);
++  expect(validate(message)).toEqual([
++    finding('duplicate_tag', 453, 14, 'NoPartyIDs (453) appears more than once'),
++    finding('group_count', 453, 14, 'NoPartyIDs (453) says 1, 2 entries found'),
++  ]);
++});
++
++test('test_validate_incomplete_order_list_reports_root_then_entry_requirements', () => {
++  const message = framed('E', [[66, 'L1'], [68, 2], [73, 2], [11, 'A'], [67, 1], [54, '1'], [11, 'B'], [55, 'X']]);
++  expect(validate(message)).toEqual([
++    finding('required_missing', 394, null, 'BidType (394) is required in NewOrderList and is missing'),
++    finding('required_missing', 67, 13, 'ListSeqNo (67) is required in each NoOrders entry and is missing from entry 2'),
++    finding('required_missing', 54, 13, 'Side (54) is required in each NoOrders entry and is missing from entry 2'),
++  ]);
++});
++
++test('test_validate_empty_recovery_field_reports_group_findings_before_value', () => {
++  expect(validate(framed('D', [...completeOrder, [453, 1], [447, ''], [448, 'P1']]))).toEqual([
++    finding('group_count', 453, 11, 'NoPartyIDs (453) says 1, 2 entries found'),
++    finding('group_first', 447, 12, 'A NoPartyIDs entry must start with PartyID (448)'),
++    finding('empty_value', 447, 12, 'PartyIDSource (447) has no value'),
++  ]);
++});
++
++test('test_validate_invalid_outside_party_role_reports_group_outside_before_code_set', () => {
++  expect(validate(framed('D', [...completeOrder, [452, 'one'], [453, 1], [448, 'P1']]))).toEqual([
++    finding('group_outside', 452, 11, 'PartyRole (452) belongs to the NoPartyIDs group and appears outside it'),
++    finding('not_in_code_set', 452, 11, 'PartyRole (452) has a value that is not in its code set'),
++  ]);
++});
+-- 
+2.43.0
+

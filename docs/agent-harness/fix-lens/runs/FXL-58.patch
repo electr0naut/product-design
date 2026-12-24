@@ -1,0 +1,830 @@
+From b599dad012a74512c382ca0c18c460b1633cef9e Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 1 Dec 2026 02:09:14 +0100
+Subject: [PATCH] FXL-58: check each execution report against the order's fills
+
+---
+ src/analyse.js           |  43 +++++-
+ src/orderbook.js         | 282 ++++++++++++++++++++++++++++++++-------
+ src/readers/delimited.js |   2 +-
+ test/analyse.test.js     |  61 +++++++++
+ test/delimited.test.js   |  22 ++-
+ test/orderbook.test.js   | 273 +++++++++++++++++++++++++++++++++++++
+ 6 files changed, 626 insertions(+), 57 deletions(-)
+
+diff --git a/src/analyse.js b/src/analyse.js
+index cf0c446..b178c92 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -2,10 +2,42 @@ import { READERS, readerFor } from './readers/index.js';
+ import { orderGroups } from './orders.js';
+ import { orderBook } from './orderbook.js';
+ 
++const ORDER_RULES = new Set(['cum_qty', 'avg_px', 'cum_down', 'leaves_qty', 'status_qty', 'fok_partial']);
++
++const isOrderFinding = finding => ORDER_RULES.has(finding.rule) && finding.tag === null
++  && finding.index === null && Array.isArray(finding.from);
++
++// A reread carries the decoded records forward, so last time's order annotations come off first.
++function stripOrderAnnotations(reading) {
++  const { decoded } = reading;
++  if (!decoded?.length) return reading;
++  let changed = false;
++  const cleaned = decoded.map(record => {
++    const findings = record.findings ?? [];
++    if (!Object.hasOwn(record, 'notes') && !findings.some(isOrderFinding)) return record;
++    changed = true;
++    const { notes, ...rest } = record;
++    const kept = findings.filter(finding => !isOrderFinding(finding));
++    return Object.hasOwn(record, 'findings') ? { ...rest, findings: kept } : rest;
++  });
++  return changed ? { ...reading, decoded: cleaned } : reading;
++}
++
+ function withOrders(reading) {
+   const { decoded } = reading;
+-  const orders = reading.ok !== false && decoded?.length ? orderBook(decoded, orderGroups(decoded)).orders : [];
+-  return { ...reading, orders };
++  if (reading.ok === false || !decoded?.length) return { ...reading, orders: [] };
++  const book = orderBook(decoded, orderGroups(decoded));
++  const annotated = decoded.map(record => {
++    const findings = book.findings.get(record.number);
++    const notes = book.notes.get(record.number);
++    if (!findings && !notes) return record;
++    return {
++      ...record,
++      ...(findings ? { findings: [...(record.findings ?? []), ...findings] } : {}),
++      ...(notes ? { notes } : {}),
++    };
++  });
++  return { ...reading, decoded: annotated, orders: book.orders };
+ }
+ 
+ export function analyse(text, options = {}, readerId) {
+@@ -15,6 +47,7 @@ export function analyse(text, options = {}, readerId) {
+ export function reanalyse(result, options = {}) {
+   const reader = READERS.find(reader => reader.id === result.reader.id);
+   if (!reader?.reread) return result;
+-  const updated = reader.reread(result, options);
+-  return updated === result ? result : withOrders(updated);
+-}
++  const cleaned = stripOrderAnnotations(result);
++  const updated = reader.reread(cleaned, options);
++  return updated === cleaned ? result : withOrders(updated);
++}
+\ No newline at end of file
+diff --git a/src/orderbook.js b/src/orderbook.js
+index a978294..d608acf 100644
+--- a/src/orderbook.js
++++ b/src/orderbook.js
+@@ -1,71 +1,230 @@
+-import { ZERO, add, compare, multiply, parse, quotient, subtract, text } from './decimal.js';
++import { ZERO, add, agrees, compare, multiply, parse, quotient, subtract, text as format } from './decimal.js';
++
++const TERMINAL = new Set(['cancelled', 'rejected', 'expired', 'doneForDay']);
++const SOURCE_LIMIT = 10;
++const FILL_REASON = 'this fill has no usable quantity or price';
++const REFERENCE_REASON = 'it cancels or corrects an execution that is not in the log before it';
++const TRUNCATED_REASON = "the order's first messages are not in the log";
++const REPLACE_NOTE = 'LeavesQty and OrdStatus not checked against OrderQty: it changed by a replace.';
++
++const present = value => value != null && value !== '';
+ 
+ function executionKey({ executor, orderId }, execId) {
+   return execId == null || execId === '' ? null : JSON.stringify([executor ?? '', orderId ?? '', execId]);
+ }
+ 
+-function startAgain(walk, { number, order }) {
+-  walk.base = number;
+-  walk.qty = parse(order.cumQty);
+-  const avgPx = parse(order.avgPx);
+-  walk.numerator = walk.qty && avgPx ? multiply(walk.qty, avgPx) : null;
+-  // Old references now behave like missing ones, but old reports are still duplicates.
+-  walk.executions.clear();
+-}
+-
+ function executionAmounts({ lastQty, lastPx }) {
+   const qty = parse(lastQty);
+   const px = parse(lastPx);
+   return qty && compare(qty, ZERO) > 0 && px ? { qty, notional: multiply(qty, px) } : null;
+ }
+ 
+-function adjustTotals(walk, execution, operation) {
++function note(walk, number, written) {
++  const list = walk.notes.get(number);
++  if (list) list.push(written);
++  else walk.notes.set(number, [written]);
++}
++
++function finding(walk, number, rule, written, from) {
++  const item = { rule, tag: null, index: null, text: written, from };
++  const list = walk.findings.get(number);
++  if (list) list.push(item);
++  else walk.findings.set(number, [item]);
++}
++
++function totals(walk, execution, operation) {
+   walk.qty = operation(walk.qty, execution.qty);
+   if (walk.numerator !== null) walk.numerator = operation(walk.numerator, execution.notional);
+ }
+ 
+-// False means the report cannot be applied to the executions we know about.
+-function applyReport(walk, order, key) {
++// The executions that still count, in log order; a corrected execution keeps its fill's number.
++function source(walk) {
++  const numbers = [];
++  for (const execution of walk.list) if (!execution.removed) numbers.push(execution.number);
++  const parts = walk.base === null ? [] : [`#${walk.base} for ${walk.baseQty}`];
++  for (const number of numbers.slice(0, SOURCE_LIMIT)) parts.push(`#${number}`);
++  let written = parts.join(', ');
++  if (numbers.length > SOURCE_LIMIT) written += ` and ${numbers.length - SOURCE_LIMIT} more`;
++  return { written: written || 'no fills', from: walk.base === null ? numbers : [walk.base, ...numbers] };
++}
++
++function startAgain(walk, record, reason) {
++  const { cumQty, avgPx } = record.order;
++  walk.base = record.number;
++  walk.baseQty = cumQty ?? null;
++  walk.qty = parse(cumQty);
++  const price = parse(avgPx);
++  walk.numerator = walk.qty && price ? multiply(walk.qty, price) : null;
++  walk.executions.clear();
++  walk.list = [];
++  note(walk, record.number, `Not checked: ${reason}.`);
++}
++
++// A reason means the report cannot be applied to the executions we know about.
++function applyReport(walk, record, key) {
++  const { order } = record;
+   if (order.kind === 'fill') {
+-    const execution = executionAmounts(order);
+-    if (!execution) return false;
++    const amounts = executionAmounts(order);
++    if (!amounts) return FILL_REASON;
++    const execution = { number: record.number, qty: amounts.qty, notional: amounts.notional, removed: false };
+     if (key !== null) walk.executions.set(key, execution);
+-    adjustTotals(walk, execution, add);
++    walk.list.push(execution);
++    totals(walk, execution, add);
+   } else if (order.kind === 'tradeCancel' || order.kind === 'tradeCorrect') {
+     const execution = walk.executions.get(executionKey(order, order.execRefId));
+-    if (!execution) return false;
++    if (!execution) return REFERENCE_REASON;
+     if (order.kind === 'tradeCancel') {
+-      if (!execution.removed) adjustTotals(walk, execution, subtract);
+-      execution.removed = true;
++      if (!execution.removed) {
++        totals(walk, execution, subtract);
++        execution.removed = true;
++      }
+     } else {
+       if (!execution.removed) {
+         const amounts = executionAmounts(order);
+-        if (!amounts) return false;
+-        adjustTotals(walk, execution, subtract);
+-        Object.assign(execution, amounts);
+-        adjustTotals(walk, execution, add);
++        if (!amounts) return FILL_REASON;
++        totals(walk, execution, subtract);
++        execution.qty = amounts.qty;
++        execution.notional = amounts.notional;
++        totals(walk, execution, add);
+       }
+       if (key !== null) walk.executions.set(key, execution);
+     }
+   }
+-  return true;
++  return null;
++}
++
++function truncates(walk, order) {
++  const cumQty = parse(order.cumQty);
++  return cumQty !== null && compare(cumQty, walk.qty) > 0;
++}
++
++function orderQuantity(walk, record) {
++  const { orderQty } = record.order;
++  if (present(orderQty)) return { qty: parse(orderQty), raw: orderQty, from: [], changed: false };
++  if (walk.changedReplace) return { qty: null, raw: null, from: [], changed: true };
++  const { number, order } = walk.terms;
++  return { qty: parse(order.orderQty), raw: order.orderQty ?? null, from: [number], changed: false };
++}
++
++function needsOrderQuantity(state, cumQty, leavesQty) {
++  if (!cumQty) return false;
++  return state === 'filled' || (state !== null && !TERMINAL.has(state) && leavesQty !== null);
++}
++
++function fillChecks(walk, record, cumQty, avgPx) {
++  const { order } = record;
++  const number = record.number;
++  let provenance = null;
++  if (cumQty && compare(cumQty, walk.qty) !== 0) {
++    provenance = source(walk);
++    finding(walk, number, 'cum_qty',
++      `CumQty is ${order.cumQty}; the fills give ${format(walk.qty)} (${provenance.written}).`, provenance.from);
++  }
++  if (!avgPx || walk.numerator === null) return;
++  provenance ??= source(walk);
++  if (compare(walk.qty, ZERO) === 0) {
++    if (compare(avgPx, ZERO) !== 0) {
++      finding(walk, number, 'avg_px',
++        `AvgPx is ${order.avgPx}; the fills give 0 (${provenance.written}).`, provenance.from);
++    }
++    return;
++  }
++  if (agrees(avgPx, walk.numerator, walk.qty)) return;
++  const average = quotient(walk.numerator, walk.qty);
++  finding(walk, number, 'avg_px',
++    `AvgPx is ${order.avgPx}; the fills give ${average.rounded ? '≈' : ''}${average.text} (${provenance.written}).`,
++    provenance.from);
+ }
+ 
+-function walkReport(walk, record, hadNew) {
+-  if (walk.qty === null) return;
++function quantityChecks(walk, record, cumQty, leavesQty) {
++  const { order } = record;
++  const number = record.number;
++  const state = order.state ?? null;
++  if (state === null) return;
++  const quantity = orderQuantity(walk, record);
++  if (leavesQty && TERMINAL.has(state)) {
++    if (compare(leavesQty, ZERO) !== 0) {
++      finding(walk, number, 'leaves_qty',
++        `LeavesQty is ${order.leavesQty}; it is 0 for an order that is ${order.shown?.status}.`, []);
++    }
++  } else if (leavesQty && quantity.qty && cumQty) {
++    const difference = subtract(quantity.qty, cumQty);
++    if (compare(leavesQty, difference) !== 0) {
++      finding(walk, number, 'leaves_qty',
++        `LeavesQty is ${order.leavesQty}; OrderQty ${quantity.raw} minus CumQty ${order.cumQty} gives ${format(difference)}.`,
++        quantity.from);
++    }
++  }
++  if (state === 'filled') {
++    if (quantity.qty && cumQty && compare(cumQty, quantity.qty) !== 0) {
++      finding(walk, number, 'status_qty',
++        `OrdStatus is Filled, but CumQty ${order.cumQty} is not OrderQty ${quantity.raw}.`, quantity.from);
++    } else if (leavesQty && compare(leavesQty, ZERO) !== 0) {
++      finding(walk, number, 'status_qty', `OrdStatus is Filled, but LeavesQty is ${order.leavesQty}.`, []);
++    }
++  } else if (state === 'partiallyFilled' && cumQty && compare(cumQty, ZERO) <= 0) {
++    finding(walk, number, 'status_qty', `OrdStatus is PartiallyFilled, but CumQty is ${order.cumQty}.`, []);
++  }
++  if (quantity.changed && needsOrderQuantity(state, cumQty, leavesQty)) {
++    note(walk, number, REPLACE_NOTE);
++  }
++}
++
++function check(walk, record, restarted) {
++  const { order } = record;
++  const cumQty = parse(order.cumQty);
++  const avgPx = parse(order.avgPx);
++  const leavesQty = parse(order.leavesQty);
++  if (!restarted && walk.qty !== null) fillChecks(walk, record, cumQty, avgPx);
++  if (cumQty && walk.previous?.cumQty && order.kind !== 'tradeCancel' && order.kind !== 'tradeCorrect'
++      && compare(cumQty, walk.previous.cumQty) < 0) {
++    finding(walk, record.number, 'cum_down',
++      `CumQty went down from ${walk.previous.raw} (#${walk.previous.number}) to ${order.cumQty}`
++      + ' without a trade cancel or correction.', [walk.previous.number]);
++  }
++  quantityChecks(walk, record, cumQty, leavesQty);
++}
++
++function walkReport(walk, record) {
+   const { order } = record;
+   const key = executionKey(order, order.execId);
+   if (key !== null) {
+     if (walk.seen.has(key)) return;
+     walk.seen.add(key);
+   }
+-  if (!applyReport(walk, order, key)) {
+-    startAgain(walk, record);
+-  } else if (walk.first && !hadNew) {
+-    const cumQty = parse(order.cumQty);
+-    if (cumQty && compare(cumQty, walk.qty) > 0) startAgain(walk, record);
++  let restarted = false;
++  if (walk.qty !== null) {
++    let reason = applyReport(walk, record, key);
++    if (reason === null && walk.first && !walk.hadNew && truncates(walk, order)) reason = TRUNCATED_REASON;
++    if (reason !== null) {
++      startAgain(walk, record, reason);
++      restarted = true;
++    }
+   }
+   walk.first = false;
++  if (order.kind === 'fill') walk.lastFill = record.number;
++  check(walk, record, restarted);
++  walk.previous = { number: record.number, cumQty: parse(order.cumQty), raw: order.cumQty };
++}
++
++function replaceChanged(walk, record) {
++  if (walk.changedReplace || record.order.kind !== 'replaceRequest') return;
++  const before = walk.terms.order.orderQty;
++  const after = record.order.orderQty;
++  if (!present(before) || !present(after)) return;
++  const left = parse(before);
++  const right = parse(after);
++  walk.changedReplace = left && right ? compare(left, right) !== 0 : before !== after;
++}
++
++// The last walked fill of a FOK order that was filled in part carries the finding.
++function fokPartial(walk, terms, qty) {
++  if (qty === null || walk.lastFill === null) return;
++  const orderQty = parse(terms.order.orderQty);
++  if (!orderQty || compare(qty, ZERO) <= 0 || compare(qty, orderQty) >= 0) return;
++  const provenance = source(walk);
++  finding(walk, walk.lastFill, 'fok_partial',
++    `A FOK order was filled in part: ${format(qty)} of ${terms.order.orderQty}.`, provenance.from);
+ }
+ 
+ function stateOf({ number, order }) {
+@@ -87,42 +246,65 @@ function endedAs(tif, state, qty) {
+   return sign === 0 ? 'cancelled without a fill' : null;
+ }
+ 
+-function readOrder({ clOrdIds, orderIds, sessions, numbers }, byNumber) {
+-  const walk = {
+-    seen: new Set(), executions: new Map(), qty: ZERO, numerator: ZERO, first: true, base: null,
+-  };
++function readOrder(group, byNumber) {
++  const records = group.numbers.map(number => byNumber.get(number));
+   let firstNew = null;
+   let firstNonRepeat = null;
+-  let lastStateReport = null;
+-  let findings = 0;
+-  for (const number of numbers) {
+-    const record = byNumber.get(number);
+-    findings += record.findings?.length ?? 0;
++  for (const record of records) {
+     if (typeof record.repeats === 'number') continue;
+     firstNonRepeat ??= record;
+-
++    if (record.order.kind === 'new') firstNew ??= record;
++  }
++  const terms = firstNew ?? firstNonRepeat ?? records[0];
++  const walk = {
++    seen: new Set(), executions: new Map(), list: [], qty: ZERO, numerator: ZERO, first: true,
++    base: null, baseQty: null, notes: new Map(), findings: new Map(), previous: null,
++    lastFill: null, terms, changedReplace: false, hadNew: false,
++  };
++  let lastStateReport = null;
++  for (const record of records) {
++    if (typeof record.repeats === 'number') continue;
+     const { order } = record;
++    replaceChanged(walk, record);
+     if (order.report === true) {
+       if (order.kind !== 'status') lastStateReport = record;
+-      if (order.counts === true) walkReport(walk, record, firstNew !== null);
++      if (order.counts === true) walkReport(walk, record);
+     }
+-    if (order.kind === 'new') firstNew ??= record;
++    if (order.kind === 'new') walk.hadNew = true;
+   }
+ 
+-  const terms = firstNew ?? firstNonRepeat ?? byNumber.get(numbers[0]);
+   const tif = terms.order.tif ?? null;
+   const state = lastStateReport === null ? null : stateOf(lastStateReport);
+   const { qty, numerator, base } = walk;
++  if (tif === 'fok') fokPartial(walk, terms, qty);
++  let findings = 0;
++  for (const record of records) {
++    findings += (record.findings?.length ?? 0) + (walk.findings.get(record.number)?.length ?? 0);
++  }
+   return {
+-    ids: [...clOrdIds, ...orderIds], sessions, numbers, terms: terms.number, state, tif,
+-    ended: endedAs(tif, state, qty), filled: qty === null ? null : text(qty),
+-    avgPx: qty === null || numerator === null ? null : quotient(numerator, qty), base, findings,
++    order: {
++      ids: [...group.clOrdIds, ...group.orderIds], sessions: group.sessions, numbers: group.numbers,
++      terms: terms.number, state, tif,
++      ended: endedAs(tif, state, qty), filled: qty === null ? null : format(qty),
++      avgPx: qty === null || numerator === null ? null : quotient(numerator, qty),
++      base, findings,
++    },
++    findings: walk.findings,
++    notes: walk.notes,
+   };
+ }
+ 
+ /** Read the order book from grouped reader-neutral facts, without changing either input. */
+ export function orderBook(decoded, groups) {
+   const byNumber = new Map(decoded.map(record => [record.number, record]));
+-  const orders = groups.map(group => readOrder(group, byNumber));
+-  return { orders, findings: new Map(), notes: new Map(), also: new Map(), answers: new Map() };
+-}
++  const orders = [];
++  const findings = new Map();
++  const notes = new Map();
++  for (const group of groups) {
++    const read = readOrder(group, byNumber);
++    orders.push(read.order);
++    for (const [number, list] of read.findings) findings.set(number, list);
++    for (const [number, list] of read.notes) notes.set(number, list);
++  }
++  return { orders, findings, notes, also: new Map(), answers: new Map() };
++}
+\ No newline at end of file
+diff --git a/src/readers/delimited.js b/src/readers/delimited.js
+index a31192c..efe95b2 100644
+--- a/src/readers/delimited.js
++++ b/src/readers/delimited.js
+@@ -159,7 +159,7 @@ function read(text) {
+   const reading = {
+     ok, limit: { ok, bytes, messages, warning },
+     reader: { ...metadata, noun: [...metadata.noun] },
+-    has: { sequence: false, sessions: false, findings: false, groups: false },
++    has: { sequence: false, sessions: false, findings: true, groups: false },
+     filters: [], messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [],
+   };
+   if (!ok) return reading;
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index 08cc144..4b25991 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -520,3 +520,64 @@ test('test_reanalyse_fix_dispatch_matches_fresh_analysis_with_options', async ()
+   expect(repeatLinks(updated)).toEqual([null, null, null, 3]);
+   expect(initial).toEqual(snapshot);
+ });
++
++test('test_analyse_cum_qty_mismatch_appends_order_finding', async () => {
++  const { fixReader } = await import('../src/readers/fix.js');
++  const terms = frame('D', 1, 'CLI', 'BRK', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, '100'],
++    [40, '1'], [60, sendingTime], [52, sendingTime]]);
++  const fill = (seq, lastQty, lastPx, cumQty, avgPx, extra = []) => frame('8', seq, 'BRK', 'CLI', [
++    [11, 'C1'], [37, 'O1'], [17, `E${seq}`], [150, 'F'], [39, '1'], [55, 'ACME'], [54, '1'],
++    [32, lastQty], [31, lastPx], [14, cumQty], [6, avgPx], [60, sendingTime], [52, sendingTime], ...extra,
++  ]);
++  const text = terms + fill(1, '40', '10', '40', '10', [[151, '60']]) + fill(2, '60', '10.5', '90', '10.3');
++  const direct = fixReader.read(text, {});
++  const original = direct.decoded[2].findings;
++  expect(original.length).toBeGreaterThan(0);
++  const reading = analyse(text);
++  expect(reading.decoded[2].findings.slice(0, original.length)).toEqual(original);
++  const appended = [{ rule: 'cum_qty', tag: null, index: null,
++    text: 'CumQty is 90; the fills give 100 (#2, #3).', from: [2, 3] }];
++  expect(reading.decoded[2].findings.slice(original.length)).toEqual(appended);
++  const readerTotal = direct.decoded.reduce((total, record) => total + record.findings.length, 0);
++  expect(reading.orders).toMatchObject([{ numbers: [1, 2, 3], filled: '100', findings: readerTotal + 1 }]);
++  const snapshot = structuredClone(reading);
++  const updated = reanalyse(reading);
++  expect(updated).toEqual(analyse(text));
++  expect(updated.decoded[2].findings.slice(original.length)).toEqual(appended);
++  expect(updated.orders[0].findings).toBe(reading.orders[0].findings);
++  expect(reading).toEqual(snapshot);
++});
++
++test('test_analyse_truncated_order_attaches_note_without_findings', () => {
++  const text = 'Symbol,Side,Event,ClOrdId,OrderID,ExecID,LastQty,LastPx,CumQty,OrderQty\n'
++    + 'ACME,buy,Fill,C1,O1,E1,10,10,50,100\n'
++    + 'ACME,buy,Fill,C1,O1,E2,10,10,60,100';
++  const { decoded, orders } = analyse(text);
++  expect(decoded[0].notes).toEqual(["Not checked: the order's first messages are not in the log."]);
++  expect(Object.hasOwn(decoded[0], 'findings')).toBe(false);
++  expect(Object.hasOwn(decoded[1], 'notes')).toBe(false);
++  expect(Object.hasOwn(decoded[1], 'findings')).toBe(false);
++  expect(orders).toMatchObject([{ numbers: [1, 2], filled: '60' }]);
++});
++
++test('test_analyse_unwalked_reports_exclude_order_findings', async () => {
++  const { fixReader } = await import('../src/readers/fix.js');
++  const terms = frame('D', 1, 'CLI', 'BRK', [[11, 'C1'], [55, 'ACME'], [54, '1'], [38, '100'],
++    [40, '1'], [60, sendingTime], [52, sendingTime]]);
++  const fill = (seq, sender, target, cumQty, version = 'FIX.4.4') => frame('8', seq, sender, target, [
++    [11, 'C1'], [37, 'O1'], [17, 'E1'], [150, 'F'], [39, '1'], [55, 'ACME'], [54, '1'],
++    [32, '40'], [31, '10'], [14, cumQty], [151, '70'], [6, '10'], [60, sendingTime], [52, sendingTime],
++  ], version);
++  const text = terms + fill(1, 'BRK', 'CLI', '30') + fill(1, 'BRK', 'CLI', '30')
++    + fill(1, 'BRK', 'DROP', '40') + fill(2, 'BRK', 'CLI', '40', 'FIX.4.1');
++  const direct = fixReader.read(text, {});
++  const result = analyse(text);
++  expect(result.decoded.map(({ repeats, supported, order }) => [repeats, supported, order.counts]))
++    .toEqual([[null, true, true], [null, true, true], [2, true, false], [null, true, true], [null, false, false]]);
++  expect(result.decoded[1].findings).toEqual([{ rule: 'cum_qty', tag: null, index: null,
++    text: 'CumQty is 30; the fills give 40 (#2).', from: [2] }]);
++  expect(result.decoded.slice(2).map(record => record.findings))
++    .toEqual(direct.decoded.slice(2).map(record => record.findings));
++  expect(result.decoded.slice(2).every(record => !Object.hasOwn(record, 'notes'))).toBe(true);
++  expect(result.orders).toMatchObject([{ numbers: [1, 2, 3, 4, 5], filled: '40' }]);
++});
+diff --git a/test/delimited.test.js b/test/delimited.test.js
+index f8ba264..bc497a4 100644
+--- a/test/delimited.test.js
++++ b/test/delimited.test.js
+@@ -64,7 +64,7 @@ test('test_analyse_explicit_reader_name_overrides_detection', () => {
+ test('test_delimited_read_valid_row_returns_reader_neutral_reading', () => {
+   expect(read(exportText)).toEqual({
+     ok: true, limit: { ok: true, bytes: exportText.length, messages: 1, warning: null },
+-    reader: metadata, has: { sequence: false, sessions: false, findings: false, groups: false },
++    reader: metadata, has: { sequence: false, sessions: false, findings: true, groups: false },
+     filters: [], messages: [], errors: [], decoded: [expect.objectContaining({ number: 1 })],
+     timeline: [], pairs: [], sessions: [],
+   });
+@@ -362,3 +362,23 @@ test('test_delimited_read_order_rows_expose_null_fix_only_facts', () => {
+     }),
+   ));
+ });
++
++test('test_delimited_page_cum_qty_mismatch_shows_findings', async () => {
++  const columns = 'Symbol,Side,Event,ClOrdId,OrderID,ExecID,LastQty,LastPx,OrderQty,CumQty,LeavesQty';
++  const text = [columns,
++    'ACME,buy,New,C1,,,,,100,,',
++    'ACME,buy,Fill,C1,O1,E1,40,10,100,40,60',
++    'ACME,buy,Fill,C1,O1,E2,50,10,100,95,5'].join('\n');
++  const result = analyse(text);
++  expect(result.has.findings).toBe(true);
++  expect(result.decoded[2].findings).toEqual([{ rule: 'cum_qty', tag: null, index: null,
++    text: 'CumQty is 95; the fills give 90 (#2, #3).', from: [2, 3] }]);
++  expect(Object.hasOwn(result.decoded[1], 'findings')).toBe(false);
++  await pasteOnPage(text);
++  expect(get('.stats .findings-stat')?.textContent).toBe('1 with findings');
++  const checkbox = get('#summary .findings-filter input');
++  expect(checkbox).not.toBeNull();
++  checkbox.checked = true;
++  checkbox.dispatchEvent(new Event('change'));
++  expect(numbers()).toEqual(['#3']);
++});
+diff --git a/test/orderbook.test.js b/test/orderbook.test.js
+index f8d0f0e..da7e1de 100644
+--- a/test/orderbook.test.js
++++ b/test/orderbook.test.js
+@@ -208,3 +208,276 @@ test('test_order_book_nine_thousand_reports_completes_under_one_second', async (
+   expect(performance.now() - start).toBeLessThan(1000);
+   expect(orders).toMatchObject([{ filled: '9000', avgPx: exact('11'), state: { asOf: 9000 }, base: null }]);
+ });
++
++test('test_order_book_avg_px_respects_reported_precision', async () => {
++  const log = avgPx => [newOrder(1), fill(2, '1', '10', { cumQty: '1', avgPx: '10' }),
++    fill(3, '2', '11', { cumQty: '3', avgPx })];
++  for (const avgPx of ['10.67', '10.66', '10.7', '11']) {
++    expect((await book(log(avgPx))).findings.size, avgPx).toBe(0);
++  }
++  const { findings } = await book(log('10.68'));
++  expect(findings.get(3)).toEqual([{ rule: 'avg_px', tag: null, index: null,
++    text: 'AvgPx is 10.68; the fills give ≈10.66666667 (#2, #3).', from: [2, 3] }]);
++});
++
++test('test_order_book_avg_px_without_fills_expects_zero', async () => {
++  const log = avgPx => [newOrder(1), record(2, { kind: 'acknowledgement', cumQty: '0', avgPx })];
++  expect((await book(log('0'))).findings.size).toBe(0);
++  expect((await book(log('0.5'))).findings.get(2)).toEqual([{ rule: 'avg_px', tag: null, index: null,
++    text: 'AvgPx is 0.5; the fills give 0 (no fills).', from: [] }]);
++  for (const avgPx of [null, 'bad']) expect((await book(log(avgPx))).findings.size, `${avgPx}`).toBe(0);
++});
++
++test('test_order_book_cum_down_without_trade_adjustment_reports_decrease', async () => {
++  const fills = [fill(1, '10', '5', { cumQty: '10' }), fill(2, '30', '5', { cumQty: '40' })];
++  const decrease = await book([...fills, fill(3, '1', '5', { cumQty: '30' })]);
++  expect(decrease.findings.get(3)).toContainEqual({ rule: 'cum_down', tag: null, index: null,
++    text: 'CumQty went down from 40 (#2) to 30 without a trade cancel or correction.', from: [2] });
++  const adjustments = {
++    tradeCancel: adjustment(3, 'tradeCancel', 'E1', { cumQty: '30' }),
++    tradeCorrect: adjustment(3, 'tradeCorrect', 'E2', { lastQty: '20', lastPx: '5', cumQty: '30' }),
++  };
++  for (const [kind, report] of Object.entries(adjustments)) {
++    expect((await book([...fills, report])).findings.get(3) ?? [], kind).toEqual([]);
++  }
++  const looked = await book([...fills, record(3, { kind: 'other', cumQty: null }),
++    fill(4, '1', '5', { cumQty: '35' })]);
++  expect((looked.findings.get(3) ?? []).map(finding => finding.rule)).toEqual([]);
++  expect((looked.findings.get(4) ?? []).map(finding => finding.rule)).toEqual(['cum_qty']);
++});
++
++test('test_order_book_leaves_qty_uses_status_and_effective_order_qty', async () => {
++  for (const [state, shown] of [['cancelled', 'Cancelled'], ['rejected', 'Rejected'],
++    ['expired', 'Expired'], ['doneForDay', 'Done for day']]) {
++    const decoded = [record(1, { kind: 'other', state, leavesQty: '5', shown: { status: shown, rejReason: null } })];
++    expect((await book(decoded)).findings.get(1), state).toEqual([{ rule: 'leaves_qty', tag: null, index: null,
++      text: `LeavesQty is 5; it is 0 for an order that is ${shown}.`, from: [] }]);
++  }
++  const terms = record(1, { kind: 'new', report: false, orderQty: '100' });
++  const fallback = await book([terms, fill(2, '40', '10', { cumQty: '40', leavesQty: '50' })]);
++  expect(fallback.findings.get(2)).toEqual([{ rule: 'leaves_qty', tag: null, index: null,
++    text: 'LeavesQty is 50; OrderQty 100 minus CumQty 40 gives 60.', from: [1] }]);
++  const own = await book([terms, fill(2, '40', '10', { cumQty: '40', leavesQty: '61', orderQty: '100.00' })]);
++  expect(own.findings.get(2)).toEqual([{ rule: 'leaves_qty', tag: null, index: null,
++    text: 'LeavesQty is 61; OrderQty 100.00 minus CumQty 40 gives 60.', from: [] }]);
++  for (const order of [{ cumQty: 'bad', leavesQty: '50' }, { cumQty: '40', leavesQty: '50', orderQty: 'bad' }]) {
++    const rules = ((await book([terms, fill(2, '40', '10', { ...order })])).findings.get(2) ?? [])
++      .map(finding => finding.rule);
++    expect(rules).not.toContain('leaves_qty');
++  }
++});
++
++test('test_order_book_status_qty_uses_first_applicable_check', async () => {
++  const terms = record(1, { kind: 'new', report: false, orderQty: '100' });
++  const filled = (cumQty, leavesQty) => fill(2, cumQty, '10', { cumQty, state: 'filled', leavesQty,
++    shown: { status: 'Filled', rejReason: null } });
++  expect((await book([terms, filled('50', '5')])).findings.get(2)).toEqual([
++    { rule: 'leaves_qty', tag: null, index: null,
++      text: 'LeavesQty is 5; OrderQty 100 minus CumQty 50 gives 50.', from: [1] },
++    { rule: 'status_qty', tag: null, index: null,
++      text: 'OrdStatus is Filled, but CumQty 50 is not OrderQty 100.', from: [1] },
++  ]);
++  expect((await book([terms, filled('100', '3')])).findings.get(2)).toEqual([
++    { rule: 'leaves_qty', tag: null, index: null,
++      text: 'LeavesQty is 3; OrderQty 100 minus CumQty 100 gives 0.', from: [1] },
++    { rule: 'status_qty', tag: null, index: null, text: 'OrdStatus is Filled, but LeavesQty is 3.', from: [] },
++  ]);
++  for (const cumQty of ['0', '-5']) {
++    const decoded = [record(1, { kind: 'other', state: 'partiallyFilled', cumQty })];
++    const status = (await book(decoded)).findings.get(1).filter(finding => finding.rule === 'status_qty');
++    expect(status, cumQty).toEqual([{ rule: 'status_qty', tag: null, index: null,
++      text: `OrdStatus is PartiallyFilled, but CumQty is ${cumQty}.`, from: [] }]);
++  }
++  expect((await book([fill(1, '5', '10', { cumQty: '5', state: 'partiallyFilled' })])).findings.size).toBe(0);
++});
++
++test('test_order_book_changed_replace_notes_checks_needing_order_qty', async () => {
++  const terms = orderQty => record(1, orderQty === undefined ? { kind: 'new', report: false }
++    : { kind: 'new', report: false, orderQty });
++  const replace = (number, orderQty, extra = {}) => record(number, { kind: 'replaceRequest', report: false, orderQty }, extra);
++  const report = (number, order = {}) => fill(number, '50', '10', { cumQty: '50', state: 'filled', leavesQty: '0',
++    shown: { status: 'Filled', rejReason: null }, ...order });
++  const changed = await book([terms('100'), replace(2, '200'), report(3)]);
++  expect(changed.notes.get(3))
++    .toEqual(['LeavesQty and OrdStatus not checked against OrderQty: it changed by a replace.']);
++  expect(changed.findings.get(3) ?? []).toEqual([]);
++  const explicit = await book([terms('100'), replace(2, '200'), report(3, { orderQty: '100', leavesQty: '49' })]);
++  expect(explicit.notes.has(3)).toBe(false);
++  expect(explicit.findings.get(3)).toContainEqual({ rule: 'leaves_qty', tag: null, index: null,
++    text: 'LeavesQty is 49; OrderQty 100 minus CumQty 50 gives 50.', from: [] });
++  for (const [label, replacer] of [['equal', () => replace(2, '100.0')],
++    ['repeat', () => replace(2, '200', { repeats: 1 })]]) {
++    const result = await book([terms('100'), replacer(), report(3, { leavesQty: '49' })]);
++    expect(result.notes.has(3), label).toBe(false);
++    expect(result.findings.get(3), label).toContainEqual({ rule: 'leaves_qty', tag: null, index: null,
++      text: 'LeavesQty is 49; OrderQty 100 minus CumQty 50 gives 50.', from: [1] });
++  }
++  const terminal = await book([terms('100'), replace(2, '200'),
++    report(3, { state: 'cancelled', leavesQty: '5', shown: { status: 'Cancelled', rejReason: null } })]);
++  expect(terminal.notes.has(3)).toBe(false);
++  expect(terminal.findings.get(3)).toEqual([{ rule: 'leaves_qty', tag: null, index: null,
++    text: 'LeavesQty is 5; it is 0 for an order that is Cancelled.', from: [] }]);
++  const partial = await book([terms('100'), replace(2, '200'),
++    record(3, { kind: 'other', state: 'partiallyFilled', cumQty: '0' })]);
++  expect(partial.notes.has(3)).toBe(false);
++  expect(partial.findings.get(3)).toEqual([{ rule: 'status_qty', tag: null, index: null,
++    text: 'OrdStatus is PartiallyFilled, but CumQty is 0.', from: [] }]);
++  const silent = await book([terms(undefined), report(3)]);
++  expect(silent.notes.size).toBe(0);
++  expect(silent.findings.size).toBe(0);
++});
++
++test('test_order_book_restart_notes_report_and_checks_later_base', async () => {
++  const decoded = [
++    record(1, { kind: 'new', report: false, orderQty: '100' }),
++    fill(2, '10', '10', { cumQty: '10', avgPx: '10' }),
++    fill(3, null, '10', { cumQty: '50', avgPx: '12.5' }),
++    fill(4, '10', '15', { cumQty: '70', avgPx: '14' }),
++  ];
++  const result = await book(decoded);
++  expect(result.notes.get(3)).toEqual(['Not checked: this fill has no usable quantity or price.']);
++  expect(result.notes.has(2)).toBe(false);
++  expect(result.findings.get(3) ?? []).toEqual([]);
++  expect(result.findings.get(4)).toEqual([
++    { rule: 'cum_qty', tag: null, index: null,
++      text: 'CumQty is 70; the fills give 60 (#3 for 50, #4).', from: [3, 4] },
++    { rule: 'avg_px', tag: null, index: null,
++      text: 'AvgPx is 14; the fills give ≈12.91666667 (#3 for 50, #4).', from: [3, 4] },
++  ]);
++});
++
++test('test_order_book_restart_reason_prioritizes_unusable_execution', async () => {
++  const corrected = await book([fill(1, '4', '10', { cumQty: '4' }),
++    adjustment(2, 'tradeCorrect', 'E1', { lastQty: null, lastPx: '10', cumQty: '2' })]);
++  expect(corrected.notes.get(2)).toEqual(['Not checked: this fill has no usable quantity or price.']);
++  const missing = await book([fill(1, '4', '10', { cumQty: '4' }), adjustment(2, 'tradeCancel', 'E9')]);
++  expect(missing.notes.get(2))
++    .toEqual(['Not checked: it cancels or corrects an execution that is not in the log before it.']);
++  const setAside = await book([fill(1, '4', '10', { cumQty: '4' }), fill(2, null, null, { cumQty: '8' }),
++    adjustment(3, 'tradeCancel', 'E1')]);
++  expect(setAside.notes.get(3))
++    .toEqual(['Not checked: it cancels or corrects an execution that is not in the log before it.']);
++  const both = await book([fill(1, null, '10', { cumQty: '50' })]);
++  expect(both.notes.get(1)).toEqual(['Not checked: this fill has no usable quantity or price.']);
++});
++
++test('test_order_book_incomplete_base_limits_fill_checks', async () => {
++  const noAvg = await book([fill(1, null, null, { cumQty: '50' }),
++    fill(2, '10', '10', { cumQty: '55', avgPx: '14' })]);
++  expect(noAvg.findings.get(2)).toEqual([{ rule: 'cum_qty', tag: null, index: null,
++    text: 'CumQty is 55; the fills give 60 (#1 for 50, #2).', from: [1, 2] }]);
++  const noQty = await book([fill(1, null, null, { cumQty: 'bad' }), fill(2, null, null, { cumQty: '60' }),
++    fill(3, null, null, { cumQty: '50' })]);
++  expect(noQty.notes.get(1)).toEqual(['Not checked: this fill has no usable quantity or price.']);
++  expect(noQty.notes.has(2)).toBe(false);
++  expect(noQty.notes.has(3)).toBe(false);
++  expect(noQty.findings.get(2) ?? []).toEqual([]);
++  expect(noQty.findings.get(3)).toEqual([{ rule: 'cum_down', tag: null, index: null,
++    text: 'CumQty went down from 60 (#2) to 50 without a trade cancel or correction.', from: [2] }]);
++});
++
++test('test_order_book_first_report_uses_new_order_presence', async () => {
++  const first = number => fill(number, '10', '10', { cumQty: '50' });
++  const withNew = await book([record(1, { kind: 'new', report: false, orderQty: '100' }), first(2)]);
++  expect(withNew.findings.get(2)).toEqual([{ rule: 'cum_qty', tag: null, index: null,
++    text: 'CumQty is 50; the fills give 10 (#2).', from: [2] }]);
++  const without = await book([first(2)]);
++  expect(without.findings.size).toBe(0);
++  expect(without.notes.get(2)).toEqual(["Not checked: the order's first messages are not in the log."]);
++  const late = await book([first(2), record(3, { kind: 'new', report: false })]);
++  expect(late.findings.size).toBe(0);
++  expect(late.notes.get(2)).toEqual(["Not checked: the order's first messages are not in the log."]);
++});
++
++test('test_order_book_fok_partial_marks_last_walked_fill', async () => {
++  const terms = tif => record(1, { kind: 'new', report: false, tif, orderQty: '100' });
++  const log = tif => [
++    terms(tif),
++    fill(2, '30', '10', { cumQty: '30' }),
++    fill(3, '10', '10', { cumQty: '40', avgPx: '14' }),
++    record(4, { kind: 'cancelled', state: 'cancelled', cumQty: '40', shown: { status: 'Cancelled', rejReason: null } }),
++    fill(5, '10', '10', { cumQty: '50', execId: 'E2' }),
++  ];
++  const partial = await book(log('fok'));
++  expect(partial.findings.get(3)).toEqual([
++    { rule: 'avg_px', tag: null, index: null, text: 'AvgPx is 14; the fills give 10 (#2, #3).', from: [2, 3] },
++    { rule: 'fok_partial', tag: null, index: null,
++      text: 'A FOK order was filled in part: 40 of 100.', from: [2, 3] },
++  ]);
++  expect(partial.findings.has(4)).toBe(false);
++  expect(partial.findings.has(5)).toBe(false);
++  const ioc = await book(log('ioc'));
++  expect(ioc.findings.get(3).map(finding => finding.rule)).toEqual(['avg_px']);
++  const full = await book([terms('fok'), fill(2, '60', '10', { cumQty: '60' }),
++    fill(3, '40', '10', { cumQty: '100' })]);
++  expect(full.findings.size).toBe(0);
++  expect((await book([terms('fok')])).findings.size).toBe(0);
++});
++
++test('test_order_book_corrected_fills_preserve_original_provenance', async () => {
++  const decoded = [
++    fill(1, '10', '10', { cumQty: '10', avgPx: '10' }),
++    fill(2, '10', '10', { cumQty: '20', avgPx: '10' }),
++    fill(3, '10', '10', { cumQty: '30', avgPx: '10' }),
++    adjustment(4, 'tradeCorrect', 'E2', { lastQty: '20', lastPx: '12', cumQty: '40', avgPx: '11' }),
++    adjustment(5, 'tradeCancel', 'E1', { cumQty: '30' }),
++    fill(6, '5', '10', { cumQty: '40', avgPx: '14' }),
++  ];
++  const result = await book(decoded);
++  expect(result.findings.get(4) ?? []).toEqual([]);
++  expect(result.findings.get(5) ?? []).toEqual([]);
++  expect(result.findings.get(6)).toEqual([
++    { rule: 'cum_qty', tag: null, index: null,
++      text: 'CumQty is 40; the fills give 35 (#2, #3, #6).', from: [2, 3, 6] },
++    { rule: 'avg_px', tag: null, index: null,
++      text: 'AvgPx is 14; the fills give ≈11.14285714 (#2, #3, #6).', from: [2, 3, 6] },
++  ]);
++  const many = Array.from({ length: 12 }, (_, index) =>
++    fill(index + 1, '1', '10', { cumQty: `${index + 1}`, avgPx: '10' }));
++  many.push(fill(13, '1', '10', { cumQty: '12' }));
++  const [wide] = (await book(many)).findings.get(13);
++  expect(wide.rule).toBe('cum_qty');
++  expect(wide.text)
++    .toBe('CumQty is 12; the fills give 13 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 3 more).');
++  expect(wide.from).toEqual(Array.from({ length: 13 }, (_, index) => index + 1));
++});
++
++test('test_order_book_checks_preserve_frozen_inputs', async () => {
++  const decoded = freeze([
++    record(1, { kind: 'fill', execId: 'E1', lastQty: '10', lastPx: '10', cumQty: '10' },
++      { findings: [{ rule: 'one' }] }),
++    record(2, { kind: 'fill', execId: 'E2', lastQty: null, lastPx: '10', cumQty: '30' }),
++    record(3, { kind: 'fill', execId: 'E3', lastQty: '10', lastPx: '10', cumQty: '30', state: 'cancelled',
++      leavesQty: '5', shown: { status: 'Cancelled', rejReason: null } }),
++  ]);
++  const groups = freeze(orderGroups(decoded));
++  const snapshot = structuredClone({ decoded, groups });
++  const result = await book(decoded, groups);
++  expect(result.notes.get(2)).toEqual(['Not checked: this fill has no usable quantity or price.']);
++  expect(result.findings.get(3)).toEqual([
++    { rule: 'cum_qty', tag: null, index: null,
++      text: 'CumQty is 30; the fills give 40 (#2 for 30, #3).', from: [2, 3] },
++    { rule: 'leaves_qty', tag: null, index: null,
++      text: 'LeavesQty is 5; it is 0 for an order that is Cancelled.', from: [] },
++  ]);
++  expect(result.orders).toMatchObject([{ findings: 3 }]);
++  expect({ decoded, groups }).toEqual(snapshot);
++});
++
++test('test_order_book_nine_thousand_checked_reports_finish_under_one_second', async () => {
++  const decoded = Array.from({ length: 9000 }, (_, index) =>
++    fill(index + 1, '1', '10', { cumQty: `${index + 1}`, avgPx: '10' }));
++  decoded[8999] = fill(9000, '1', '10', { cumQty: '8999', avgPx: '10' });
++  const groups = orderGroups(decoded);
++  expect(loadBook, 'orderBook module').toBeTypeOf('function');
++  const { orderBook } = await loadBook();
++  const start = performance.now();
++  const result = orderBook(decoded, groups);
++  expect(performance.now() - start).toBeLessThan(1000);
++  expect([...result.findings.keys()]).toEqual([9000]);
++  const [finding] = result.findings.get(9000);
++  expect(finding.rule).toBe('cum_qty');
++  expect(finding.text)
++    .toBe('CumQty is 8999; the fills give 9000 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 8990 more).');
++  expect(finding.from).toHaveLength(9000);
++});
+-- 
+2.43.0
+

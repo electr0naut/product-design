@@ -1,0 +1,6 @@
+{
+  "id": "D-20261204-6",
+  "action": "release",
+  "key": "FXL-68",
+  "reason": "The hold after FXL-68 is for one hidden test that was retired on purpose and is no longer in the hidden files (see D-20261204-5); it is not a regression of the product. FXL-68's own hidden file passes (acc-gzip 11 of 11), every older hidden file passes, and the only failures are the 9 acc-filespage tests of FXL-69, not built yet (933 of 942). Checked by hand in a throwaway container on the landed code (FXL-66 tree plus the FXL-67 and FXL-68 patches): the same 933 of 942, the 9 failures all in acc-filespage. FXL-69 is loaded and goes next."
+}

@@ -1,0 +1,791 @@
+From 1f47c5816180de17585727e4b85e46b1f08c3973 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 2 Dec 2026 19:49:28 +0100
+Subject: [PATCH] FXL-64: Analyse FIX files in an offline worker
+
+---
+ src/analyse.js             |  21 +-
+ src/filework.js            | 120 +++++++++++
+ src/pieces.js              |   8 +-
+ src/present.js             |  28 ++-
+ src/readers/fix.js         |  26 ++-
+ src/worker.js              |   4 +
+ test/filework.test.js      | 423 +++++++++++++++++++++++++++++++++++++
+ test/static-checks.test.js |   6 +
+ 8 files changed, 614 insertions(+), 22 deletions(-)
+ create mode 100644 src/filework.js
+ create mode 100644 src/worker.js
+ create mode 100644 test/filework.test.js
+
+diff --git a/src/analyse.js b/src/analyse.js
+index 3803f70..23a5534 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -59,15 +59,24 @@ export function analyse(text, options = {}, readerId) {
+   return withOrders(readerFor(text, readerId).read(text, options));
+ }
+ 
+-export function analyseRecords(records, errors, options = {}) {
+-  const reader = READERS.find(reader => reader.id === 'fix');
+-  return withOrders(reader.readRecords(records, errors, options));
++const fixReader = READERS.find(reader => reader.id === 'fix');
++
++export function analyseRecords(records, errors, options = {}, onPhase) {
++  const reading = fixReader.readRecords(records, errors, options, onPhase);
++  onPhase?.('Orders');
++  return withOrders(reading);
++}
++
++export function readRecordCard(bytes) {
++  return fixReader.readCard(bytes);
+ }
+ 
+-export function reanalyse(result, options = {}) {
++export function reanalyse(result, options = {}, onPhase) {
+   const reader = READERS.find(reader => reader.id === result.reader.id);
+   if (!reader?.reread) return result;
+   const cleaned = stripOrderAnnotations(result);
+-  const updated = reader.reread(cleaned, options);
+-  return updated === cleaned ? result : withOrders(updated);
++  const updated = reader.reread(cleaned, options, onPhase);
++  if (updated === cleaned) return result;
++  onPhase?.('Orders');
++  return withOrders(updated);
+ }
+\ No newline at end of file
+diff --git a/src/filework.js b/src/filework.js
+new file mode 100644
+index 0000000..d3b8029
+--- /dev/null
++++ b/src/filework.js
+@@ -0,0 +1,120 @@
++import { createPieceReader, PIECE_BYTES } from './pieces.js';
++import { coreRecord } from './core.js';
++import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
++import { prepareView } from './present.js';
++
++const SNIFF_BYTES = 65_536;
++const captureMagics = [0xa1b2c3d4, 0xd4c3b2a1, 0xa1b23c4d, 0x4d3cb2a1, 0x0a0d0d0a];
++
++async function readBytes(file, start, end) {
++  return new Uint8Array(await file.slice(start, end).arrayBuffer());
++}
++
++function binaryReason(prefix, name) {
++  if (prefix[0] === 0x1f && prefix[1] === 0x8b) return `${name} is a gzip file. FIX Lens cannot read it yet.`;
++  if (prefix.length >= 4 && captureMagics.includes(new DataView(prefix.buffer).getUint32(0))) {
++    return `${name} is a network capture. FIX Lens cannot read it yet.`;
++  }
++  return prefix.includes(0) ? `${name} is not a text file.` : null;
++}
++
++function fileError({ error, offset, line, column }) {
++  const errorColumn = column + error.position - (offset + 1);
++  return { ...error, text: error.text.replace(/ at position \d+$/, ` at line ${line}, column ${errorColumn}`) };
++}
++
++export function createFileWork(post, { now = () => performance.now() } = {}) {
++  let current = null;
++  let queue = Promise.resolve();
++
++  function progress(file, step, messages, bytesRead = file.size) {
++    post({ type: 'progress', step, bytesRead, bytesTotal: file.size, messages });
++  }
++
++  function complete(file, result, messages) {
++    progress(file, 'Preparing the page', messages);
++    current = { file, result, messages };
++    post({ type: 'ready', file: file.name, bytes: file.size, messages });
++  }
++
++  async function open(files) {
++    current = null;
++    if (files?.length !== 1) throw new Error('Open exactly one file.');
++    const file = files[0];
++    const reason = binaryReason(await readBytes(file, 0, Math.min(SNIFF_BYTES, file.size)), file.name);
++    if (reason) {
++      post({ type: 'refused', reason, file: file.name, bytes: file.size, messages: 0 });
++      return;
++    }
++
++    const reader = createPieceReader();
++    const records = [];
++    const errors = [];
++    const count = () => records.length + errors.length;
++    function collect({ candidates, refused }) {
++      if (refused) {
++        const { warning, bytes, messages } = refused;
++        post({ type: 'refused', reason: warning, file: file.name, bytes, messages });
++        return false;
++      }
++      for (const candidate of candidates) {
++        if (candidate.error) errors.push(fileError(candidate));
++        else records.push(coreRecord(candidate));
++      }
++      return true;
++    }
++
++    let last = now();
++    progress(file, 'Reading', 0, 0);
++    for (let start = 0; start < file.size; start += PIECE_BYTES) {
++      const end = Math.min(file.size, start + PIECE_BYTES);
++      if (!collect(reader.push(await readBytes(file, start, end)))) return;
++      if (end < file.size) {
++        const time = now();
++        if (time - last >= 100) {
++          progress(file, 'Reading', count(), end);
++          last = time;
++        }
++      }
++    }
++    if (!collect(reader.end())) return;
++    const messages = count();
++    progress(file, 'Reading', messages);
++    const result = analyseRecords(records, errors, {}, step => progress(file, step, messages));
++    const metadata = { ...result.reader, empty: 'No FIX messages found in the file.' };
++    complete(file, { ...result, reader: metadata }, messages);
++  }
++
++  async function work(message) {
++    const type = message?.type;
++    if (type === 'open') return open(message.files);
++    if (type !== 'view' && type !== 'rules') throw new Error(`Unknown message type: ${String(type)}`);
++    if (!current) throw new Error('No file is ready.');
++
++    const { file, result, messages } = current;
++    if (type === 'rules') {
++      const updated = reanalyse(result, message.sessionRules, step => progress(file, step, messages));
++      complete(file, updated, messages);
++    } else {
++      const page = prepareView(result, message.view);
++      const details = new Map();
++      for (const { number, offset, length } of page.records) {
++        details.set(number, readRecordCard(await readBytes(file, offset, offset + length)));
++      }
++      post({ type: 'presented', id: message.id, presented: page.present(details) });
++    }
++  }
++
++  function handle(message) {
++    queue = queue.then(async () => {
++      try {
++        await work(message);
++      } catch (error) {
++        post({ type: 'failed', text: String(error?.message ?? error) });
++      }
++    });
++    return queue;
++  }
++
++  return { handle };
++}
+diff --git a/src/pieces.js b/src/pieces.js
+index 0d72791..cf4d3fa 100644
+--- a/src/pieces.js
++++ b/src/pieces.js
+@@ -88,14 +88,17 @@ export function createPieceReader(limits = FILE_LIMITS) {
+       }
+ 
+       let cursor = 0;
++      let lineStart = 0;
+       function advanceLine(to) {
+         while (cursor < to) {
+           const code = text.charCodeAt(cursor++);
+           if (code === CR) {
+             if (text.charCodeAt(cursor) === LF) cursor++;
+             line++;
++            lineStart = cursor;
+           } else if (code === LF) {
+             line++;
++            lineStart = cursor;
+           }
+         }
+       }
+@@ -110,7 +113,10 @@ export function createPieceReader(limits = FILE_LIMITS) {
+           error.text = error.text.replace(/ at position \d+$/, ` at position ${error.position}`);
+         }
+         for (const field of fields) field.position += offset;
+-        candidates.push({ number, offset: offset + start, length: end - start, line, fields, error });
++        const framedCandidate = { number, offset: offset + start, length: end - start, line, fields, error };
++        // Make the new coordinate readable without changing the existing enumerable shape.
++        Object.defineProperty(framedCandidate, 'column', { value: start - lineStart + 1 });
++        candidates.push(framedCandidate);
+       }
+       advanceLine(text.length);
+       offset += text.length;
+diff --git a/src/present.js b/src/present.js
+index 3200aaf..419285e 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -260,12 +260,12 @@ function answerText(record) {
+   return record.answer == null ? 'not answered' : `answered by #${record.answer}`;
+ }
+ 
+-function cardOf({ message, error, number }, hasGroups, byNumber) {
++function cardOf({ message, error, number }, hasGroups, byNumber, detail = message) {
+   if (!message) return { number: `#${number}`, title: 'Malformed message', malformed: true, error: error.text };
+   const { from, to, seq, time } = message.head;
+   const flagged = new Set(message.findings?.map(finding => finding.index));
+-  const fields = message.fields.map((field, index) => {
+-    const group = hasGroups ? message.groups?.[index] : undefined;
++  const fields = detail.fields.map((field, index) => {
++    const group = hasGroups ? detail.groups?.[index] : undefined;
+     const depth = group?.depth > 0 ? GROUP_DEPTH_CLASSES[Math.min(group.depth, GROUP_DEPTH_CLASSES.length) - 1] : null;
+     const starts = group?.depth > 0 && group.starts === true;
+     return {
+@@ -291,9 +291,9 @@ function messageEntries(decoded, errors) {
+     ...errors.map(error => ({ number: error.number, error }))].sort((a, b) => a.number - b.number);
+ }
+ 
+-/** Project one view into detached display data. Only the visible cards and orders cross the boundary. */
+-export function present(result, view) {
+-  if (!result.ok) return { refused: true, warning: result.limit.warning };
++/** Select a view before reading any details for its visible cards. */
++export function prepareView(result, view) {
++  if (!result.ok) return { records: [], present: () => ({ refused: true, warning: result.limit.warning }) };
+   const groups = orderGroups(result.decoded);
+   const group = view?.orderId == null ? null : findOrder(groups, view.orderId, view.orderMessage);
+   const orders = result.orders ?? [];
+@@ -326,10 +326,10 @@ export function present(result, view) {
+ 
+   const tradeScope = narrowed ? shown : undefined;
+   const info = pageOf(messageEntries(decoded, errors), view?.page);
+-  const ordersByNumber = new Map(info.items.filter(entry => entry.message)
+-    .map(({ number, message }) => [number, message.order]));
++  const records = info.items.flatMap(({ message }) => message ? [message] : []);
++  const ordersByNumber = new Map(records.map(({ number, order }) => [number, order]));
+   const nouns = reader.noun[1];
+-  return {
++  const project = details => ({
+     story,
+     stats: statsOf({ reader, has, decoded, errors, events, groups, shown, total, narrowed }),
+     trades: tradesOf(tradeSummary(result.decoded, tradeScope), leftOutFills(result.decoded, tradeScope)),
+@@ -338,8 +338,14 @@ export function present(result, view) {
+     filters: filtersOf(result, chosen, isFiltered),
+     pager: pagerOf(info, narrowed, nouns),
+     timeline: timelineOf(events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, byNumber),
+-    cards: info.items.map(item => cardOf(item, has.groups, byNumber)),
++    cards: info.items.map(item => cardOf(item, has.groups, byNumber, details?.get(item.number))),
+     empty: info.items.length ? null : total === 0 ? reader.empty : `No ${nouns} match the current filters.`,
+     sessions: has.sessions && result.sessions?.length ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session) : null,
+-  };
++  });
++  return { records, present: project };
++}
++
++/** Project a pasted view into detached display data. */
++export function present(result, view) {
++  return prepareView(result, view).present();
+ }
+diff --git a/src/readers/fix.js b/src/readers/fix.js
+index 1ca5d18..db31a9b 100644
+--- a/src/readers/fix.js
++++ b/src/readers/fix.js
+@@ -6,6 +6,7 @@ import { validate } from '../validate.js';
+ import { buildTimeline } from '../timeline.js';
+ import { applySessionSummaries, composeSessions } from '../sessions.js';
+ import { facts } from '../facts.js';
++import { linkedFields, textOf } from '../core.js';
+ 
+ const reader = { id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.' };
+ 
+@@ -42,8 +43,24 @@ function read(text, chosen) {
+   return reread({ ok: true, limit, messages, errors, decoded, ...metadata }, chosen);
+ }
+ 
+-function readRecords(records, errors, chosen) {
+-  return reread({ ok: true, messages: records, errors, decoded: records, ...readerMetadata() }, chosen);
++function readRecords(records, errors, chosen, onPhase) {
++  return reread({ ok: true, messages: records, errors, decoded: records, ...readerMetadata() }, chosen, onPhase);
++}
++
++function readCard(bytes) {
++  const chunks = [];
++  for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
++  const text = chunks.join('');
++  const candidates = splitMessages(text);
++  const candidate = candidates[0];
++  if (candidates.length !== 1 || candidate.start !== 0 || candidate.end !== text.length) {
++    throw new Error('Could not reread the FIX message.');
++  }
++  const error = checkMessage(candidate, text, { bytes: true });
++  if (error) throw new Error(error.text);
++  const message = { ...candidate, fields: candidate.fields.map(field => ({ ...field, value: textOf(field.value) })) };
++  const decoded = decode(message);
++  return { ...linkedFields(decoded), groups: readGroups(message).rows };
+ }
+ 
+ const sessionCounts = {
+@@ -51,8 +68,9 @@ const sessionCounts = {
+   SessionReject: 'rejects', BusinessReject: 'rejects',
+ };
+ 
+-function reread(result, chosen) {
++function reread(result, chosen, onPhase) {
+   if (!result.ok) return result;
++  onPhase?.('Sessions');
+   const composition = composeSessions(result.messages, chosen);
+   const timeline = buildTimeline(result.messages, composition);
+   const { events, repeatsByNumber } = timeline;
+@@ -92,4 +110,4 @@ function detect(text) {
+   return 0;
+ }
+ 
+-export const fixReader = { ...reader, detect, read, readRecords, reread };
++export const fixReader = { ...reader, detect, read, readRecords, reread, readCard };
+diff --git a/src/worker.js b/src/worker.js
+new file mode 100644
+index 0000000..0c8a79b
+--- /dev/null
++++ b/src/worker.js
+@@ -0,0 +1,4 @@
++import { createFileWork } from './filework.js';
++
++const work = createFileWork(message => self.postMessage(message));
++self.onmessage = event => work.handle(event.data);
+diff --git a/test/filework.test.js b/test/filework.test.js
+new file mode 100644
+index 0000000..453340c
+--- /dev/null
++++ b/test/filework.test.js
+@@ -0,0 +1,423 @@
++import { beforeEach, expect, test } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { JSDOM } from 'jsdom';
++import { auditSource } from '../tools/audit-source.mjs';
++import { analyse, reanalyse } from '../src/analyse.js';
++import { createPieceReader, PIECE_BYTES } from '../src/pieces.js';
++import { draw, render } from '../src/render.js';
++
++const modules = import.meta.glob('../src/{filework,worker}.js');
++let createFileWork;
++beforeEach(async () => {
++  const load = modules['../src/filework.js'];
++  expect(load).toBeTypeOf('function');
++  ({ createFileWork } = await load());
++});
++
++const encode = text => Buffer.from(text);
++const SOH = '\x01';
++function frame(body, version = 'FIX.4.4') {
++  const raw = typeof body === 'string' ? encode(body.replaceAll('|', SOH) + SOH) : body;
++  const prefix = Buffer.concat([encode(`8=${version}${SOH}9=${raw.length}${SOH}`), raw]);
++  const sum = prefix.reduce((a, b) => a + b, 0) % 256;
++  return Buffer.concat([prefix, encode(`10=${String(sum).padStart(3, '0')}${SOH}`)]);
++}
++const order = (i, tags = '', sender = 'CLIENT', target = 'VENUE', id = `ID${i}`) =>
++  frame(`35=D|34=${i}|49=${sender}|56=${target}|11=${id}|55=ABC|54=1|38=10|40=2|44=5${tags}`);
++const join = records => Buffer.concat(records.flatMap(record => [record, encode('\n')]));
++function fileOf(source, name = 'orders.log', onRead) {
++  const data = typeof source === 'string' ? encode(source) : source;
++  return virtualFile(data.length, (start, end) => data.subarray(start, end), name, onRead);
++}
++function virtualFile(size, bytesAt, name = 'orders.log', onRead) {
++  const reads = [];
++  return { name, size, reads, slice(start, end) {
++    reads.push([start, end]);
++    return { async arrayBuffer() {
++      await onRead?.(reads.length);
++      const data = bytesAt(start, end);
++      return data.byteLength === data.buffer.byteLength ? data.buffer
++        : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
++    } };
++  } };
++}
++function harness(now = () => 0) {
++  const answers = [];
++  const { handle } = createFileWork(answer => answers.push(answer), { now });
++  return { answers, handle, open: file => handle({ type: 'open', files: [file] }),
++    async view(view, id = 5) {
++      await handle({ type: 'view', view, id });
++      const answer = answers.at(-1);
++      expect(answer).toMatchObject({ type: 'presented', id });
++      return answer.presented;
++    } };
++}
++const ready = (file, messages) => ({ type: 'ready', file: file.name, bytes: file.size, messages });
++const progress = (file, step, messages, bytesRead = file.size) =>
++  ({ type: 'progress', step, bytesRead, bytesTotal: file.size, messages });
++const phases = (file, messages) => ['Sessions', 'Orders', 'Preparing the page']
++  .map(step => progress(file, step, messages));
++function snapshot(drawPage) {
++  const { window } = new JSDOM('<div id="summary"></div><div id="timeline"><h2>Timeline</h2></div><div id="decode"><h2>Messages</h2></div>');
++  const old = globalThis.document;
++  globalThis.document = window.document;
++  try {
++    drawPage();
++    const { body } = window.document;
++    return { markup: body.innerHTML.replace(/ at (?:position \d+|line \d+, column \d+)/g, ' at <location>'),
++      selects: [...body.querySelectorAll('select')].map(e => [e.selectedIndex, e.value, e.disabled]),
++      checked: [...body.querySelectorAll('input[type="checkbox"]')].map(e => e.checked),
++      buttons: [...body.querySelectorAll('button')].map(e => e.disabled) };
++  } finally {
++    if (old === undefined) delete globalThis.document;
++    else globalThis.document = old;
++    window.close();
++  }
++}
++
++test('test_open_small_file_posts_exact_progress_and_ready', async () => {
++  const file = fileOf(Buffer.concat([order(1), encode('\n8=FIX.4.4|9=5|35=0|')]));
++  const work = harness();
++  await work.open(file);
++  expect(work.answers).toEqual([progress(file, 'Reading', 0, 0), progress(file, 'Reading', 2),
++    ...phases(file, 2), ready(file, 2)]);
++});
++
++test('test_open_without_candidates_presents_file_empty_message', async () => {
++  const file = fileOf('plain notes\r\n');
++  const work = harness();
++  await work.open(file);
++  expect(work.answers.at(-1)).toEqual(ready(file, 0));
++  const presented = await work.view();
++  expect(snapshot(() => draw(presented)).markup).toContain('No FIX messages found in the file.');
++});
++
++async function parity(word, special) {
++  const records = [];
++  const common = `|1=acct${word}|50=sub${word}|57=desk${word}|453=1|448=party${word}|447=D|452=1|9001=${special}`;
++  const id = n => `ID${n}${word}`;
++  for (let i = 1; i <= 202; i++) records.push(order(i, common, `CLIENT${word}`, 'VENUE', id(i)));
++  records.push(order(1, common, 'OTHER', 'VENUE', id(1)));
++  const exec = `35=8|34=205|49=VENUE|56=CLIENT${word}|11=${id(1)}|37=O1|17=E1|150=F|39=1|55=ABC|54=1|14=2|151=8|31=5|32=2|6=5`;
++  records.push(frame(exec), frame(exec.replace('|34=205', '|34=205|43=Y')),
++    frame(`35=G|34=206|49=CLIENT${word}|56=VENUE|11=REP|41=${id(1)}|55=ABC|54=1|38=9|40=2|44=5`),
++    frame(`35=F|34=207|49=CLIENT${word}|56=VENUE|11=CXL|41=REP|55=ABC|54=1`),
++    frame(`35=9|34=208|49=VENUE|56=CLIENT${word}|11=CXL|41=REP|37=O1|39=1|434=1|58=${special}`),
++    frame(`35=8|34=209|49=VENUE|56=CLIENT${word}|11=${id(2)}|37=O2|17=E2|150=8|39=8|103=0`),
++    frame('35=D|34=210|49=OTHER|56=VENUE|11=BAD|54=7'),
++    frame('35=0|49=OTHER|56=VENUE', 'FIX.9.9'),
++    encode('noise only'), encode('8=FIX.4.4|9=5|35=0|'));
++  const bytes = join(records);
++  const original = analyse(bytes.toString('utf8'));
++  expect(original.orders.length).toBeGreaterThan(200);
++  expect(original.sessions.length).toBeGreaterThanOrEqual(2);
++  const work = harness();
++  await work.open(fileOf(bytes));
++  for (const view of [undefined, { page: 2, orderPage: 2 }, { orderPage: 2 },
++    ...Object.entries({ account: `acct${word}`, senderCompId: `CLIENT${word}`, senderSubId: `sub${word}`,
++      targetCompId: 'VENUE', targetSubId: `desk${word}`, session: original.sessions[0].id, findings: true })
++      .map(([key, value]) => ({ filters: { [key]: value } })),
++    { orderId: id(1) }, { orderId: id(1), orderMessage: 203 }, { orderId: 'missing' },
++    { orderId: id(1), filters: { senderCompId: 'OTHER', findings: true } }]) {
++    const presented = await work.view(view);
++    expect(snapshot(() => draw(presented)), JSON.stringify(view)).toEqual(snapshot(() => render(original, view)));
++  }
++}
++
++test('test_view_generated_fix_matrix_matches_pasted_controls_and_markup', async () => {
++  await parity('', 'custom');
++}, 30_000);
++
++test('test_view_utf8_fix_matrix_matches_pasted_controls_and_markup', async () => {
++  await parity('東京é', 'é𐐷');
++}, 30_000);
++
++test('test_view_mixed_encoding_decodes_values_after_wire_byte_validation', async () => {
++  const valid = frame(Buffer.concat([encode(`35=0${SOH}49=東京${SOH}56=V${SOH}9001=`),
++    Buffer.from([0x80]), encode(SOH)]));
++  // Re-encode the modified byte string without UTF-8 conversion.
++  const lengthBytes = Buffer.from(valid.toString('latin1').replace(/9=(\d+)/, (_, n) => `9=${Number(n) + 1}`), 'latin1');
++  const checksumBytes = Buffer.from(valid);
++  const digit = checksumBytes.length - 2;
++  checksumBytes[digit] = checksumBytes[digit] === 48 ? 49 : 48;
++  const work = harness();
++  await work.open(fileOf(join([valid, lengthBytes, checksumBytes])));
++  const [ok, badLength, badChecksum] = (await work.view()).cards;
++  expect(ok.fields).toEqual(expect.arrayContaining([
++    expect.objectContaining({ tag: 49, value: '東京' }), expect.objectContaining({ tag: 9001, value: '\u0080' }),
++  ]));
++  expect(badLength.error).toContain('BodyLength (9) says');
++  expect(badChecksum.error).toContain('CheckSum mismatch');
++});
++
++const incomplete = '8=FIX.4.4\x019=5\x0135=0\x01';
++const early = '8=FIX.4.4\x0135=0\x019=5\x01';
++test('test_createPieceReader_mixed_line_endings_reports_byte_columns_for_all_cuts', () => {
++  const first = order(1);
++  const data = Buffer.concat([encode('é '), first, encode(` ${incomplete}\r\nX${early}\r\n\rY${incomplete}\n${incomplete}`)]);
++  const offsets = [3, 4 + first.length, 7 + first.length + incomplete.length,
++    11 + first.length + incomplete.length + early.length, 12 + first.length + 2 * incomplete.length + early.length];
++  const expected = [
++    [1, offsets[0], 1, 4, null], [2, offsets[1], 1, offsets[1] + 1, ['missing_checksum', offsets[1] + incomplete.length + 1]],
++    [3, offsets[2], 2, 2, ['header_order', offsets[2] + '8=FIX.4.4\x01'.length + 1]],
++    [4, offsets[3], 4, 2, ['missing_checksum', offsets[3] + incomplete.length + 1]],
++    [5, offsets[4], 5, 1, ['missing_checksum', offsets[4] + incomplete.length + 1]],
++  ];
++  for (let step = 1; step <= data.length; step++) {
++    const reader = createPieceReader();
++    const candidates = [];
++    for (let i = 0; i < data.length; i += step) candidates.push(...reader.push(data.subarray(i, i + step)).candidates);
++    candidates.push(...reader.end().candidates);
++    expect(candidates.map(({ number, offset, line, column, error }) => [number, offset, line, column,
++      error && [error.rule, error.position]]), `piece size ${step}`).toEqual(expected);
++    for (const { number, error } of candidates) if (error) {
++      expect(error.number).toBe(number);
++      expect(error.text).toMatch(new RegExp(` at position ${error.position}$`));
++    }
++  }
++});
++
++test('test_view_malformed_fix_shows_line_and_error_byte_column', async () => {
++  const work = harness();
++  await work.open(fileOf(`é ${incomplete}\r\nX${early}\rY${incomplete}\n${early}`));
++  expect((await work.view()).cards.map(card => card.error)).toEqual([
++    `Message 1: missing CheckSum (tag 10) at line 1, column ${4 + incomplete.length}`,
++    'Message 2: header order wrong at line 2, column 12',
++    `Message 3: missing CheckSum (tag 10) at line 3, column ${2 + incomplete.length}`,
++    'Message 4: header order wrong at line 4, column 11',
++  ]);
++});
++
++test('test_open_and_view_read_only_required_file_ranges', async () => {
++  const data = Buffer.alloc(PIECE_BYTES * 2 + 1024, 10);
++  const records = [order(1, '|1=shown'), order(2), order(3, '|1=shown'), encode(incomplete), order(4)];
++  for (let i = 0; i < 200; i++) order(i + 100, '|1=shown').copy(data, i * 256);
++  const starts = [PIECE_BYTES - 15, PIECE_BYTES + 100, 2 * PIECE_BYTES - 22, 2 * PIECE_BYTES + 100, 2 * PIECE_BYTES + 500];
++  records.forEach((record, i) => record.copy(data, starts[i]));
++  const file = fileOf(data);
++  const work = harness();
++  await work.open(file);
++  expect(work.answers.at(-1)).toEqual(ready(file, 205));
++  expect(file.reads).toEqual([[0, 65536], [0, PIECE_BYTES], [PIECE_BYTES, 2 * PIECE_BYTES], [2 * PIECE_BYTES, file.size]]);
++  const ranges = indices => indices.map(i => [starts[i], starts[i] + records[i].length]);
++  for (const [view, indices] of [[{ filters: { account: 'shown' }, page: 2, orderPage: 2 }, [0, 2]], [{ page: 2 }, [0, 1, 2, 4]]]) {
++    file.reads.length = 0;
++    const presented = await work.view(view);
++    expect(presented.cards.filter(card => !card.malformed).map(card => card.number)).toEqual(indices.map(i => `#${i + 201}`));
++    expect(file.reads).toEqual(ranges(indices));
++  }
++});
++
++test('test_open_scripted_clock_paces_monotone_reading_progress', async () => {
++  const pieces = Buffer.alloc(5 * PIECE_BYTES + 200, 10);
++  for (let i = 0; i <= 5; i++) order(i + 1).copy(pieces, i * PIECE_BYTES);
++  let time = 0;
++  const file = fileOf(pieces, 'slow.log', i => { time = [0, 99, 100, 199, 200, 201, 202][i - 1]; });
++  const work = harness(() => time);
++  await work.open(file);
++  expect(work.answers).toEqual([progress(file, 'Reading', 0, 0), progress(file, 'Reading', 2, 2 * PIECE_BYTES),
++    progress(file, 'Reading', 4, 4 * PIECE_BYTES), progress(file, 'Reading', 6), ...phases(file, 6), ready(file, 6)]);
++});
++
++test('test_open_binary_prefixes_refuses_once_with_exact_reason', async () => {
++  for (const [magic, description] of [['1f8b', 'a gzip file. FIX Lens cannot read it yet.'],
++    ...['a1b2c3d4', 'd4c3b2a1', 'a1b23c4d', '4d3cb2a1', '0a0d0d0a'].map(hex =>
++      [hex, 'a network capture. FIX Lens cannot read it yet.']), ['610062', 'not a text file.']]) {
++    const data = Buffer.concat([Buffer.from(magic, 'hex'), Buffer.alloc(magic === '1f8b' ? 0 : 70_000, 10)]);
++    if (magic === '0a0d0d0a') data[10] = 0;
++    const file = fileOf(data, 'literal <&>.log');
++    const work = harness();
++    await work.open(file);
++    expect(work.answers).toEqual([{ type: 'refused', reason: `${file.name} is ${description}`,
++      file: file.name, bytes: file.size, messages: 0 }]);
++    expect(file.reads).toEqual([[0, Math.min(file.size, 65536)]]);
++  }
++});
++
++test('test_open_nul_after_sniff_window_is_accepted', async () => {
++  const bytes = Buffer.concat([Buffer.alloc(65536, 10), Buffer.from([0, 10]), order(1)]);
++  const file = fileOf(bytes);
++  const work = harness();
++  await work.open(file);
++  expect(work.answers.at(-1)).toEqual(ready(file, 1));
++});
++
++test('test_open_nine_hundred_thousand_candidates_stops_at_reader_refusal', async () => {
++  const line = encode('8=FIX.4.4|9=5|35=0|\n');
++  const cache = Buffer.from(line.toString().repeat(Math.ceil(PIECE_BYTES / line.length) + 1));
++  const file = virtualFile(900_000 * line.length, (start, end) => {
++    const shift = start % line.length;
++    return cache.subarray(shift, shift + end - start);
++  });
++  const work = harness();
++  await work.open(file);
++  const pushes = Math.ceil(500_001 * line.length / PIECE_BYTES);
++  const bytes = pushes * PIECE_BYTES;
++  const messages = Math.floor(bytes / line.length);
++  expect(work.answers).toEqual([progress(file, 'Reading', 0, 0), { type: 'refused',
++    file: file.name, bytes, messages, reason: `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.` }]);
++  expect(file.reads).toEqual([[0, 65536], ...Array.from({ length: pushes }, (_, i) => [i * PIECE_BYTES, (i + 1) * PIECE_BYTES])]);
++}, 20_000);
++
++test('test_open_byte_limit_refuses_when_last_piece_is_read', async () => {
++  const size = 1_073_741_834;
++  const piece = Buffer.from('noise line abc \n'.repeat(PIECE_BYTES / 16));
++  expect(piece.length).toBe(PIECE_BYTES);
++  const file = virtualFile(size, (start, end) => piece.subarray(0, end - start));
++  const work = harness();
++  await work.open(file);
++  expect(work.answers).toEqual([progress(file, 'Reading', 0, 0), { type: 'refused', file: file.name,
++    bytes: size, messages: 0, reason: `Log has ${size} bytes and 0 message candidates; split the log into smaller chunks.` }]);
++  expect(file.reads).toEqual([[0, 65536], ...Array.from({ length: Math.ceil(size / PIECE_BYTES) },
++    (_, i) => [i * PIECE_BYTES, Math.min(size, (i + 1) * PIECE_BYTES)])]);
++}, 90_000);
++
++test('test_rules_changed_and_empty_options_match_reanalysed_paste', async () => {
++  const text = join([order(1, '|50=X'), order(1, '|50=Y'), frame('35=0|34=2|49=CLIENT|56=VENUE|50=X')]).toString();
++  const original = analyse(text);
++  const [{ key, rule }] = original.pairs;
++  const option = { [key]: rule === 'sub' ? 'comp' : 'sub' };
++  const modified = reanalyse(original, option);
++  expect(modified.sessions.length).not.toBe(original.sessions.length);
++  const work = harness();
++  const file = fileOf(text);
++  await work.open(file);
++  const first = await work.view();
++  expect(snapshot(() => draw(first))).toEqual(snapshot(() => render(original)));
++  for (const [sessionRules, result] of [[option, modified], [{}, original]]) {
++    const count = file.reads.length;
++    work.answers.length = 0;
++    await work.handle({ type: 'rules', sessionRules });
++    expect(work.answers).toEqual([...phases(file, 3), ready(file, 3)]);
++    expect(file.reads).toHaveLength(count);
++    const presented = await work.view();
++    expect(snapshot(() => draw(presented))).toEqual(snapshot(() => render(result)));
++    if (result === original) expect(presented).toEqual(first);
++  }
++});
++
++test('test_handle_invalid_or_failed_work_resolves_and_recovers', async () => {
++  const work = harness();
++  const file = fileOf(order(1));
++  async function failed(message, text, before = []) {
++    work.answers.length = 0;
++    await expect(work.handle(message)).resolves.toBeUndefined();
++    const result = work.answers.at(-1);
++    expect(work.answers).toEqual([...before, { type: 'failed', text: expect.any(String) }]);
++    expect(result.text).toMatch(text);
++  }
++  for (const type of ['view', 'rules']) await failed({ type }, /file/i);
++  for (const files of [[], [file, file]]) await failed({ type: 'open', files }, /one/i);
++  await failed({ type: 'not-a-command' }, 'not-a-command');
++  for (const read of [1, 2, 3]) {
++    const broken = fileOf(order(1), 'broken.log', n => { if (n === read) throw new Error(`bad read ${read}`); });
++    if (read === 3) {
++      await work.open(broken);
++      await failed({ type: 'view', id: 21 }, 'bad read 3');
++    } else await failed({ type: 'open', files: [broken] }, `bad read ${read}`,
++      read === 2 ? [progress(broken, 'Reading', 0, 0)] : []);
++  }
++  await work.open(file);
++  expect((await work.view()).cards[0].fields).toContainEqual(expect.objectContaining({ value: 'ID1' }));
++  await work.open(fileOf('x\x00'));
++  for (const type of ['view', 'rules']) await failed({ type }, /file/i);
++  await work.open(fileOf(order(2)));
++  expect((await work.view()).cards[0].fields).toContainEqual(expect.objectContaining({ value: 'ID2' }));
++});
++
++test('test_handle_overlapping_requests_preserves_fifo_and_replaces_file', async () => {
++  let release;
++  const gate = new Promise(resolve => { release = resolve; });
++  const first = fileOf(order(1), 'first.log', n => n === 1 ? gate : undefined);
++  const second = fileOf(order(2), 'second.log');
++  const work = harness();
++  const pending = [work.open(first), work.handle({ type: 'view', id: 'one' }),
++    work.open(second), work.handle({ type: 'view', id: 'two' })];
++  await Promise.resolve();
++  expect(second.reads).toEqual([]);
++  release();
++  await Promise.all(pending);
++  expect(work.answers.map(a => a.step ?? a.type)).toEqual(Array(2).fill([
++    'Reading', 'Reading', 'Sessions', 'Orders', 'Preparing the page', 'ready', 'presented',
++  ]).flat());
++  expect(work.answers[5]).toEqual(ready(first, 1));
++  expect(work.answers[12]).toEqual(ready(second, 1));
++  for (const [i, id, value] of [[6, 'one', 'ID1'], [13, 'two', 'ID2']]) {
++    const a = work.answers[i];
++    expect(a.id).toBe(id);
++    expect(a.presented.cards[0].fields).toContainEqual(expect.objectContaining({ value }));
++  }
++});
++
++test('test_handle_answers_are_plain_cloneable_data', async () => {
++  const work = harness();
++  await work.open(fileOf(order(1)));
++  await work.view();
++  await work.open(fileOf('x\x00'));
++  await work.handle({ type: 'view' });
++  expect(new Set(work.answers.map(x => x.type))).toEqual(new Set(['progress', 'ready', 'presented', 'refused', 'failed']));
++  function plain(value) {
++    if (value === null || typeof value !== 'object') return;
++    expect(Object.getPrototypeOf(value)).toBe(Array.isArray(value) ? Array.prototype : Object.prototype);
++    for (const item of Object.values(value)) plain(item);
++  }
++  for (const answer of work.answers) {
++    plain(answer);
++    expect(structuredClone(answer)).toStrictEqual(answer);
++  }
++});
++
++test('test_view_first_page_size_stays_bounded_as_log_grows', async () => {
++  const work = harness();
++  const bytes = join(Array.from({ length: 8000 }, (_, i) => order(i + 1)));
++  await work.open(fileOf(bytes.subarray(0, bytes.indexOf(order(401)))));
++  const small = await work.view();
++  await work.open(fileOf(bytes));
++  const large = await work.view();
++  expect(large.cards).toHaveLength(200);
++  expect(large.cards).toEqual(small.cards);
++  expect(large.orderList.rows).toHaveLength(200);
++  expect(large.orderList.rows).toEqual(small.orderList.rows);
++  expect(Buffer.byteLength(JSON.stringify(large))).toBeLessThanOrEqual(Buffer.byteLength(JSON.stringify(small)) * 1.10);
++});
++
++test('test_worker_offline_wrapper_forwards_and_posts', async () => {
++  const answers = [];
++  const old = globalThis.self;
++  globalThis.self = { postMessage: a => answers.push(a) };
++  try {
++    const load = modules['../src/worker.js'];
++    expect(load).toBeTypeOf('function');
++    await load();
++    const file = fileOf(order(1));
++    await self.onmessage({ data: { type: 'open', files: [file] } });
++    await self.onmessage({ data: { type: 'view', id: 17 } });
++    expect(answers.at(-2)).toEqual(ready(file, 1));
++    expect(answers.at(-1)).toMatchObject({ type: 'presented', id: 17, presented: { cards: [{ number: '#1' }] } });
++  } finally {
++    if (old === undefined) delete globalThis.self;
++    else globalThis.self = old;
++  }
++  for (const module of ['worker', 'filework', 'pieces', 'core']) {
++    const source = readFileSync(`src/${module}.js`, 'utf8');
++    expect(auditSource(source), module).toEqual([]);
++    expect(source).not.toMatch(/\b(?:importScripts|localStorage|sessionStorage|indexedDB|cookieStore|caches|openDatabase)\b/);
++    if (module === 'worker') expect(source.trimEnd().split('\n').length).toBeLessThanOrEqual(12);
++    if (module === 'filework') expect(source).not.toMatch(/\b(?:self|document|window|postMessage|onmessage)\b/);
++  }
++});
++
++test('test_open_twenty_thousand_messages_meets_open_and_view_budgets', async () => {
++  const file = fileOf(join(Array.from({ length: 20_000 }, (_, i) => order(i + 1, i % 2 ? '|1=even' : '|1=odd'))));
++  const work = harness(() => performance.now());
++  const start = performance.now();
++  await work.open(file);
++  const opened = performance.now();
++  expect(work.answers.at(-1)).toEqual(ready(file, 20_000));
++  const viewStart = performance.now();
++  const view = await work.view({ page: 20, orderPage: 12, filters: { account: 'odd' } });
++  expect(performance.now() - viewStart).toBeLessThan(2000);
++  expect(opened - start).toBeLessThan(25_000);
++  expect(view.cards).toHaveLength(200);
++  expect(view.cards[0].number).toBe('#7601');
++}, 30_000);
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 7b17668..b347691 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -241,3 +241,9 @@ test('test_static_checks_source_discovery_includes_readers', () => {
+   expect(files).toEqual(expect.arrayContaining(['src/readers/fix.js', 'src/readers/index.js']));
+   for (const file of files) expect(auditSource(readFileSync(file, 'utf8')), file).toHaveLength(0);
+ });
++
++
++test('test_static_checks_worker_and_filework_respect_import_boundaries', () => {
++  expect(moduleSpecifiers('src/worker.js')).toEqual(['./filework.js']);
++  expect(moduleSpecifiers('src/filework.js').sort()).toEqual(['./analyse.js', './core.js', './pieces.js', './present.js']);
++});
+-- 
+2.43.0
+

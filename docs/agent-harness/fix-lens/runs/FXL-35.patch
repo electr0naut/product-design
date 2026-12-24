@@ -1,0 +1,349 @@
+From bd648849166868c9e5e6d97568bf11fef21adef3 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 06:56:40 +0100
+Subject: [PATCH] FXL-35: read repeating FIX groups from the dictionary
+
+---
+ src/groups.js       | 143 +++++++++++++++++++++++++++++++++++
+ test/groups.test.js | 179 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 322 insertions(+)
+ create mode 100644 src/groups.js
+ create mode 100644 test/groups.test.js
+
+diff --git a/src/groups.js b/src/groups.js
+new file mode 100644
+index 0000000..5af4f5a
+--- /dev/null
++++ b/src/groups.js
+@@ -0,0 +1,143 @@
++import { groupDef, lookup, messageDef } from './dictionary.js';
++
++const definitions = new Map();
++const ruleOrder = {
++  not_in_message: 0,
++  group_outside: 1,
++  group_first: 2,
++  group_count: 3,
++  required_missing: 4,
++};
++
++function definitionFor(beginString, msgType) {
++  let byType = definitions.get(beginString);
++  const cached = byType?.get(msgType);
++  if (cached) return cached;
++  const def = messageDef(beginString, msgType);
++  if (!def) return null;
++
++  const owners = new Map();
++  const compiled = new Map();
++  function compileChildren(groups) {
++    const children = new Map();
++    // Visit in count-tag order, registering each group before its children.
++    for (const key of Object.keys(groups).sort((a, b) => a - b)) {
++      const tag = Number(key);
++      const id = groups[key];
++      let group = compiled.get(id);
++      if (!group) {
++        const shape = groupDef(beginString, id);
++        const name = lookup(beginString, tag).name;
++        group = { name, fields: new Set(shape.fields), first: shape.first, required: shape.required };
++        compiled.set(id, group);
++        for (const member of shape.fields) {
++          if (!owners.has(member)) owners.set(member, name);
++        }
++        group.children = compileChildren(shape.groups);
++      }
++      children.set(tag, group);
++    }
++    return children;
++  }
++
++  const definition = {
++    name: def.name, fields: new Set(def.fields), children: compileChildren(def.groups), owners,
++  };
++  // Do not cache arbitrary versions or message types found in input.
++  if (!byType) definitions.set(beginString, byType = new Map());
++  byType.set(msgType, definition);
++  return definition;
++}
++
++function fieldLabel(beginString, tag) {
++  const field = lookup(beginString, tag);
++  return field ? `${field.name} (${tag})` : `Unknown tag ${tag}`;
++}
++
++function isUserDefined(tag) {
++  return (tag >= 5000 && tag <= 9999) || tag > 20000;
++}
++
++function groupRow(stack, depth, starts = false) {
++  return { depth, entry: depth === 0 ? null : stack[depth].entry, starts };
++}
++
++/** Read repeating groups without changing the message or validating its values. */
++export function readGroups({ fields }) {
++  const beginString = fields.find(field => field.tag === 8)?.value;
++  const msgType = fields.find(field => field.tag === 35)?.value;
++  const def = definitionFor(beginString, msgType);
++  const findings = [];
++  if (!def) return { rows: fields.map(() => groupRow([], 0)), findings };
++
++  const rows = [];
++  const stack = [{ def }];
++  const label = tag => fieldLabel(beginString, tag);
++
++  function finishEntry(frame) {
++    if (!frame.entry) return;
++    for (const tag of frame.def.required) {
++      if (!frame.seen.has(tag)) {
++        findings.push({ rule: 'required_missing', tag, index: frame.start,
++          text: `${label(tag)} is required in each ${frame.def.name} entry and is missing from entry ${frame.entry}` });
++      }
++    }
++  }
++
++  function closeGroup() {
++    const frame = stack.pop();
++    finishEntry(frame);
++    const { tag, value } = fields[frame.countIndex];
++    if (value !== '' && !/[^0-9]/.test(value) && Number(value) !== frame.entry) {
++      const entries = frame.entry === 1 ? 'entry' : 'entries';
++      findings.push({ rule: 'group_count', tag, index: frame.countIndex,
++        text: `${label(tag)} says ${value}, ${frame.entry} ${entries} found` });
++    }
++  }
++
++  for (const [index, { tag }] of fields.entries()) {
++    let depth = stack.length - 1;
++    while (depth >= 0 && !stack[depth].def.fields.has(tag)) depth--;
++    if (depth < 0) {
++      // An unmatched tag neither closes a group nor starts an entry.
++      depth = stack.length - 1;
++      while (depth > 0 && !stack[depth].entry) depth--;
++      rows.push(groupRow(stack, depth));
++      const owner = def.owners.get(tag);
++      if (owner !== undefined) {
++        findings.push({ rule: 'group_outside', tag, index,
++          text: `${label(tag)} belongs to the ${owner} group and appears outside it` });
++      } else if (!isUserDefined(tag)) {
++        findings.push({ rule: 'not_in_message', tag, index,
++          text: `${label(tag)} is not defined for ${def.name} in ${beginString}` });
++      }
++      continue;
++    }
++
++    while (stack.length - 1 > depth) closeGroup();
++    const frame = stack[depth];
++    let starts = false;
++    if (depth > 0) {
++      const { first, name } = frame.def;
++      starts = tag === first || !frame.entry || frame.seen.has(tag);
++      if (starts) {
++        finishEntry(frame);
++        frame.entry++;
++        frame.start = index;
++        frame.seen.clear();
++        if (tag !== first) {
++          findings.push({ rule: 'group_first', tag, index,
++            text: `A ${name} entry must start with ${label(first)}` });
++        }
++      }
++      frame.seen.add(tag);
++    }
++    rows.push(groupRow(stack, depth, starts));
++    const child = frame.def.children.get(tag);
++    if (child) stack.push({ def: child, countIndex: index, entry: 0, start: null, seen: new Set() });
++  }
++
++  while (stack.length > 1) closeGroup();
++  findings.sort((a, b) => a.index - b.index || ruleOrder[a.rule] - ruleOrder[b.rule]);
++  return { rows, findings };
++}
+diff --git a/test/groups.test.js b/test/groups.test.js
+new file mode 100644
+index 0000000..02b84e0
+--- /dev/null
++++ b/test/groups.test.js
+@@ -0,0 +1,179 @@
++import { expect, test } from 'vitest';
++import { readGroups } from '../src/groups.js';
++
++function message(body, type = 'D', version = 'FIX.4.4') {
++  let position = 100;
++  const fields = [`8=${version}`, '9=0', `35=${type}`, ...body.split(' ')].map(part => {
++    const split = part.indexOf('=');
++    const field = { tag: Number(part.slice(0, split)), value: part.slice(split + 1), position };
++    position += part.length + 1;
++    return field;
++  });
++  return { number: 1, start: 100, end: position, fields };
++}
++
++const row = (depth = 0, entry = null, starts = false) => ({ depth, entry, starts });
++const root = row();
++const start = (depth, entry) => row(depth, entry, true);
++const finding = (rule, tag, index, text) => ({ rule, tag, index, text });
++const partyFirst = (tag, index) => finding('group_first', tag, index,
++  'A NoPartyIDs entry must start with PartyID (448)');
++
++test('test_readGroups_two_party_entries_marks_rows', () => {
++  expect(readGroups(message('11=A 453=2 448=P1 447=D 452=1 448=P2 447=D 452=3 55=X 10=000'))).toEqual({
++    rows: [root, root, root, root, root, start(1, 1), row(1, 1), row(1, 1),
++      start(1, 2), row(1, 2), row(1, 2), root, root],
++    findings: [],
++  });
++});
++
++test('test_readGroups_nested_party_entries_mark_rows_and_restart_numbering', () => {
++  const body = '448=P1 802=2 523=S1 803=1 523=S2';
++  const prefix = [root, root, root, root, start(1, 1), row(1, 1), start(2, 1), row(2, 1), start(2, 2)];
++  expect(readGroups(message(`453=1 ${body}`))).toEqual({ rows: prefix, findings: [] });
++  expect(readGroups(message(`453=2 ${body} 803=2 448=P2 802=1 523=S3`))).toEqual({
++    rows: [...prefix, row(2, 2), start(1, 2), row(1, 2), start(2, 1)], findings: [],
++  });
++});
++
++test('test_readGroups_fix44_header_hops_mark_rows', () => {
++  expect(readGroups(message('627=2 628=H1 629=20260101-00:00:00 628=H2 630=2 11=A'))).toEqual({
++    rows: [root, root, root, root, start(1, 1), row(1, 1), start(1, 2), row(1, 2), root], findings: [],
++  });
++});
++
++test('test_readGroups_fix42_allocations_mark_rows', () => {
++  expect(readGroups(message('78=2 79=A 80=1 79=B 80=2', 'D', 'FIX.4.2'))).toEqual({
++    rows: [root, root, root, root, start(1, 1), row(1, 1), start(1, 2), row(1, 2)], findings: [],
++  });
++});
++
++test('test_readGroups_count_mismatches_report_actual_entry_totals', () => {
++  for (const [body, text] of [
++    ['453=3 448=P1 448=P2 11=A', '3, 2 entries found'],
++    ['453=2 448=P1', '2, 1 entry found'],
++    ['453=1', '1, 0 entries found'],
++  ]) {
++    expect(readGroups(message(body)).findings).toEqual([
++      finding('group_count', 453, 3, `NoPartyIDs (453) says ${text}`),
++    ]);
++  }
++});
++
++test('test_readGroups_equal_or_nondigit_counts_omit_count_findings', () => {
++  expect(readGroups(message('453=0 453=02 448=P1 448=P2 453=x 448=P3 453=2\n 448=P4'))).toEqual({
++    rows: [root, root, root, root, root, start(1, 1), start(1, 2), root, start(1, 1), root, start(1, 1)],
++    findings: [],
++  });
++});
++
++test('test_readGroups_initial_nonfirst_member_starts_recovery_entry', () => {
++  expect(readGroups(message('453=2 447=D 448=P1'))).toEqual({
++    rows: [root, root, root, root, start(1, 1), start(1, 2)], findings: [partyFirst(447, 4)],
++  });
++});
++
++test('test_readGroups_repeated_nonfirst_member_starts_recovery_entry', () => {
++  expect(readGroups(message('453=2 448=P1 447=D 447=D'))).toEqual({
++    rows: [root, root, root, root, start(1, 1), row(1, 1), start(1, 2)], findings: [partyFirst(447, 6)],
++  });
++});
++
++test('test_readGroups_party_members_outside_group_report_at_root', () => {
++  expect(readGroups(message('448=P0 453=1 448=P1 11=A 447=D'))).toEqual({
++    rows: [root, root, root, root, root, start(1, 1), root, root],
++    findings: [
++      finding('group_outside', 448, 3, 'PartyID (448) belongs to the NoPartyIDs group and appears outside it'),
++      finding('group_outside', 447, 7, 'PartyIDSource (447) belongs to the NoPartyIDs group and appears outside it'),
++    ],
++  });
++});
++
++test('test_readGroups_nested_member_without_count_reports_in_parent_entry', () => {
++  expect(readGroups(message('453=1 448=P1 523=S1 447=D'))).toEqual({
++    rows: [root, root, root, root, start(1, 1), row(1, 1), row(1, 1)],
++    findings: [finding('group_outside', 523, 5,
++      'PartySubID (523) belongs to the NoPartySubIDs group and appears outside it')],
++  });
++});
++
++test('test_readGroups_unaccepted_tags_in_entry_keep_entry_open', () => {
++  expect(readGroups(message('453=1 448=P1 5001=x 20001=y 4999=z 447=D'))).toEqual({
++    rows: [root, root, root, root, start(1, 1), row(1, 1), row(1, 1), row(1, 1), row(1, 1)],
++    findings: [finding('not_in_message', 4999, 7, 'Unknown tag 4999 is not defined for NewOrderSingle in FIX.4.4')],
++  });
++});
++
++test('test_readGroups_custom_tag_before_entry_stays_at_parent_depth', () => {
++  expect(readGroups(message('453=1 5001=x 448=P1 802=1 5001=y 523=S1'))).toEqual({
++    rows: [root, root, root, root, root, start(1, 1), row(1, 1), row(1, 1), start(2, 1)], findings: [],
++  });
++});
++
++test('test_readGroups_incomplete_order_entry_reports_required_tags_in_order', () => {
++  expect(readGroups(message('73=2 11=A 67=1 54=1 11=B 55=X', 'E')).findings).toEqual([
++    finding('required_missing', 67, 7, 'ListSeqNo (67) is required in each NoOrders entry and is missing from entry 2'),
++    finding('required_missing', 54, 7, 'Side (54) is required in each NoOrders entry and is missing from entry 2'),
++  ]);
++});
++
++test('test_readGroups_nested_count_recovery_orders_findings_by_index_and_rule', () => {
++  expect(readGroups(message('453=1 802=2 523=S1 448=P1'))).toEqual({
++    rows: [root, root, root, root, start(1, 1), start(2, 1), start(1, 2)],
++    findings: [
++      finding('group_count', 453, 3, 'NoPartyIDs (453) says 1, 2 entries found'),
++      partyFirst(802, 4),
++      finding('group_count', 802, 4, 'NoPartySubIDs (802) says 2, 1 entry found'),
++    ],
++  });
++});
++
++test('test_readGroups_heartbeat_party_tags_stay_flat_with_membership_findings', () => {
++  expect(readGroups(message('453=2 448=P1 448=P2 5001=a', '0'))).toEqual({
++    rows: [root, root, root, root, root, root, root],
++    findings: [
++      finding('not_in_message', 453, 3, 'NoPartyIDs (453) is not defined for Heartbeat in FIX.4.4'),
++      finding('not_in_message', 448, 4, 'PartyID (448) is not defined for Heartbeat in FIX.4.4'),
++      finding('not_in_message', 448, 5, 'PartyID (448) is not defined for Heartbeat in FIX.4.4'),
++    ],
++  });
++});
++
++test('test_readGroups_missing_message_definition_returns_flat_rows_without_findings', () => {
++  for (const input of [
++    message('35=D 453=2 448=P1', 'unknown'),
++    message('8=FIX.4.4 453=2 448=P1', 'D', 'FIX.4.1'),
++  ]) {
++    expect(readGroups(input)).toEqual({ rows: input.fields.map(() => root), findings: [] });
++  }
++});
++
++const twoGroups = '453=1 448=P1 802=2 523=S1 803=1 523=S2 803=2';
++const twoGroupRows = [root, root, root, root, start(1, 1), row(1, 1),
++  start(2, 1), row(2, 1), start(2, 2), row(2, 2)];
++
++test('test_readGroups_frozen_message_leaves_input_unchanged', () => {
++  const input = message(twoGroups);
++  const before = structuredClone(input);
++  input.fields.forEach(Object.freeze);
++  Object.freeze(input.fields);
++  Object.freeze(input);
++  expect(readGroups(input)).toEqual({ rows: twoGroupRows, findings: [] });
++  expect(input).toEqual(before);
++});
++
++test('test_readGroups_ten_thousand_messages_runs_under_one_second', () => {
++  const messages = Array.from({ length: 10_000 }, () => message(twoGroups));
++  readGroups(messages[0]);
++  let rows = 0;
++  let result;
++  const began = performance.now();
++  for (const input of messages) {
++    result = readGroups(input);
++    rows += result.rows.length;
++  }
++  const elapsed = performance.now() - began;
++  expect(rows).toBe(100_000);
++  expect(result).toEqual({ rows: twoGroupRows, findings: [] });
++  expect(elapsed).toBeLessThan(1000);
++});
+-- 
+2.43.0
+

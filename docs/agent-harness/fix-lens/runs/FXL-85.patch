@@ -1,0 +1,718 @@
+From cff6c41bf7fb30eddce4e01d72d9a654ba1fb413 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 9 Dec 2026 23:49:02 +0100
+Subject: [PATCH] FXL-85 Harden entry policy and constrain release publication
+
+---
+ index.html                          |   3 +-
+ src/main.js                         |  23 ++-
+ test/filepage.test.js               |  13 +-
+ test/fxl85-policy.test.js           |  44 +++++
+ test/fxl85-release.test.js          | 106 ++++++++++++
+ test/fxl85-worker-lifecycle.test.js | 242 ++++++++++++++++++++++++++++
+ test/page-i18n.test.js              |  16 +-
+ test/page.test.js                   |   2 +-
+ test/static-checks.test.js          |   2 +-
+ tools/audit-source.mjs              |   2 +-
+ tools/build-release.mjs             |  55 ++++++-
+ 11 files changed, 478 insertions(+), 30 deletions(-)
+ create mode 100644 test/fxl85-policy.test.js
+ create mode 100644 test/fxl85-release.test.js
+ create mode 100644 test/fxl85-worker-lifecycle.test.js
+
+diff --git a/index.html b/index.html
+index 0fcd64a..43ab91a 100644
+--- a/index.html
++++ b/index.html
+@@ -1,8 +1,9 @@
+ <!doctype html>
+ <html lang="en">
+ <head>
+-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'">
++  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+   <meta charset="utf-8">
++  <meta name="referrer" content="no-referrer">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>FIX Lens</title>
+   <link rel="stylesheet" href="styles.css">
+diff --git a/src/main.js b/src/main.js
+index 51e15e3..d38b420 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -428,6 +428,13 @@ function startWorker() {
+   });
+   return current;
+ }
++function startIdleWorker() {
++  try {
++    worker = startWorker();
++  } catch {
++    // Pasting still works; opening a file will retry and report any failure.
++  }
++}
+ function openFiles(files) {
+   if (!files?.length) return;
+   const selected = Array.from(files);
+@@ -454,14 +461,16 @@ function openFiles(files) {
+ document.querySelector('#open-button').addEventListener('click', () => chooser.click());
+ chooser.addEventListener('change', () => openFiles(chooser.files));
+ retryButton.addEventListener('click', () => openFiles(retryFiles));
+-cancelButton.addEventListener('click', () => {
+-  if (!isBusy()) return;
++function discardFile() {
+   endWorker();
+   emptyPage();
++  startIdleWorker();
++}
++cancelButton.addEventListener('click', () => {
++  if (isBusy()) discardFile();
+ });
+ closeButton.addEventListener('click', () => {
+-  if (closeButton.hidden) return;
+-  emptyPage();
++  if (!closeButton.hidden) discardFile();
+ });
+ 
+ window.addEventListener('hashchange', () => {
+@@ -470,9 +479,7 @@ window.addEventListener('hashchange', () => {
+   setLanguage(next);
+   labelPage();
+   if (openedFiles.length) {
+-    const files = openedFiles;
+-    endWorker();
+-    openFiles(files);
++    openFiles(openedFiles);
+   } else if (submittedPaste !== undefined) {
+     decodePaste(submittedPaste);
+   }
+@@ -493,3 +500,5 @@ document.addEventListener('drop', event => {
+   event.preventDefault();
+   openFiles(event.dataTransfer.files);
+ });
++
++startIdleWorker();
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index e9b4a22..452665f 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -167,7 +167,7 @@ test('test_filepage_startup_shows_file_controls_without_creating_worker', async
+   const click = vi.spyOn(chooser, 'click');
+   open.click();
+   expect(click).toHaveBeenCalledOnce();
+-  expect(workers).toHaveLength(0);
++  expect(workers.map(worker => worker.posts)).toEqual([[]]);
+ });
+ 
+ test('test_filepage_one_chosen_file_clears_paste_and_starts_module_worker', async () => {
+@@ -466,7 +466,7 @@ test('test_filepage_file_drag_toggles_dashed_frame_without_intercepting_text', a
+   expect(drag('dragover', { types: ['text/plain', 'text/uri-list'] })).toBe(false);
+   expect(drag('drop', { types: ['text/plain', 'text/uri-list'] })).toBe(false);
+   expect(document.body.classList.contains('dragging')).toBe(false);
+-  expect(workers).toHaveLength(0);
++  expect(workers.map(worker => worker.posts)).toEqual([[]]);
+   const original = file();
+   expect(drag('dragover', { target: get('#paste') })).toBe(true);
+   expect(drag('drop', { target: get('#paste'), files: [original] })).toBe(true);
+@@ -484,15 +484,16 @@ test('test_filepage_close_with_pending_page_keeps_worker_for_reopen', async () =
+   const pending = worker.posts.at(-1);
+   press('#close-button');
+   emptyPage();
+-  expect(worker.terminate).not.toHaveBeenCalled();
++  expect(worker.terminate).toHaveBeenCalledOnce();
+   const next = file('second.log');
+-  expect(choose(next)).toBe(worker);
+-  expect(worker.posts.at(-1)).toEqual({ type: 'open', files: [next] });
++  const reopened = choose(next);
++  expect(reopened).not.toBe(worker);
++  expect(reopened.posts.at(-1)).toEqual({ type: 'open', files: [next] });
+   answer(worker, pending, log);
+   busy();
+   emptyResults();
+   expect(scroll).not.toHaveBeenCalled();
+-  answer(worker, ready(worker), heartbeat('AFTER CLOSE'));
++  answer(reopened, ready(reopened), heartbeat('AFTER CLOSE'));
+   expect(get('#decode .card').textContent).toContain('AFTER CLOSE');
+ });
+ 
+diff --git a/test/fxl85-policy.test.js b/test/fxl85-policy.test.js
+new file mode 100644
+index 0000000..4b9b1e2
+--- /dev/null
++++ b/test/fxl85-policy.test.js
+@@ -0,0 +1,44 @@
++import { spawnSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { JSDOM } from 'jsdom';
++import { expect, test } from 'vitest';
++import { auditPage } from '../tools/audit-source.mjs';
++
++const html = readFileSync('index.html', 'utf8');
++const policy = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
++
++test('test_auditPage_entry_policy_requires_exact_hardened_value', () => {
++  const { window } = new JSDOM(html);
++  try {
++    const tags = window.document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]');
++    expect(tags).toHaveLength(1);
++    expect(window.document.head.firstElementChild).toBe(tags[0]);
++    expect(tags[0].content).toBe(policy);
++  } finally {
++    window.close();
++  }
++  expect(auditPage(html)).toBe(true);
++  for (const other of [
++    "default-src 'self'; connect-src 'none'; form-action 'none'",
++    policy.replace("object-src 'none'; ", ''),
++    policy.replace("base-uri 'none'; ", ''),
++  ]) expect(auditPage(html.replace(policy, other)), other).toBe(false);
++  const audit = spawnSync(process.execPath, ['tools/audit-source.mjs'], { encoding: 'utf8' });
++  expect(audit.status, audit.stderr).toBe(0);
++});
++
++test('test_entry_page_referrer_meta_follows_charset_before_links', () => {
++  expect(html).toContain('  <meta charset="utf-8">\n  <meta name="referrer" content="no-referrer">\n');
++  const { window } = new JSDOM(html);
++  try {
++    const doc = window.document;
++    const tags = doc.querySelectorAll('meta[name="referrer" i]');
++    expect(tags).toHaveLength(1);
++    expect(tags[0].previousElementSibling).toBe(doc.head.querySelector('meta[charset]'));
++    expect(doc.head.firstElementChild.nextElementSibling).toBe(tags[0].previousElementSibling);
++    expect(tags[0].compareDocumentPosition(doc.querySelector('link')) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++  } finally {
++    window.close();
++  }
++  expect(auditPage(html)).toBe(true);
++});
+diff --git a/test/fxl85-release.test.js b/test/fxl85-release.test.js
+new file mode 100644
+index 0000000..d26b28a
+--- /dev/null
++++ b/test/fxl85-release.test.js
+@@ -0,0 +1,106 @@
++import { spawnSync } from 'node:child_process';
++import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join, relative, sep } from 'node:path';
++import { JSDOM } from 'jsdom';
++import { afterEach, expect, test } from 'vitest';
++import * as builder from '../tools/build-release.mjs';
++
++const sources = `src/analyse.js src/core.js src/decimal.js src/decode.js src/dictionary.js
++src/dictionary/LICENSE src/dictionary/SOURCE.md src/dictionary/fix42.js src/dictionary/fix44.js
++src/execution.js src/facts.js src/filework.js src/filters.js src/framing.js src/groups.js
++src/i18n/en.js src/i18n/es.js src/i18n/index.js src/limits.js src/main.js src/orderbook.js
++src/orders.js src/paging.js src/pieces.js src/present.js src/readers/delimited.js
++src/readers/fix.js src/readers/index.js src/render.js src/sessions.js src/summary.js
++src/timeline.js src/validate.js src/worker.js`.split(/\s+/);
++const policy = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
++const headers = `/*
++  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
++  Strict-Transport-Security: max-age=31536000; includeSubDomains
++  X-Content-Type-Options: nosniff
++  X-Frame-Options: DENY
++  Referrer-Policy: no-referrer
++  Permissions-Policy: accelerometer=(), autoplay=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()
++  Cross-Origin-Opener-Policy: same-origin
++  Cross-Origin-Embedder-Policy: require-corp
++  Cross-Origin-Resource-Policy: same-origin
++`;
++
++const dirs = [];
++function tempDir() {
++  const dir = mkdtempSync(join(tmpdir(), 'fxl85-release-'));
++  dirs.push(dir);
++  return dir;
++}
++afterEach(() => {
++  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
++});
++
++function fixture() {
++  const dir = tempDir();
++  mkdirSync(join(dir, 'tools'));
++  for (const path of ['tools/build-release.mjs', 'index.html', 'styles.css', 'src']) {
++    cpSync(path, join(dir, path), { recursive: true });
++  }
++  return dir;
++}
++function expectRejected(dir, path) {
++  const out = join(dir, 'release');
++  const result = spawnSync(process.execPath, [join(dir, 'tools/build-release.mjs'), out], { encoding: 'utf8' });
++  expect(result.error).toBeUndefined();
++  expect(result.signal).toBeNull();
++  expect(result.status, path).not.toBe(0);
++  expect(result.stderr).toContain(path);
++  expect(existsSync(out), path).toBe(false);
++}
++
++test('test_release_entry_page_preserves_defensive_meta_tags', () => {
++  const out = join(tempDir(), 'release');
++  builder.buildRelease(out);
++  // The standalone page's defences are additive; the hosted release keeps all nine headers.
++  expect(readFileSync(join(out, '_headers'))).toEqual(Buffer.from(headers));
++  const { window } = new JSDOM(readFileSync(join(out, 'index.html'), 'utf8'));
++  try {
++    const doc = window.document;
++    const csp = doc.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]');
++    const referrer = doc.querySelectorAll('meta[name="referrer" i]');
++    expect(csp).toHaveLength(1);
++    expect(csp[0]).toBe(doc.head.firstElementChild);
++    expect(csp[0].content).toBe(policy);
++    expect(referrer).toHaveLength(1);
++    expect(referrer[0].outerHTML).toBe('<meta name="referrer" content="no-referrer">');
++    expect(referrer[0].previousElementSibling).toBe(doc.head.querySelector('meta[charset]'));
++    expect(referrer[0].compareDocumentPosition(doc.querySelector('link')) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++  } finally {
++    window.close();
++  }
++});
++
++test('test_release_source_allowlist_matches_exact_published_inventory', () => {
++  expect(Array.isArray(builder.SOURCE_FILES)).toBe(true);
++  expect([...builder.SOURCE_FILES].sort()).toEqual([...sources].sort());
++  const out = join(tempDir(), 'release');
++  expect(builder.buildRelease(out)).toBe(39);
++  const paths = readdirSync(out, { recursive: true, withFileTypes: true })
++    .filter(entry => !entry.isDirectory())
++    .map(entry => relative(out, join(entry.parentPath, entry.name)).split(sep).join('/'));
++  expect(paths.sort()).toEqual([...sources, 'styles.css', 'index.html', '404.html', '_headers', 'SHA256SUMS'].sort());
++});
++
++test('test_release_unlisted_source_files_fail_before_output_creation', () => {
++  for (const path of ['src/stray.js', 'src/i18n/notes.txt', 'src/extra/deep/more.js', 'src/.hidden']) {
++    const dir = fixture();
++    const file = join(dir, path);
++    mkdirSync(dirname(file), { recursive: true });
++    writeFileSync(file, 'stray release source');
++    expectRejected(dir, path);
++  }
++});
++
++test('test_release_missing_source_files_fail_before_output_creation', () => {
++  for (const path of ['src/worker.js', 'src/dictionary/LICENSE', 'src/readers/delimited.js']) {
++    const dir = fixture();
++    rmSync(join(dir, path));
++    expectRejected(dir, path);
++  }
++});
+diff --git a/test/fxl85-worker-lifecycle.test.js b/test/fxl85-worker-lifecycle.test.js
+new file mode 100644
+index 0000000..5a849ff
+--- /dev/null
++++ b/test/fxl85-worker-lifecycle.test.js
+@@ -0,0 +1,242 @@
++// @vitest-environment jsdom
++import { readFileSync } from 'node:fs';
++import { afterEach, expect, test, vi } from 'vitest';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++const get = selector => document.querySelector(selector);
++const card = () => get('#decode .card');
++const log = marker => buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1], [58, marker]]);
++const file = (name = 'session.log') => new File([log('FILE MESSAGE')], name);
++const workers = [];
++const events = [];
++const listeners = [];
++const live = () => workers.filter(worker => !worker.terminated);
++let unavailable;
++
++async function boot({ fails = false } = {}) {
++  vi.resetModules();
++  workers.length = events.length = 0;
++  unavailable = fails;
++  document.documentElement.innerHTML = new DOMParser().parseFromString(html, 'text/html').documentElement.innerHTML;
++  history.replaceState(null, '', '/#lang=en');
++  vi.stubGlobal('Worker', class extends EventTarget {
++    posts = [];
++    terminated = false;
++    constructor(url, options) {
++      super();
++      events.push('construct');
++      if (unavailable) throw new Error('module workers unavailable');
++      expect(live()).toHaveLength(0);
++      Object.assign(this, { url, options });
++      workers.push(this);
++    }
++    postMessage(data) {
++      this.posts.push(data);
++    }
++    terminate() {
++      events.push('terminate');
++      this.terminated = true;
++    }
++    emit(data) {
++      this.dispatchEvent(new MessageEvent('message', { data }));
++    }
++  });
++  const spies = [window, document].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  try {
++    await import('../src/main.js');
++  } finally {
++    spies.forEach(spy => spy.mockRestore());
++  }
++}
++afterEach(() => {
++  for (const [target, type, listener] of listeners.splice(0)) target.removeEventListener(type, listener);
++  vi.unstubAllGlobals();
++});
++
++function select(file) {
++  const input = get('#file-input');
++  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
++  input.dispatchEvent(new Event('change', { bubbles: true }));
++  delete input.files;
++  return workers.at(-1);
++}
++function changeLanguage(language) {
++  const oldURL = location.href;
++  history.replaceState(null, '', `/#lang=${language}`);
++  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
++  expect(document.documentElement.lang).toBe(language);
++}
++function paste() {
++  get('#paste').value = log('PASTED MESSAGE');
++  get('#decode-button').click();
++  expect(card()?.textContent).toContain('PASTED MESSAGE');
++}
++const ready = { type: 'ready', file: 'session.log', bytes: 42, messages: 1 };
++function answerOpen(worker) {
++  worker.emit(ready);
++  const request = worker.posts.at(-1);
++  expect(request.type).toBe('view');
++  return request;
++}
++async function answerView(worker, { id, view }, text) {
++  const { analyse } = await import('../src/analyse.js');
++  const { present } = await import('../src/present.js');
++  worker.emit({ type: 'presented', id, presented: present(analyse(text), view) });
++}
++const open = (file, language) => ({ type: 'open', files: [file], ...(language && { language }) });
++function expectReplacement(old) {
++  expect(events).toEqual(['construct', 'terminate', 'construct']);
++  expect(workers).toHaveLength(2);
++  expect(old.terminated).toBe(true);
++  expect(live()).toEqual([workers[1]]);
++  return workers[1];
++}
++
++test('test_worker_page_load_starts_idle_module_worker', async () => {
++  await boot();
++  expect(get('main').hidden).toBe(false);
++  expect(get('#open-button').disabled).toBe(false);
++  expect(get('#file-note').hidden).toBe(true);
++  expect(workers).toHaveLength(1);
++  const [worker] = workers;
++  expect(live()).toEqual([worker]);
++  expect(worker.url.pathname).toMatch(/\/src\/worker\.js$/);
++  expect(worker.options).toEqual({ type: 'module' });
++  expect(worker.posts).toEqual([]);
++  const selected = file();
++  expect(select(selected)).toBe(worker);
++  expect(events).toEqual(['construct']);
++  expect(worker.posts).toEqual([open(selected)]);
++  expect(worker.posts[0].files[0]).toBe(selected);
++});
++
++test('test_worker_ready_file_language_change_reuses_worker', async () => {
++  await boot();
++  const selected = file();
++  const worker = select(selected);
++  await answerView(worker, answerOpen(worker), log('ENGLISH CARD'));
++  expect(card()?.textContent).toContain('ENGLISH CARD');
++  get('#search').value = 'ENGLISH';
++  get('#find').click();
++  const stale = worker.posts.at(-1);
++  expect(stale.type).toBe('view');
++  expect(stale.view.search).toBe('ENGLISH');
++  changeLanguage('es');
++  expect(events).toEqual(['construct']);
++  expect(live()).toEqual([worker]);
++  expect(worker.posts.filter(post => post.type === 'open')).toEqual([open(selected), open(selected, 'es')]);
++  expect(get('#progress').hidden).toBe(false);
++  expect(card()).toBeNull();
++  await answerView(worker, stale, log('ENGLISH STALE'));
++  expect(card()).toBeNull();
++  expect(get('#progress').hidden).toBe(false);
++  const fresh = answerOpen(worker);
++  expect(fresh.view).toEqual({ orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 });
++  await answerView(worker, fresh, log('SPANISH CARD') + '\n' + log('BAD').replace('58=BAD', '58=BAD!'));
++  expect(card()?.textContent).toContain('SPANISH CARD');
++  expect([...document.querySelectorAll('#decode .card')].some(node => node.textContent.includes('Mensaje mal formado'))).toBe(true);
++  changeLanguage('en');
++  expect(events).toEqual(['construct']);
++  expect(worker.posts.filter(post => post.type === 'open')).toEqual([open(selected), open(selected, 'es'), open(selected)]);
++});
++
++test('test_worker_close_file_replaces_worker_immediately', async () => {
++  await boot();
++  const old = select(file());
++  await answerView(old, answerOpen(old), log('FILE TO CLOSE'));
++  expect(card()?.textContent).toContain('FILE TO CLOSE');
++  get('#close-button').click();
++  const next = expectReplacement(old);
++  expect(next.posts).toEqual([]);
++  expect(card()).toBeNull();
++  expect(get('#file-line').hidden).toBe(true);
++  const selected = file('next.log');
++  expect(select(selected)).toBe(next);
++  expect(next.posts).toEqual([open(selected)]);
++  const before = get('main').innerHTML;
++  old.emit(ready);
++  expect(get('main').innerHTML).toBe(before);
++  expect(next.posts).toEqual([open(selected)]);
++});
++
++test('test_worker_cancel_during_read_replaces_worker_immediately', async () => {
++  await boot();
++  const old = select(file());
++  expect(get('#progress').hidden).toBe(false);
++  get('#cancel-button').click();
++  const next = expectReplacement(old);
++  expect(next.posts).toEqual([]);
++  old.emit(ready);
++  expect(get('#progress').hidden).toBe(true);
++  expect(get('#file-line').hidden).toBe(true);
++  expect(get('#paste').disabled).toBe(false);
++  expect(card()).toBeNull();
++  expect(next.posts).toEqual([]);
++});
++
++test('test_worker_file_chosen_during_read_reaches_replacement', async () => {
++  await boot();
++  const first = file();
++  const old = workers[0];
++  expect(select(first)).toBe(old);
++  const second = file('replacement.log');
++  const next = select(second);
++  expect(expectReplacement(old)).toBe(next);
++  expect(old.posts).toEqual([open(first)]);
++  expect(next.posts).toEqual([open(second)]);
++  expect(next.posts[0].files[0]).toBe(second);
++});
++
++test('test_worker_language_changed_during_read_reaches_replacement', async () => {
++  await boot();
++  const selected = file();
++  const old = workers[0];
++  expect(select(selected)).toBe(old);
++  changeLanguage('es');
++  const next = expectReplacement(old);
++  expect(old.posts).toEqual([open(selected)]);
++  expect(next.posts).toEqual([open(selected, 'es')]);
++  expect(next.posts[0].files[0]).toBe(selected);
++});
++
++test('test_worker_constructor_failure_at_load_defers_retry_until_file', async () => {
++  await boot({ fails: true });
++  expect(events).toEqual(['construct']);
++  expect(get('main').hidden).toBe(false);
++  expect(get('#file-note').hidden).toBe(true);
++  paste();
++  expect(events).toEqual(['construct']);
++  const selected = file();
++  select(selected);
++  expect(events).toEqual(['construct', 'construct']);
++  expect(get('#file-note').hidden).toBe(false);
++  expect(get('#file-note').textContent).toBe('FIX Lens could not read the log because of an unexpected error.');
++  unavailable = false;
++  const worker = select(selected);
++  expect(events).toEqual(['construct', 'construct', 'construct']);
++  expect(live()).toEqual([worker]);
++  expect(worker.posts).toEqual([open(selected)]);
++});
++
++test('test_worker_paste_and_language_changes_leave_worker_idle', async () => {
++  await boot();
++  const [worker] = workers;
++  expect(live()).toEqual([worker]);
++  paste();
++  expect(worker.posts).toEqual([]);
++  for (const [language, heading] of [['es', 'Decodificación'], ['en', 'Decode']]) {
++    changeLanguage(language);
++    expect(get('#decode h2').textContent).toBe(heading);
++    expect(card()?.textContent).toContain('PASTED MESSAGE');
++    expect(live()).toEqual([worker]);
++    expect(worker.posts).toEqual([]);
++  }
++  expect(events).toEqual(['construct']);
++});
+diff --git a/test/page-i18n.test.js b/test/page-i18n.test.js
+index dfc145c..565a235 100644
+--- a/test/page-i18n.test.js
++++ b/test/page-i18n.test.js
+@@ -236,18 +236,18 @@ test('test_page_i18n_changing_language_reopens_ready_files_in_new_worker', async
+   const stale = old.posts.at(-1);
+   expect(stale.view.search).toBe('FILE');
+   changeHash('#lang=en');
+-  expect(old.terminate).toHaveBeenCalledOnce();
+-  expect(workers).toHaveLength(2);
+-  const next = workers[1];
+-  expectOpen(next, selected, 'en');
++  expect(old.terminate).not.toHaveBeenCalled();
++  expect(workers).toHaveLength(1);
++  const next = old;
++  expect(next.posts.at(-1)).toEqual({ type: 'open', files: selected });
++  await present(old, stale, heartbeat('STALE WORKER'));
++  expect(get('#decode .card')).toBeNull();
+   const request = ready(next, selected);
+   expect(request.view).toEqual(freshView);
+   expect(get('#search').value).toBe('');
+   await present(next, request, heartbeat('NEW WORKER'));
+   const card = get('#decode .card');
+   expect(card.textContent).toContain('NEW WORKER');
+-  old.emit({ type: 'failed', text: 'retired worker failed' });
+-  await present(old, stale, heartbeat('STALE WORKER'));
+   expect(get('#decode .card')).toBe(card);
+   expect(get('#file-note').hidden).toBe(true);
+ });
+@@ -268,7 +268,7 @@ test('test_page_i18n_changing_language_restarts_files_during_reading', async ()
+   const posts = workers[1].posts.length;
+   changeHash('#lang=en');
+   expectLanguage('en');
+-  expect(workers).toHaveLength(2);
++  expect(workers.map(worker => worker.posts.length)).toEqual([1, posts, 0]);
+   expect(workers[1].posts).toHaveLength(posts);
+   expect(get('#summary').children).toHaveLength(0);
+   expect(get('#decode').children).toHaveLength(1);
+@@ -332,7 +332,7 @@ test('test_page_i18n_same_language_hash_leaves_paste_view_untouched', async () =
+   get('#paste').value = 'edited draft';
+   expectNoDomChange(['#lang=es', '', '#lang=es&other=1']);
+   expect(get('#paste').value).toBe('edited draft');
+-  expect(workers).toHaveLength(0);
++  expect(workers.map(worker => worker.posts)).toEqual([[]]);
+ });
+ 
+ test('test_page_i18n_same_language_hash_leaves_worker_untouched', async () => {
+diff --git a/test/page.test.js b/test/page.test.js
+index 4a8586a..7d05255 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -11,7 +11,7 @@ test('test_page_markup_has_csp_input_sections_and_external_assets', () => {
+   expect(head.firstElementChild.outerHTML).toContain('Content-Security-Policy');
+   const csp = head.querySelectorAll('meta[http-equiv="Content-Security-Policy"]');
+   expect(csp).toHaveLength(1);
+-  expect(csp[0].getAttribute('content')).toBe("default-src 'self'; connect-src 'none'; form-action 'none'");
++  expect(csp[0].getAttribute('content')).toBe("default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+   const input = doc.querySelector('textarea');
+   for (const [key, value] of Object.entries({ autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', translate: 'no' })) expect(input.getAttribute(key)).toBe(value);
+   const header = doc.querySelector('body > header');
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 72b908e..41bac35 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -270,7 +270,7 @@ test('test_static_checks_worker_exception_is_single_and_main_only', () => {
+     ['new (Worker)(source)', 'src/main.js'],
+   ]) expect(auditSource(source, path), `${path}: ${source}`).not.toEqual([]);
+   const html = readFileSync('index.html', 'utf8');
+-  expect(html.split('\n')[3]).toBe(`  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'">`);
++  expect(html.split('\n')[3]).toBe(`  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">`);
+   expect(auditPage(html)).toBe(true);
+ });
+ 
+diff --git a/tools/audit-source.mjs b/tools/audit-source.mjs
+index 04be063..380d96f 100644
+--- a/tools/audit-source.mjs
++++ b/tools/audit-source.mjs
+@@ -13,7 +13,7 @@ const forbidden = [
+   /\bdocument\s*\.\s*write\b/, /\bDOMParser\b/, /\bcreateContextualFragment\b/,
+   /\bsetHTMLUnsafe\b/, /\bsrcdoc\b/, /\beval\b/, /\bnew\s+Function\b/,
+ ];
+-export const cspValue = "default-src 'self'; connect-src 'none'; form-action 'none'";
++export const cspValue = "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+ function stripComments(source) {
+   return source.replace(/<!--[^]*?-->|\/\*[^]*?\*\/|(^|[^:])\/\/[^\r\n]*/gm, (_match, prefix = '') => prefix + ' ');
+ }
+diff --git a/tools/build-release.mjs b/tools/build-release.mjs
+index 004453f..346437d 100644
+--- a/tools/build-release.mjs
++++ b/tools/build-release.mjs
+@@ -10,6 +10,43 @@ const entryTags = [
+ ];
+ const notFound = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Not found</title></head><body>Not found.</body></html>\n';
+ 
++export const SOURCE_FILES = [
++  'src/analyse.js',
++  'src/core.js',
++  'src/decimal.js',
++  'src/decode.js',
++  'src/dictionary.js',
++  'src/dictionary/LICENSE',
++  'src/dictionary/SOURCE.md',
++  'src/dictionary/fix42.js',
++  'src/dictionary/fix44.js',
++  'src/execution.js',
++  'src/facts.js',
++  'src/filework.js',
++  'src/filters.js',
++  'src/framing.js',
++  'src/groups.js',
++  'src/i18n/en.js',
++  'src/i18n/es.js',
++  'src/i18n/index.js',
++  'src/limits.js',
++  'src/main.js',
++  'src/orderbook.js',
++  'src/orders.js',
++  'src/paging.js',
++  'src/pieces.js',
++  'src/present.js',
++  'src/readers/delimited.js',
++  'src/readers/fix.js',
++  'src/readers/index.js',
++  'src/render.js',
++  'src/sessions.js',
++  'src/summary.js',
++  'src/timeline.js',
++  'src/validate.js',
++  'src/worker.js',
++];
++
+ export const HEADERS = [
+   ['Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"],
+   ['Strict-Transport-Security', 'max-age=31536000; includeSubDomains'],
+@@ -28,13 +65,18 @@ function readRepoFile(path) {
+   return readFileSync(file);
+ }
+ 
+-function addSourceFiles(files, dir) {
++function checkSourceFiles(remaining, dir) {
+   const source = join(repo, dir);
+-  if (!lstatSync(source).isDirectory()) throw new Error(`Not a source directory: ${dir}`);
++  const info = lstatSync(source, { throwIfNoEntry: false });
++  if (!info) return;
++  if (!info.isDirectory()) throw new Error(`Not a source directory: ${dir}`);
+   for (const entry of readdirSync(source, { withFileTypes: true })) {
+     const path = `${dir}/${entry.name}`;
+-    if (entry.isDirectory()) addSourceFiles(files, path);
+-    else files.set(path, readRepoFile(path));
++    if (entry.isDirectory()) checkSourceFiles(remaining, path);
++    else {
++      if (!remaining.delete(path)) throw new Error(`Unexpected source file: ${path}`);
++      if (!entry.isFile()) throw new Error(`Not a regular source file: ${path}`);
++    }
+   }
+ }
+ 
+@@ -54,7 +96,10 @@ export function buildRelease(out) {
+   if (typeof out !== 'string' || out.length === 0) throw new Error('Usage: node tools/build-release.mjs <new folder>');
+   const dest = resolve(out);
+   const files = new Map([['styles.css', readRepoFile('styles.css')]]);
+-  addSourceFiles(files, 'src');
++  const missing = new Set(SOURCE_FILES);
++  checkSourceFiles(missing, 'src');
++  if (missing.size) throw new Error(`Missing source files: ${[...missing].join(', ')}`);
++  for (const path of SOURCE_FILES) files.set(path, readRepoFile(path));
+   files.set('index.html', releasePage(files));
+   files.set('404.html', notFound);
+   files.set('_headers', ['/*\n', ...HEADERS.map(([name, value]) => `  ${name}: ${value}\n`)].join(''));
+-- 
+2.43.0
+

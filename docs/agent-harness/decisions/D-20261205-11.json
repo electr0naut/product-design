@@ -1,0 +1,8 @@
+{
+  "id": "D-20261205-11",
+  "action": "unblock_once",
+  "repo": "recon-desk",
+  "key": "RCD-11",
+  "card": "t_6dfeeeb5",
+  "reason": "RCD-11-block-t_6dfeeeb5-2: the card title was rewritten by Hermes's auto-decomposer after a second identical block; Ubay turned kanban.auto_decompose off and restored the title and body ('Edited t_6dfeeeb5', 2026-12-05). The cause of both earlier blocks, the shared trusted-main copy, is fixed by kit f24841a, deployed by Ubay on 2026-12-05, with recon-desk's copy written as 6e4e344f24. Let the gatekeeper card run once more. If it blocks again, report and stop."
+}

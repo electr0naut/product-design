@@ -1,0 +1,486 @@
+From 3f33aee48f618465d1feb9b131fd5f41e000db60 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 18:56:19 +0100
+Subject: [PATCH 1/2] FXL-43: Expose FIX reader metadata and decoded facts
+
+---
+ src/analyse.js       |  29 ++++++++--
+ src/facts.js         |  62 +++++++++++++++++++++
+ test/analyse.test.js |  98 +++++++++++++++++++++++++++++---
+ test/facts.test.js   | 130 +++++++++++++++++++++++++++++++++++++++++++
+ test/framing.test.js |   2 +-
+ 5 files changed, 308 insertions(+), 13 deletions(-)
+ create mode 100644 src/facts.js
+ create mode 100644 test/facts.test.js
+
+diff --git a/src/analyse.js b/src/analyse.js
+index 277c717..73e2480 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -5,11 +5,27 @@ import { readGroups } from './groups.js';
+ import { validate } from './validate.js';
+ import { buildTimeline } from './timeline.js';
+ import { sessions } from './sessions.js';
++import { facts } from './facts.js';
++
++function readerMetadata() {
++  return {
++    reader: { id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.' },
++    has: { sequence: true, sessions: true, findings: true, groups: true },
++    filters: [
++      { key: 'account', label: 'Account' },
++      { key: 'senderCompId', label: 'SenderCompID' },
++      { key: 'senderSubId', label: 'SenderSubID' },
++      { key: 'targetCompId', label: 'TargetCompID' },
++      { key: 'targetSubId', label: 'TargetSubID' },
++    ],
++  };
++}
+ 
+ export function analyse(text, chosen) {
+   const limit = checkLimits(text);
++  const metadata = readerMetadata();
+   if (!limit.ok) {
+-    return { ok: false, limit, messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [] };
++    return { ok: false, limit, messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...metadata };
+   }
+   const messages = [];
+   const errors = [];
+@@ -21,7 +37,7 @@ export function analyse(text, chosen) {
+   const decoded = messages.map(message => ({
+     ...decode(message, text), findings: validate(message), groups: readGroups(message).rows,
+   }));
+-  return reanalyse({ ok: true, limit, messages, errors, decoded }, chosen);
++  return reanalyse({ ok: true, limit, messages, errors, decoded, ...metadata }, chosen);
+ }
+ 
+ const sessionCounts = {
+@@ -33,9 +49,12 @@ export function reanalyse(result, chosen) {
+   if (!result.ok) return result;
+   const composition = sessions(result.messages, chosen);
+   const { events, repeatsByNumber } = buildTimeline(result.messages, composition);
+-  const decoded = result.decoded.map(message => ({
+-    ...message, ...composition.of.get(message.number), repeats: repeatsByNumber.get(message.number) ?? null,
+-  }));
++  const decoded = result.decoded.map(message => {
++    const record = {
++      ...message, ...composition.of.get(message.number), repeats: repeatsByNumber.get(message.number) ?? null,
++    };
++    return { ...record, ...facts(record) };
++  });
+   const byId = new Map(composition.sessions.map(session => [session.id, session]));
+   for (const event of events) {
+     if (event.repeats === null && Object.hasOwn(sessionCounts, event.name)) {
+diff --git a/src/facts.js b/src/facts.js
+new file mode 100644
+index 0000000..aab0703
+--- /dev/null
++++ b/src/facts.js
+@@ -0,0 +1,62 @@
++import { executionKind } from './execution.js';
++
++const orderIdTags = [11, 37, 41];
++const requestKinds = new Map([
++  ['D', 'new'], ['F', 'cancelRequest'], ['G', 'replaceRequest'], ['9', 'cancelReject'],
++]);
++const reportKinds = new Map([
++  ['Fill', 'fill'], ['TradeCancel', 'tradeCancel'], ['TradeCorrect', 'tradeCorrect'],
++  ['OrderStatus', 'status'], ['Acknowledgement', 'acknowledgement'],
++  ['Cancelled', 'cancelled'], ['Replaced', 'replaced'],
++]);
++const sides = new Map([
++  ['1', 'buy'], ['2', 'sell'], ['3', 'buy'], ['4', 'sell'], ['5', 'sell'], ['6', 'sell'],
++]);
++
++/** Project the reader-neutral facts of a decoded FIX message without mutating it. */
++export function facts(message) {
++  const first = new Map();
++  for (const field of message.fields) {
++    if (!first.has(field.tag)) first.set(field.tag, field);
++  }
++  const value = tag => first.get(tag)?.value ?? null;
++  const shown = tag => {
++    const field = first.get(tag);
++    return field?.enumName && field.enumName !== 'unknown value' ? field.enumName : field?.value ?? null;
++  };
++  const time = value(52);
++  const from = value(49);
++  const to = value(56);
++  const account = value(1);
++  const head = { time: time?.slice(time.indexOf('-') + 1) ?? null, from, to, seq: value(34) };
++  const filterValues = {
++    account, senderCompId: from, senderSubId: value(50), targetCompId: to, targetSubId: value(57),
++  };
++  const fields = message.fields.map(field => {
++    const { tag, value } = field;
++    const identifier = orderIdTags.includes(tag) && value !== '' && !(tag === 37 && value === 'NONE');
++    return identifier && field.link !== true ? { ...field, link: true } : field;
++  });
++
++  const type = value(35);
++  const report = type === '8';
++  if (type !== 'D' && !report && !orderIdTags.some(tag => first.has(tag))) {
++    return { head, order: null, filterValues, fields };
++  }
++
++  const reversed = report || type === '9';
++  const orderId = value(37);
++  const order = {
++    kind: (report ? reportKinds.get(executionKind(message)) : requestKinds.get(type)) ?? 'other',
++    report,
++    client: reversed ? to : from,
++    executor: reversed ? from : to,
++    clOrdId: value(11), origClOrdId: value(41), orderId: orderId === 'NONE' ? null : orderId,
++    execId: value(17), execRefId: value(19), symbol: value(55), side: sides.get(value(54)) ?? null,
++    orderQty: value(38), price: value(44), lastQty: value(32), lastPx: value(31),
++    cumQty: value(14), leavesQty: value(151), avgPx: value(6), account,
++    shown: { side: shown(54), type: shown(40), status: shown(39) },
++    counts: message.supported === true && (message.repeats === null || message.repeats === undefined),
++  };
++  return { head, order, filterValues, fields };
++}
+diff --git a/test/analyse.test.js b/test/analyse.test.js
+index 4df35a4..2cbc68c 100644
+--- a/test/analyse.test.js
++++ b/test/analyse.test.js
+@@ -12,9 +12,24 @@ import { buildMessage } from './helpers/fix.js';
+ 
+ const valid = seq => buildMessage([[8, 'FIX.4.4'], [35, 'A'], [34, seq], [49, 'A'], [56, 'B']]);
+ 
++const fixReaderMetadata = {
++  reader: { id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.' },
++  has: { sequence: true, sessions: true, findings: true, groups: true },
++  filters: [
++    { key: 'account', label: 'Account' },
++    { key: 'senderCompId', label: 'SenderCompID' },
++    { key: 'senderSubId', label: 'SenderSubID' },
++    { key: 'targetCompId', label: 'TargetCompID' },
++    { key: 'targetSubId', label: 'TargetSubID' },
++  ],
++};
++const readerMetadata = ({ reader, has, filters }) => ({ reader, has, filters });
++const recordFacts = ({ head, order, filterValues, fields }) => ({ head, order, filterValues, fields });
++
+ test('test_analyse_result_has_exact_public_keys', () => {
+   const result = analyse(valid(1) + valid(2).replace('35=A', '35=Z') + frame('A', 1, 'B', 'A', []));
+-  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'pairs', 'sessions', 'timeline']);
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'pairs', 'reader', 'sessions', 'timeline']);
++  expect(readerMetadata(result)).toEqual(fixReaderMetadata);
+   expect(result.errors).toMatchObject([{ number: 2, rule: 'checksum' }]);
+   expect(result.pairs).toHaveLength(1);
+   expect(result.sessions).toHaveLength(1);
+@@ -24,7 +39,7 @@ test('test_analyse_result_has_exact_public_keys', () => {
+ 
+ test('test_analyse_over_limit_returns_warning_without_decoding', () => {
+   const text = valid(1) + 'x'.repeat(10_485_761);
+-  expect(analyse(text)).toEqual({ ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [] });
++  expect(analyse(text)).toEqual({ ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...fixReaderMetadata });
+ });
+ 
+ test('test_analyse_malformed_between_valid_messages_skips_decode_and_event', () => {
+@@ -58,7 +73,7 @@ test('test_analyse_over_candidate_limit_returns_empty_results', () => {
+   const text = atLimit + heartbeat(10_001);
+   expect(Buffer.byteLength(text)).toBeLessThan(1_048_576);
+   expect(analyse(text)).toEqual({
+-    ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [],
++    ok: false, limit: checkLimits(text), messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...fixReaderMetadata,
+   });
+   expect(checkLimits(atLimit).ok).toBe(true);
+ });
+@@ -183,11 +198,12 @@ test('test_analyse_mixed_group_layouts_exposes_rows_aligned_to_decoded_fields',
+   expect(decoded).toHaveLength(3);
+   for (const [index, msg] of decoded.entries()) {
+     expect(Object.keys(msg).sort()).toEqual([
+-      'beginString', 'direction', 'fields', 'findings', 'groups', 'label', 'number', 'repeats', 'session', 'supported',
++      'beginString', 'direction', 'fields', 'filterValues', 'findings', 'groups', 'head', 'label', 'number', 'order',
++      'repeats', 'session', 'supported',
+     ]);
+-    const { findings, groups, session, direction, repeats, ...plain } = msg;
++    const { findings, groups, session, direction, repeats, head, order, filterValues, fields, ...plain } = msg;
+     expect(repeats).toBeNull();
+-    expect(plain).toEqual(decode(messages[index], text));
++    expect({ ...plain, fields: fields.map(({ link, ...field }) => field) }).toEqual(decode(messages[index], text));
+     expect(groups).toHaveLength(msg.fields.length);
+     expect(groups).toEqual(readGroups(messages[index]).rows);
+     const expected = msg.fields.map(() => rootRow);
+@@ -199,7 +215,7 @@ test('test_analyse_mixed_group_layouts_exposes_rows_aligned_to_decoded_fields',
+ 
+ test('test_analyse_no_accepted_messages_has_empty_sessions', () => {
+   const result = analyse(valid(1).replace('35=A', '35=Z'));
+-  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'pairs', 'sessions', 'timeline']);
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'pairs', 'reader', 'sessions', 'timeline']);
+   expect(result).toMatchObject({ ok: true, decoded: [], messages: [], pairs: [], sessions: [] });
+   expect(result.errors).toMatchObject([{ number: 1, rule: 'checksum' }]);
+ });
+@@ -384,3 +400,71 @@ test('test_analyse_order_groups_keep_repeat_in_group', () => {
+   expect(repeatLinks(result)).toEqual([null, 1]);
+   expect(orderGroups(result.decoded)).toEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [1, 2] }]);
+ });
++
++
++test('test_analyse_non_fix_text_exposes_reader_metadata', () => {
++  const empty = analyse('plain text, not a FIX log');
++  expect(empty).toMatchObject({ ok: true, decoded: [] });
++  const overLimit = analyse(heartbeatLog(10_001));
++  expect(overLimit.ok).toBe(false);
++  for (const result of [empty, analyse(valid(1)), overLimit]) {
++    expect(readerMetadata(result)).toEqual(fixReaderMetadata);
++  }
++});
++
++test('test_analyse_order_counts_exclude_repeats_and_unsupported_versions', () => {
++  const order = frame('D', 1, 'CLI', 'BRK', [[11, 'C1']]);
++  const unsupported = frame('D', 1, 'CLI', 'BRK', [[11, 'C2']], 'FIX.4.1');
++  const { decoded, errors } = analyse(order + order + unsupported);
++  expect(errors).toEqual([]);
++  expect(decoded).toMatchObject([
++    { supported: true, repeats: null, order: { counts: true } },
++    { supported: true, repeats: 1, order: { counts: false } },
++    { supported: false, repeats: null, order: { counts: false } },
++  ]);
++});
++
++test('test_reanalyse_session_rule_refreshes_record_facts', () => {
++  const text = [
++    frame('A', 1, 'CLI', 'BRK', [[50, 'X']]), frame('A', 1, 'CLI', 'BRK', [[50, 'Y']]),
++    frame('D', 2, 'CLI', 'BRK', [[50, 'X'], [11, 'C1']]),
++    frame('D', 2, 'CLI', 'BRK', [[50, 'Y'], [11, 'C1'], [43, 'Y']]),
++  ].join('');
++  const inferred = analyse(text);
++  expect(inferred.pairs).toMatchObject([{ rule: 'sub' }]);
++  const snapshot = structuredClone(inferred);
++  const choice = { [inferred.pairs[0].key]: 'comp' };
++  const merged = reanalyse(inferred, choice);
++  expect(repeatLinks(inferred)).toEqual([null, null, null, null]);
++  expect(repeatLinks(merged)).toEqual([null, null, null, 3]);
++  expect(merged.decoded.map(record => record.order?.counts ?? null)).toEqual([null, null, true, false]);
++  for (const result of [inferred, merged]) {
++    expect(readerMetadata(result)).toEqual(fixReaderMetadata);
++    for (const record of result.decoded) {
++      expect(record).toMatchObject({ head: { from: 'CLI', to: 'BRK' }, filterValues: { senderCompId: 'CLI' } });
++      expect(record).toHaveProperty('order');
++    }
++  }
++  expect(merged).toEqual(analyse(text, choice));
++  expect(inferred).toEqual(snapshot);
++  expect(reanalyse(merged)).toEqual(inferred);
++});
++
++test('test_reanalyse_over_limit_preserves_reader_metadata', () => {
++  const result = analyse(heartbeatLog(10_001));
++  expect(result.ok).toBe(false);
++  const updated = reanalyse(result, { '["FIX.4.4","A","B"]': 'sub' });
++  expect(readerMetadata(updated)).toEqual(fixReaderMetadata);
++});
++
++test('test_analyse_decoded_records_match_direct_facts', async () => {
++  const report = frame('8', 1, 'BRK', 'CLI', [[150, 'F'], [11, 'C2'], [41, 'C1'], [37, 'O1']]);
++  const unsupported = frame('D', 1, 'CLI', 'BRK', [], 'FIX.4.1');
++  const { decoded, errors } = analyse(heartbeat(1) + report + report + unsupported);
++  expect(errors).toEqual([]);
++  expect(decoded).toHaveLength(4);
++  expect(decoded[1].fields.filter(field => field.link).map(({ tag, value }) => [tag, value]))
++    .toEqual([[11, 'C2'], [41, 'C1'], [37, 'O1']]);
++  const { facts } = await import('../src/facts.js');
++  for (const record of decoded) expect(recordFacts(record)).toEqual(facts(record));
++});
+diff --git a/test/facts.test.js b/test/facts.test.js
+new file mode 100644
+index 0000000..8d19101
+--- /dev/null
++++ b/test/facts.test.js
+@@ -0,0 +1,130 @@
++import { test, expect } from 'vitest';
++import { decode } from '../src/decode.js';
++import { facts } from '../src/facts.js';
++
++const message = (fields, version = 'FIX.4.4') => decode({
++  number: 1, fields: [[8, version], ...fields].map(([tag, value]) => ({ tag, value })),
++});
++const order = (fields, version) => facts(message(fields, version)).order;
++
++test('test_facts_head_uses_first_header_values_or_null', () => {
++  expect(facts(message([
++    [49, 'CLI'], [56, 'BRK'], [34, '7'], [52, '20261129-10:00:07'],
++    [49, 'X'], [56, 'Y'], [34, '19'], [52, '20261129-15:00:00'],
++  ])).head).toEqual({ time: '10:00:07', from: 'CLI', to: 'BRK', seq: '7' });
++  expect(facts(message([[49, 'CLI']])).head).toEqual({ time: null, from: 'CLI', to: null, seq: null });
++});
++
++test('test_facts_filter_values_use_first_values_or_null', () => {
++  expect(facts(message([
++    [1, 'ACC'], [49, 'CLI'], [50, 'Desk'], [56, 'BRK'], [57, 'Sales'],
++    [1, 'B'], [49, 'C'], [50, 'D'], [56, 'E'], [57, 'F'],
++  ])).filterValues).toEqual({
++    account: 'ACC', senderCompId: 'CLI', senderSubId: 'Desk', targetCompId: 'BRK', targetSubId: 'Sales',
++  });
++  expect(facts(message([[50, ''], [50, 'Later']])).filterValues).toEqual({
++    account: null, senderCompId: null, senderSubId: '', targetCompId: null, targetSubId: null,
++  });
++});
++
++test('test_facts_new_order_projects_full_order_shape', () => {
++  expect(order([
++    [35, 'D'], [49, 'CLI'], [56, 'BRK'], [11, 'C1'], [1, 'ACC1'], [55, 'VOD.L'],
++    [54, '1'], [38, '100'], [44, '101.50'],
++  ])).toEqual({
++    kind: 'new', report: false, client: 'CLI', executor: 'BRK', clOrdId: 'C1', origClOrdId: null,
++    orderId: null, execId: null, execRefId: null, symbol: 'VOD.L', side: 'buy', orderQty: '100',
++    price: '101.50', lastQty: null, lastPx: null, cumQty: null, leavesQty: null, avgPx: null,
++    account: 'ACC1', shown: { side: 'Buy', type: null, status: null }, counts: true,
++  });
++});
++
++test('test_facts_order_side_and_banner_labels_use_decoded_values', () => {
++  for (const [code, side] of [['1', 'buy'], ['2', 'sell'], ['3', 'buy'], ['4', 'sell'], ['5', 'sell'], ['6', 'sell'], ['?', null]]) {
++    expect(order([[35, 'D'], [54, code]]).side).toBe(side);
++  }
++  expect(order([[35, 'D']])).toMatchObject({ side: null, shown: { side: null, type: null, status: null } });
++  expect(order([[35, 'D'], [54, '1'], [40, '2'], [39, '0'], [54, '2'], [40, '1'], [39, '2']]).shown)
++    .toEqual({ side: 'Buy', type: 'Limit', status: 'New' });
++  expect(order([[35, 'D'], [54, '?'], [40, '?'], [39, '?']]).shown)
++    .toEqual({ side: '?', type: '?', status: '?' });
++  expect(order([[35, 'D'], [54, '1'], [40, '2'], [39, '0']], 'FIX.4.1').shown)
++    .toEqual({ side: '1', type: '2', status: '0' });
++});
++
++test('test_facts_execution_report_reverses_parties_and_preserves_figures', () => {
++  expect(order([
++    [35, '8'], [49, 'BRK'], [56, 'CLI'], [11, 'C02'], [41, 'C01'], [37, 'O01'],
++    [17, 'E02'], [19, 'E01'], [38, '0100'], [44, '101.50'], [32, '10.00'],
++    [31, '101.5000'], [14, '020'], [151, '080'], [6, '101.250'],
++  ])).toMatchObject({
++    report: true, client: 'CLI', executor: 'BRK', clOrdId: 'C02', origClOrdId: 'C01', orderId: 'O01',
++    execId: 'E02', execRefId: 'E01', orderQty: '0100', price: '101.50', lastQty: '10.00',
++    lastPx: '101.5000', cumQty: '020', leavesQty: '080', avgPx: '101.250',
++  });
++});
++
++test('test_facts_order_requests_and_rejections_map_message_types', () => {
++  for (const [type, kind] of [['D', 'new'], ['F', 'cancelRequest'], ['G', 'replaceRequest'], ['9', 'cancelReject']]) {
++    const [sender, target] = type === '9' ? ['BRK', 'CLI'] : ['CLI', 'BRK'];
++    expect(order([[35, type], [11, 'C1'], [49, sender], [56, target]]))
++      .toMatchObject({ kind, report: false, client: 'CLI', executor: 'BRK' });
++  }
++  expect(order([[35, 'D']]).kind).toBe('new');
++});
++
++test('test_facts_fix44_execution_report_maps_exec_type', () => {
++  for (const [code, kind] of [
++    ['0', 'acknowledgement'], ['F', 'fill'], ['4', 'cancelled'], ['5', 'replaced'],
++    ['H', 'tradeCancel'], ['G', 'tradeCorrect'], ['I', 'status'], ['8', 'other'],
++  ]) {
++    expect(order([[35, '8'], [150, code], [20, '1']]).kind).toBe(kind);
++  }
++});
++
++test('test_facts_fix42_execution_report_prefers_exec_trans_type', () => {
++  for (const [transType, kind] of [['1', 'tradeCancel'], ['2', 'tradeCorrect'], ['3', 'status']]) {
++    expect(order([[35, '8'], [150, '2'], [20, transType]], 'FIX.4.2').kind).toBe(kind);
++  }
++  for (const [code, kind] of [
++    ['1', 'fill'], ['2', 'fill'], ['0', 'acknowledgement'], ['4', 'cancelled'], ['5', 'replaced'], ['8', 'other'],
++  ]) {
++    expect(order([[35, '8'], [150, code]], 'FIX.4.2').kind).toBe(kind);
++    expect(order([[35, '8'], [150, code], [20, '0']], 'FIX.4.2').kind).toBe(kind);
++  }
++});
++
++test('test_facts_order_id_none_sentinel_is_case_sensitive', () => {
++  expect(order([[35, 'D'], [37, 'NONE'], [37, 'O1']]).orderId).toBeNull();
++  expect(order([[35, 'D'], [37, 'None']]).orderId).toBe('None');
++});
++
++test('test_facts_order_requires_order_type_or_id_field', () => {
++  for (const type of ['A', '0', '3', 'F', 'G', '9']) expect(order([[35, type]])).toBeNull();
++  expect(order([[35, 'B'], [11, 'C1']])).toMatchObject({ kind: 'other', clOrdId: 'C1' });
++  expect(order([[35, 'B'], [37, 'NONE']])).toMatchObject({ kind: 'other', orderId: null });
++  expect(order([[35, 'B'], [41, '']])).toMatchObject({ kind: 'other', origClOrdId: '' });
++});
++
++test('test_facts_order_counts_when_repeat_link_is_absent', () => {
++  const original = message([[35, 'D']]);
++  expect(facts(original).order.counts).toBe(true);
++  expect(facts({ ...original, repeats: null }).order.counts).toBe(true);
++  expect(facts({ ...original, repeats: 1 }).order.counts).toBe(false);
++  expect(facts({ ...original, supported: 1 }).order.counts).toBe(false);
++});
++
++test('test_facts_fields_link_only_order_identifiers', () => {
++  const input = message([
++    [11, 'C1'], [11, ''], [41, 'NONE'], [41, ''], [37, 'NONE'], [37, 'None'], [37, ''], [55, 'C1'], [11, 'C2'],
++  ]);
++  const snapshot = structuredClone(input);
++  const [version, clOrdId, emptyClOrdId, origClOrdId, emptyOrigClOrdId, sentinel, orderId, emptyOrderId, symbol, secondClOrdId] = snapshot.fields;
++  const { fields } = facts(input);
++  expect(fields).toEqual([
++    version, { ...clOrdId, link: true }, emptyClOrdId, { ...origClOrdId, link: true }, emptyOrigClOrdId,
++    sentinel, { ...orderId, link: true }, emptyOrderId, symbol, { ...secondClOrdId, link: true },
++  ]);
++  expect(input).toEqual(snapshot);
++  expect(facts({ ...input, fields }).fields).toEqual(fields);
++});
+diff --git a/test/framing.test.js b/test/framing.test.js
+index 186ba38..3d555dc 100644
+--- a/test/framing.test.js
++++ b/test/framing.test.js
+@@ -464,7 +464,7 @@ test('test_analyse_single_byte_reference_preserves_text_and_contract', () => {
+   expect(checkMessage(candidate, latin1Reference)).toBeNull();
+ 
+   const result = analyse(latin1Reference);
+-  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'limit', 'messages', 'ok', 'pairs', 'sessions', 'timeline']);
++  expect(Object.keys(result).sort()).toEqual(['decoded', 'errors', 'filters', 'has', 'limit', 'messages', 'ok', 'pairs', 'reader', 'sessions', 'timeline']);
+   expect(result.ok).toBe(true);
+   expect(result.messages).toEqual(candidates);
+   expect(result.errors).toEqual([]);
+-- 
+2.43.0
+
+
+From b1b4366149b760fa4f4909e4723fb09c4c231ebe Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 19:05:45 +0100
+Subject: [PATCH 2/2] FXL-43: Exclude session-only messages from order facts
+
+---
+ src/facts.js       | 4 +++-
+ test/facts.test.js | 8 ++++++++
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/src/facts.js b/src/facts.js
+index aab0703..cbd72d8 100644
+--- a/src/facts.js
++++ b/src/facts.js
+@@ -40,7 +40,9 @@ export function facts(message) {
+ 
+   const type = value(35);
+   const report = type === '8';
+-  if (type !== 'D' && !report && !orderIdTags.some(tag => first.has(tag))) {
++  // Logon, Heartbeat and Reject never describe an order, even if they carry identifiers.
++  const sessionOnly = type === 'A' || type === '0' || type === '3';
++  if (sessionOnly || (type !== 'D' && !report && !orderIdTags.some(tag => first.has(tag)))) {
+     return { head, order: null, filterValues, fields };
+   }
+ 
+diff --git a/test/facts.test.js b/test/facts.test.js
+index 8d19101..ec3ba4c 100644
+--- a/test/facts.test.js
++++ b/test/facts.test.js
+@@ -106,6 +106,14 @@ test('test_facts_order_requires_order_type_or_id_field', () => {
+   expect(order([[35, 'B'], [41, '']])).toMatchObject({ kind: 'other', origClOrdId: '' });
+ });
+ 
++test('test_facts_session_messages_with_order_identifiers_have_no_order', () => {
++  expect([
++    order([[35, 'A'], [49, 'CLI'], [56, 'BRK'], [34, '1'], [11, 'C1']]),
++    order([[35, '0'], [49, 'CLI'], [56, 'BRK'], [34, '2'], [37, 'O1']]),
++    order([[35, '3'], [49, 'CLI'], [56, 'BRK'], [34, '3'], [41, 'C1']]),
++  ]).toEqual([null, null, null]);
++});
++
+ test('test_facts_order_counts_when_repeat_link_is_absent', () => {
+   const original = message([[35, 'D']]);
+   expect(facts(original).order.counts).toBe(true);
+-- 
+2.43.0
+

@@ -1,0 +1,10 @@
+{
+  "id": "D-20261202-10",
+  "action": "load_tickets",
+  "key": "FXL-63",
+  "tickets": [
+    "FXL-63"
+  ],
+  "commit": "8d4a0d897af62b064609caa5921b9349e28bde0d",
+  "reason": "FXL-62 landed (838 of 900 hidden tests pass, no regressions, no review findings; its change to the import check is narrow). FXL-63 is next in the approved phase 3 order (design sections 52 to 61, approved by Ubay 2026-12-02). Its ticket was amended at e6111d5 so that the import check may name core.js."
+}

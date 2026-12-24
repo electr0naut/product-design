@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-3",
+  "action": "refresh_copies",
+  "key": "FXL-58",
+  "commit": "13c6c1b5d1fff2574733f81c429e8c45367af608",
+  "reason": "Hidden tests for FXL-58 (design section 47, the checks, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'): acc-order-checks.test.js is new (17 tests); in acc-delimited the delimited reader has findings; in acc-findings-page one fixture figure is made consistent. Checked in a throwaway container: on the landed FXL-57 build (trusted main 194d053) 16 of 774 fail, with the reference change all 774 pass in 55 files. FXL-57 is finished and the queue is empty, so no card reads the copies while they change. The design file is unchanged."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "D-20261129-5",
+  "action": "load_tickets",
+  "key": "FXL-33",
+  "tickets": ["FXL-33", "FXL-34"],
+  "commit": "bd2c9a7e28f40a9b5023624447e5f1b19df30d6f",
+  "reason": "Two corrective tickets inside PRD v2.0 and design v2.0, approved by Ubay Gonzalez on 2026-11-28 ('v2.0 approved, start phase 2'; 'design E approved'). FXL-33 puts the char form right (design section 18); FXL-34 remembers a left-out correction of a cancelled fill (design sections 13 and 21). The copies are refreshed from this commit (D-20261129-4). Neither ticket has an expected hidden file in the deployed kit (89e8fda), so both are judged for regressions only and the two hidden files are checked by hand from the evidence. The board is idle: every loaded ticket is finished."
+}

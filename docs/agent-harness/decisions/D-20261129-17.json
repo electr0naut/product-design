@@ -1,0 +1,10 @@
+{
+  "id": "D-20261129-17",
+  "action": "retire_hidden",
+  "key": "FXL-43",
+  "tests": [
+    "test/acc-filters.test.js > FILTERS is the five filters, in order",
+    "test/acc-repeats.test.js > a repeat stays in its order's group, and a list without repeats keys is summed as before"
+  ],
+  "reason": "acceptance/README.md (v2.0, step 3b): both were replaced on purpose in c4acccb for theme F (design sections 33 to 41, approved by Ubay Gonzalez on 2026-11-29, 'approved fhe readers draft' and '1 agree'). Section 41 removes the export FILTERS; its test is replaced in the same file by 'the FIX reader offers the five filters, in order'. Section 35 makes the core read order facts only, so the half that handed tradeSummary bare messages is dropped; the test is replaced in the same file by 'a repeat stays in its order's group and is summed once'. Both replacements pass on b1b4366 (acc-filters 8 of 8, acc-repeats 16 of 16). The retirement should have been filed with D-20261129-15; it was missed"
+}

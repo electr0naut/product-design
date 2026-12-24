@@ -1,0 +1,8 @@
+{
+  "id": "D-20261203-2",
+  "action": "load_tickets",
+  "key": "FXL-66",
+  "tickets": ["FXL-66"],
+  "commit": "5417cacc602d9738dcab75760da1c8735f10e3cb",
+  "reason": "Follow-up to step 1 of phase 3 (design sections 56 and 57, approved by Ubay 2026-12-02). Measured in a real browser after FXL-65: later pages of a 500,000-message file take 1.9 to 2.1 s against AC-123's 2 s (reports/FXL-step1-browser-check.md), and FXL-65 ends the worker on Close file where section 57 keeps it until Cancel. The ticket keeps the whole-log parts of a view per result and keeps the worker as the design says; it changes no approved document."
+}

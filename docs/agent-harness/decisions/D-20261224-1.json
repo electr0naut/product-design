@@ -1,0 +1,7 @@
+{
+  "id": "D-20261224-1",
+  "action": "refresh_copies",
+  "key": "FXL-98",
+  "commit": "65c5ef763c3fd174b42df274b4086f0916e1a41e",
+  "reason": "For FXL-98 (rename src/analyse.js to src/interpret.js so uBlock Origin's default EasyPrivacy rule /analyse.js no longer stops the page). The hidden tests change only in the module path: 74 files import src/interpret.js, and acc-readers names the module interpret in its layer checks. Checked on a copy of e100ffa: with the rename all 1,400 hidden tests pass; without it the edited tests fail on the missing module, so these copies belong with FXL-98 only. Requested by Ubay Gonzalez on 2026-12-24 ('Update acceptance paths', 'Write decision files'). FXL-97 is not resumed."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "D-20261130-9",
+  "action": "load_tickets",
+  "key": "FXL-48",
+  "tickets": ["FXL-48"],
+  "commit": "1a1084a47d31a8b4942d2c0757d6cdb0872802ab",
+  "reason": "v2.0 step 4, late heartbeats and test requests (PRD AC-083, AC-084; design section 29 as reworded and approved by Ubay Gonzalez on 2026-11-30, 'approved'). FXL-48 is blocked by FXL-47, which is finished (625 of 625). The copies are refreshed from this commit by D-20261130-8. FXL-49 to FXL-51 follow in a later decision."
+}

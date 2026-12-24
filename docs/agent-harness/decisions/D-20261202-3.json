@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-3",
+  "action": "refresh_copies",
+  "key": "FXL-61",
+  "commit": "47c205ab749b0601c34b34607f33d6735f8dd26f",
+  "reason": "Hidden tests for FXL-61 (PRD v3.0 and technical design sections 52 to 61, both approved by Ubay Gonzalez on 2026-12-02, 'approved'): acc-pieces.test.js is new, 26 tests; no other file changed. Checked in a throwaway container: with the reference change all 823 tests pass in 58 files; on the landed FXL-60 build the new file cannot load and the other 797 pass. The queue is empty, so no card reads the copies while they change."
+}

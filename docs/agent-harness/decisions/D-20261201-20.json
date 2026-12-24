@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-20",
+  "action": "hold",
+  "repo": "recon-desk",
+  "key": "RCD-3",
+  "reason": "A pause between tickets so that a harness fix can be deployed while no card runs (RULES.md: the harness is never changed while a card that uses it is running). RCD-1 landed with every gate green but no mutation result; the fix is kit commit ccaf9fb (J-20261201-5, proof 949 passed, 3 skipped; reviewed, identical to the reviewer's change). RCD-2 is running and finishes first. The hold is released once Ubay Gonzalez has deployed that commit."
+}

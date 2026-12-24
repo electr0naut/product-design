@@ -1,0 +1,277 @@
+From 2d57722377cdbc72b81d33e34b88a6fd6793a613 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 02:33:47 +0100
+Subject: [PATCH] FXL-30 Report FIX lines missing their BeginString
+
+---
+ src/framing.js       |  67 ++++++++++++++++----
+ test/framing.test.js | 147 +++++++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 199 insertions(+), 15 deletions(-)
+
+diff --git a/src/framing.js b/src/framing.js
+index 32efa06..0398d30 100644
+--- a/src/framing.js
++++ b/src/framing.js
+@@ -74,21 +74,64 @@ function scanCandidate(text, start, limit) {
+   return { delim, pieces, end: position };
+ }
+ 
++// Return the length of a delimiter ending at offset, without crossing the line start.
++function delimiterLengthBefore(text, start, offset) {
++  if (offset <= start) return 0;
++  switch (text[offset - 1]) {
++    case SOH:
++    case "|": return 1;
++    case "A": return offset - 2 >= start && text.startsWith("^A", offset - 2) ? 2 : 0;
++    case ">": return offset - 5 >= start && text.startsWith("<SOH>", offset - 5) ? 5 : 0;
++    default: return 0;
++  }
++}
++
++function isHeadlessLine(text, start, end) {
++  let trimmedEnd = end;
++  while (trimmedEnd > start && (text[trimmedEnd - 1] === " " || text[trimmedEnd - 1] === "\t")) trimmedEnd--;
++  trimmedEnd -= delimiterLengthBefore(text, start, trimmedEnd);
++  const checksumStart = trimmedEnd - 6;
++  if (!delimiterLengthBefore(text, start, checksumStart) ||
++      !isChecksum(text.slice(checksumStart, trimmedEnd))) return false;
++
++  for (let i = start; i + 3 <= checksumStart; i++) {
++    if (text.startsWith("35=", i) && (i === start || delimiterLengthBefore(text, start, i))) return true;
++  }
++  return false;
++}
++
+ /** Return candidates in discovery order, with exclusive ends and original offsets. */
+ export function splitMessages(text) {
+   if (typeof text !== "string" || text.length === 0) return [];
+   const candidates = [];
+-  for (let start = findMessageStart(text, 0); start !== -1;) {
+-    const { pieces, end } = scanCandidate(text, start, text.length);
+-    const fields = [];
+-    for (const { field, equals, position } of pieces) {
+-      const tag = field.slice(0, equals);
+-      if (equals !== -1 && isTag(tag)) {
+-        fields.push({ tag: Number(tag), value: field.slice(equals + 1), position });
+-      }
+-    }
++  const addCandidate = (start, end, fields) => {
+     candidates.push({ number: candidates.length + 1, start, end, fields });
+-    start = findMessageStart(text, end);
++  };
++
++  // Cache the next normal start across lines without candidates.
++  let start = findMessageStart(text, 0);
++  for (let lineStart = 0; lineStart < text.length;) {
++    let lineEnd = lineStart;
++    while (lineEnd < text.length && !isLineEnd(text[lineEnd])) lineEnd++;
++
++    if (start !== -1 && start < lineEnd) {
++      do {
++        const { pieces, end } = scanCandidate(text, start, text.length);
++        const fields = [];
++        for (const { field, equals, position } of pieces) {
++          const tag = field.slice(0, equals);
++          if (equals !== -1 && isTag(tag)) {
++            fields.push({ tag: Number(tag), value: field.slice(equals + 1), position });
++          }
++        }
++        addCandidate(start, end, fields);
++        start = findMessageStart(text, end);
++      } while (start !== -1 && start < lineEnd);
++    } else if (isHeadlessLine(text, lineStart, lineEnd)) {
++      addCandidate(lineStart, lineEnd, []);
++    }
++
++    lineStart = lineEnd + (text[lineEnd] === "\r" && text[lineEnd + 1] === "\n" ? 2 : 1);
+   }
+   return candidates;
+ }
+@@ -116,12 +159,14 @@ function matchesSingleByteCounts(pieces, expectedLength, expectedChecksum) {
+ /** Return the first validation error (one-based position), or null. */
+ export function checkMessage(candidate, text) {
+   const { number, start, end } = candidate;
+-  const { delim, pieces } = scanCandidate(text, start, end);
+   function error(rule, offset, problem) {
+     const position = offset + 1;
+     return { number, position, rule, text: `Message ${number}: ${problem} at position ${position}` };
+   }
+ 
++  if (candidate.fields.length === 0) return error("no_begin_string", start, "no BeginString");
++  const { delim, pieces } = scanCandidate(text, start, end);
++
+   // The ordering is deliberate: a later missing '=' wins over an earlier bad tag.
+   for (const { equals, position } of pieces) {
+     if (equals === -1) return error("field_without_equals", position, "field without '='");
+diff --git a/test/framing.test.js b/test/framing.test.js
+index 595939a..883c841 100644
+--- a/test/framing.test.js
++++ b/test/framing.test.js
+@@ -1,6 +1,7 @@
+ import { analyse } from "../src/analyse.js";
+ import { describe, it, expect, test } from "vitest";
+ import { checkMessage, splitMessages } from "../src/framing.js";
++import { checkLimits } from "../src/limits.js";
+ import { tradeSummary } from "../src/summary.js";
+ import { buildMessage } from "./helpers/fix.js";
+ 
+@@ -84,10 +85,6 @@ describe("AC2: prefix before 8=FIX", () => {
+ 
+ describe("AC3: 8=FIX inside a field value", () => {
+   it("does not start a message when 8=FIX appears inside a field value", () => {
+-    // Case 1: "448=FIXCLIENT" — the "8" in "8=FIX" is preceded by a digit.
+-    const text1 = "448=FIXCLIENT|35=0|10=042|";
+-    expect(splitMessages(text1)).toHaveLength(0);
+-
+     // Case 2: outside a candidate, a non-digit prefix can precede a start.
+     const text2 = "35=0|58=resend 8=FIX.4.2|10=042|";
+     expect(splitMessages(text2).map(({ start }) => start)).toEqual([text2.indexOf("8=FIX")]);
+@@ -571,3 +568,145 @@ test('test_tradeSummary_single_byte_fill_counts_normally', () => {
+   expect(summary.rows[0]).toMatchObject({ symbol: 'ABC', buy: { fills: 1, filledQty: 10, notional: 125 } });
+   expect(summary).toEqual(tradeSummary(ascii.decoded));
+ });
++
++
++const headlessHeartbeat = '35=0|10=000|';
++const heartbeat = () => buildMessage([[8, 'FIX.4.4'], [35, '0'], [49, 'CLI'], [56, 'BRK'], [34, '2']], { delim: '|' });
++const headlessCandidate = line => ({ number: 1, start: 0, end: line.length, fields: [] });
++
++test('test_checkMessage_headless_candidate_reports_no_begin_string_first', () => {
++  expect(splitMessages.length).toBe(1);
++  expect(checkMessage.length).toBe(2);
++  const line = 'logger text|35=0|10=000|';
++  const candidates = splitMessages(line);
++  expect(candidates).toHaveLength(1);
++  expect(checkMessage(candidates[0], line)).toEqual({
++    number: 1, position: 1, rule: 'no_begin_string', text: 'Message 1: no BeginString at position 1',
++  });
++});
++
++test('test_analyse_logon_headless_heartbeat_lists_middle_as_malformed', () => {
++  const logon = buildMessage([
++    [8, 'FIX.4.4'], [35, 'A'], [49, 'CLI'], [56, 'BRK'], [34, '1'], [98, '0'], [108, '30'],
++  ], { delim: '|' });
++  const order = '35=D|49=CLI|56=BRK|34=2|11=C1|55=ACME|54=1|10=123|';
++  const result = analyse([logon, order, heartbeat()].join('\n'));
++  expect(result.ok).toBe(true);
++  expect(result.limit.messages).toBe(3);
++  for (const rows of [result.messages, result.decoded]) {
++    expect(rows.map(({ number }) => number)).toEqual([1, 3]);
++    expect(rows.map(({ fields }) => fields.find(({ tag }) => tag === 35)?.value)).toEqual(['A', '0']);
++  }
++  const position = logon.length + 2;
++  expect(result.errors).toEqual([{
++    number: 2, rule: 'no_begin_string', position, text: `Message 2: no BeginString at position ${position}`,
++  }]);
++});
++
++test('test_splitMessages_headless_line_returns_whole_original_span', () => {
++  const ignored = '🕒 ordinary log text';
++  const line = `📨 IN|${headlessHeartbeat} \t`;
++  for (const newline of ['\n', '\r\n', '\r']) {
++    for (const tail of [newline + 'no message here', '']) {
++      const text = ignored + newline + line + tail;
++      const start = ignored.length + newline.length;
++      const candidates = splitMessages(text);
++      expect(candidates).toEqual([{ number: 1, start, end: start + line.length, fields: [] }]);
++      expect(text.slice(candidates[0].start, candidates[0].end)).toBe(line);
++    }
++  }
++});
++
++test('test_splitMessages_damaged_begin_strings_return_headless_candidates', () => {
++  for (const line of ['8=FIY.4.4|9=5|35=0|10=123|', '9=FIX.4.4|9=5|35=0|10=123|']) {
++    expect(splitMessages(line)).toEqual([headlessCandidate(line)]);
++  }
++});
++
++test('test_splitMessages_delimiter_and_trailing_text_variants_return_headless_candidates', () => {
++  for (const delim of ['\x01', '|', '^A', '<SOH>']) {
++    for (const final of ['', delim]) {
++      for (const padding of ['', '  ', '\t\t', ' \t']) {
++        const line = `logger text${delim}35=0${delim}10=007${final}${padding}`;
++        expect(splitMessages(line), JSON.stringify(line)).toEqual([headlessCandidate(line)]);
++      }
++    }
++  }
++  const mixed = 'logger text^A35=0<SOH>10=123\x01\t';
++  expect(splitMessages(mixed)).toEqual([headlessCandidate(mixed)]);
++});
++
++test('test_splitMessages_msgtype_at_line_start_returns_headless_candidate', () => {
++  expect(splitMessages(headlessHeartbeat)).toEqual([headlessCandidate(headlessHeartbeat)]);
++});
++
++test('test_splitMessages_missing_field_boundaries_or_invalid_checksum_returns_no_candidates', () => {
++  for (const line of [
++    '49=CLI|10=000|', '135=0|10=000|', 'x35=0|10=000|', '35=010=000|',
++    ...['10=00|', '10=0000|', '10=abc|', '110=000|', '10=000|extra', '10=000extra', '10=000||', 'x10=000|']
++      .map(suffix => `35=0|${suffix}`),
++  ]) {
++    expect(splitMessages(line), line).toEqual([]);
++    // Rejection is local to the bad line; the qualifying line still frames.
++    const start = line.length + 1;
++    expect(splitMessages(`${line}\n${headlessHeartbeat}`)).toEqual([
++      { number: 1, start, end: start + headlessHeartbeat.length, fields: [] },
++    ]);
++  }
++});
++
++test('test_splitMessages_digit_prefixed_begin_string_returns_headless_candidate', () => {
++  for (const line of ['18=FIX.4.4|9=5|35=0|10=000|', '448=FIXCLIENT|35=0|10=042|']) {
++    expect(splitMessages(line)).toEqual([headlessCandidate(line)]);
++  }
++});
++
++test('test_splitMessages_real_message_with_headless_suffix_returns_only_real_candidate', () => {
++  const real = heartbeat();
++  const [candidate] = splitMessages(real);
++  const sameLine = real + headlessHeartbeat;
++  expect(splitMessages(sameLine)).toEqual([candidate]);
++  expect(checkMessage(candidate, sameLine)).toBeNull();
++
++  // The exact same suffix qualifies only when it is on its own line.
++  const start = real.length + 1;
++  expect(splitMessages(`${real}\n${headlessHeartbeat}`)).toEqual([
++    candidate, { number: 2, start, end: start + headlessHeartbeat.length, fields: [] },
++  ]);
++});
++
++test('test_splitMessages_interleaved_candidates_are_numbered_in_log_order', () => {
++  const real = heartbeat();
++  const prefix = `${headlessHeartbeat}\n`;
++  const middle = `${prefix}${real}${real}\nignored\n`;
++  const last = `${middle}${headlessHeartbeat}\n`;
++  const candidates = splitMessages(last + real);
++  expect(candidates.map(({ number, start, fields }) => [number, start, fields.length === 0])).toEqual([
++    [1, 0, true], [2, prefix.length, false], [3, prefix.length + real.length, false],
++    [4, middle.length, true], [5, last.length, false],
++  ]);
++});
++
++test('test_checkLimits_logs_with_headless_candidates_enforce_message_cap', () => {
++  const atLimit = heartbeat() + `\n${headlessHeartbeat}`.repeat(9_999);
++  const belowByteCap = 10_485_760;
++  const allowed = checkLimits(atLimit);
++  expect(allowed.bytes).toBeLessThan(belowByteCap);
++  expect(allowed).toMatchObject({ ok: true, messages: 10_000, warning: null });
++  const rejected = checkLimits(`${atLimit}\n${headlessHeartbeat}`);
++  expect(rejected.bytes).toBeLessThan(belowByteCap);
++  expect(rejected).toMatchObject({ ok: false, messages: 10_001 });
++  expect(rejected.warning).toContain('10001 message candidates');
++});
++
++test('test_splitMessages_ten_thousand_plain_lines_finish_under_one_second', () => {
++  const text = 'ordinary log line with no message\n'.repeat(10_000);
++  const start = performance.now();
++  const candidates = splitMessages(text);
++  const elapsed = performance.now() - start;
++  expect(candidates).toEqual([]);
++  expect(elapsed).toBeLessThan(1_000);
++  expect(splitMessages(text + headlessHeartbeat)).toEqual([
++    { number: 1, start: text.length, end: text.length + headlessHeartbeat.length, fields: [] },
++  ]);
++});
+-- 
+2.43.0
+

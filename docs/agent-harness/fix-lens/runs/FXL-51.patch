@@ -1,0 +1,348 @@
+From e5e5411229f1863667f1951e2d5e9ab36f532799 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 30 Nov 2026 19:57:44 +0100
+Subject: [PATCH] FXL-51 Show session annotations and timeline warnings
+
+---
+ src/render.js              |   8 ++-
+ styles.css                 |  10 ++-
+ test/page.test.js          |  18 +++++
+ test/render.test.js        | 132 ++++++++++++++++++++++++++++++++++++-
+ test/static-checks.test.js |   2 +-
+ test/styles.test.js        |  36 +++++++++-
+ 6 files changed, 200 insertions(+), 6 deletions(-)
+
+diff --git a/src/render.js b/src/render.js
+index 888e975..05370d2 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -152,13 +152,17 @@ function renderSessions(section, sessions, pairs, chosenId, handlers) {
+     const row = add(body, 'tr');
+     row.classList.toggle('selected', selected);
+     const cell = add(row, 'td');
+-    const pick = add(cell, 'button', 'session-pick', `${endpoint(a)} ↔ ${endpoint(b)}`);
++    const caption = `${endpoint(a)} ↔ ${endpoint(b)}`;
++    const pick = add(cell, 'button', 'session-pick', caption);
+     pick.type = 'button';
+     pick.addEventListener('click', () => handlers?.setFilter?.('session', selected ? null : id));
+     add(cell, 'span', 'session-version', beginString);
++    if (session.cleanEnd === true) add(cell, 'span', 'session-end', 'clean');
+     const values = [`${count.ab} → · ${count.ba} ←`, sessionTime(first), sessionTime(last),
+       gaps, tooLow, resends, rejects, restarts, late];
+     for (const value of values) add(row, 'td', null, value);
++    const note = session.heartbeat?.note;
++    if (note != null) add(panel, 'p', 'note session-note', `${caption}: ${note}`);
+   }
+   for (const { key, basis, rule, compIds, text } of pairs) {
+     if (basis === 'single') continue;
+@@ -238,6 +242,8 @@ function addTimelineId(row, label, id, orderId, number, handlers) {
+ function eventClass(event) {
+   if (event.name === 'SequenceGap' || event.name === 'SequenceTooLow') return 'event gap';
+   if (['SessionReject', 'BusinessReject', 'CancelReject'].includes(event.name)) return 'event reject';
++  if (event.name === 'HeartbeatLate' || event.name === 'RestartWithoutLogout'
++      || (event.name === 'TestRequest' && event.detail === 'not answered in this log')) return 'event warn';
+   return event.kind === 'order' ? 'event order' : 'event session';
+ }
+ 
+diff --git a/styles.css b/styles.css
+index e15dacf..16a9581 100644
+--- a/styles.css
++++ b/styles.css
+@@ -154,7 +154,7 @@ span.reader, .stat, .findings-stat { font-weight: 600; }
+ .badge { padding: .125rem .45rem; border-radius: .25rem; font-weight: 650; }
+ .session .badge { background: var(--session-bg); color: var(--ink); }
+ .order .badge { background: var(--order-bg); color: var(--order); }
+-.gap .badge, .warning { background: var(--warn-bg); color: var(--warn); }
++.gap .badge, .warn .badge, .warning { background: var(--warn-bg); color: var(--warn); }
+ .reject .badge, .error-text, #not-started { background: var(--bad-bg); color: var(--bad); }
+ .detail { font-weight: 600; }
+ 
+@@ -309,6 +309,14 @@ span.reader, .stat, .findings-stat { font-weight: 600; }
+   display: block;
+   color: var(--muted);
+ }
++.session-end {
++  display: inline-block;
++  padding: .125rem .45rem;
++  border-radius: .25rem;
++  background: var(--soft);
++  color: var(--ok);
++}
++.session-note { color: var(--muted); overflow-wrap: anywhere; }
+ .pair-rule {
+   display: flex;
+   flex-wrap: wrap;
+diff --git a/test/page.test.js b/test/page.test.js
+index 6210f23..b41b394 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -112,6 +112,24 @@ function decodeFrames(frames) {
+   press('#decode-button');
+ }
+ 
++test('test_page_forty_second_silence_shows_late_warning_without_clean_end', async () => {
++  await start();
++  const frame = (type, sequence, clock, ...fields) => buildMessage([
++    [8, 'FIX.4.4'], [35, type], [49, 'A'], [56, 'B'], [34, sequence], [52, `20261126-10:00:${clock}.000`],
++    ...fields,
++  ]);
++  decodeFrames([frame('A', 1, '01', [108, 30]), frame('0', 2, '41')]);
++  const late = [...document.querySelectorAll('#timeline li.event .badge')]
++    .filter(badge => badge.textContent === 'HeartbeatLate');
++  expect(late).toHaveLength(1);
++  expect([...late[0].closest('li').classList]).toEqual(['event', 'warn']);
++  const table = get('#summary .session-table');
++  const lateColumn = [...table.querySelectorAll('th')].findIndex(th => th.textContent === 'Late');
++  expect(lateColumn).toBeGreaterThanOrEqual(0);
++  expect([...table.tBodies[0].rows].map(row => row.cells[lateColumn].textContent)).toEqual(['1']);
++  expect(get('#summary .sessions span.session-end')).toBeNull();
++});
++
+ const makeFrames = fields => Array.from({ length: 450 }, (_, i) =>
+   buildMessage([[8, 'FIX.4.4'], ...fields(i)]));
+ const heartbeats = marker => makeFrames(i => [[35, '0'], [34, i + 1], [58, marker]]);
+diff --git a/test/render.test.js b/test/render.test.js
+index 03166c0..837dece 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -80,6 +80,48 @@ test('test_render_sequence_gap_timeline_detail_text', () => {
+   expectRow(rows()[2], ['#2', '10:00:01.000', 'Heartbeat', 'A → B', 'seq 3', '']);
+ });
+ 
++function renderSuppliedEvents(entries) {
++  const result = analyse(entries.map((_, index) => fix('0', [34, index + 1])).join('\n'));
++  const template = result.timeline[0];
++  render({ ...result, timeline: entries.map((entry, index) => ({
++    ...template, number: index + 1, ...entry,
++  })) });
++}
++
++test('test_render_heartbeat_and_restart_warnings_preserve_other_event_classes', () => {
++  const events = [
++    { name: 'HeartbeatLate', kind: 'session', detail: 'heartbeat late', style: 'warn' },
++    { name: 'RestartWithoutLogout', kind: 'session', detail: 'restart without Logout', style: 'warn' },
++    ...['SequenceGap', 'SequenceTooLow'].map(name => ({ name, kind: 'session', style: 'gap' })),
++    ...['SessionReject', 'BusinessReject'].map(name => ({ name, kind: 'session', style: 'reject' })),
++    { name: 'CancelReject', kind: 'order', style: 'reject' },
++    { name: 'Heartbeat', kind: 'session', detail: 'not answered in this log', style: 'session' },
++    ...['Logon', 'Logout', 'ResendRequest', 'Resent', 'GapFill', 'Reset']
++      .map(name => ({ name, kind: 'session', style: 'session' })),
++    ...['NewOrder', 'Acknowledgement', 'Fill'].map(name => ({ name, kind: 'order', style: 'order' })),
++  ];
++  renderSuppliedEvents(events.map(({ style, ...event }) => event));
++  const rendered = new Map(rows().map(row => [row.querySelector('.badge').textContent, row]));
++  expect(rows()).toHaveLength(events.length);
++  for (const { name, style, detail } of events) {
++    const row = rendered.get(name);
++    expect(row, name).toBeDefined();
++    expect([...row.classList], name).toEqual(['event', style]);
++    if (detail != null) expect(row.querySelector('.detail').textContent).toBe(detail);
++  }
++});
++
++test('test_render_test_request_warns_only_for_exact_unanswered_detail', () => {
++  const details = ['not answered in this log', 'answered by #5', 'no TestReqID (112)', null,
++    'not answered in this log.'];
++  renderSuppliedEvents(details.map(detail => ({ name: 'TestRequest', kind: 'session', detail })));
++  expect(texts(all('#timeline .badge'))).toEqual(details.map(() => 'TestRequest'));
++  expect(texts(all('#timeline .detail'))).toEqual(details.map(detail => detail ?? ''));
++  expect(rows().map(row => [...row.classList])).toEqual([
++    ['event', 'warn'], ...details.slice(1).map(() => ['event', 'session']),
++  ]);
++});
++
+ test('test_render_timeline_event_classes_match_named_badges', () => {
+   show(fix('0', [34, 1]), fix('3', [34, 3]), fix('j', [34, 4]), order('9', 'ONE', [34, 5]), order('D', 'TWO', [34, 6]));
+   expect(rows().map(row => [row.querySelector('.badge').textContent, [...row.classList].filter(name => name !== 'event')])).toEqual([
+@@ -1627,6 +1669,72 @@ test('test_render_selected_multipage_order_keeps_whole_log_sessions_last', () =>
+   expect(cardNumbers()).toEqual(numbers.A.slice(200));
+ });
+ 
++const sessionNotes = () => all('#summary div.sessions > p.note.session-note');
++const sessionEnds = () => sessionRows().map(row => texts(row.querySelectorAll('span.session-end')));
++
++test('test_render_clean_session_marks_third_child_only', () => {
++  const result = analyse([partyFrame('A', 'CLI', 'BRK'), partyFrame('A', 'ALP', 'BRK')].join('\n'));
++  result.sessions[0].cleanEnd = true;
++  result.sessions[1].cleanEnd = false;
++  for (const session of result.sessions) session.heartbeat = null;
++  render(result);
++  expect(sessionRows().map(row => childrenNames(row.cells[0]))).toEqual([
++    ['button.session-pick', 'span.session-version', 'span.session-end'],
++    ['button.session-pick', 'span.session-version'],
++  ]);
++  expect(sessionEnds()).toEqual([['clean'], []]);
++  expect(sessionPanel().querySelectorAll('p')).toHaveLength(0);
++});
++
++test('test_render_session_heartbeat_note_uses_button_caption', () => {
++  const note = '<img src=x onerror=alert(1)>';
++  const result = analyse(['D1', 'D2', 'D3', 'D4'].map(desk =>
++    partyFrame('A', 'CLI', 'BRK', [50, desk], [142, 'LON'], [34, 1])).join('\n'));
++  const heartbeats = [{ note }, { note: '' }, { note: null }, null];
++  result.sessions.forEach((session, index) => { session.heartbeat = heartbeats[index]; });
++  render(result);
++  const captions = texts(sessionButtons());
++  expect(captions).toEqual(['CLI/D1@LON ↔ BRK', 'CLI/D2@LON ↔ BRK',
++    'CLI/D3@LON ↔ BRK', 'CLI/D4@LON ↔ BRK']);
++  expect(texts(sessionNotes())).toEqual([`${captions[0]}: ${note}`, `${captions[1]}: `]);
++  expect(sessionPanel().querySelector('img')).toBeNull();
++});
++
++test('test_render_two_session_notes_precede_pair_rule_in_session_order', () => {
++  const result = analyse(['D2', 'D3'].map(desk =>
++    partyFrame('A', 'CLI', 'BRK', [50, desk], [34, 1])).join('\n'));
++  result.sessions[0].heartbeat = { note: 'First note' };
++  result.sessions[1].heartbeat = { note: 'Second note' };
++  render(result);
++  expect(childrenNames(sessionPanel())).toEqual([
++    'table.session-table', 'p.note session-note', 'p.note session-note', 'p.pair-rule',
++  ]);
++  expect(texts(sessionNotes())).toEqual(['CLI/D2 ↔ BRK: First note', 'CLI/D3 ↔ BRK: Second note']);
++});
++
++test('test_render_session_annotations_stay_whole_across_view_changes', () => {
++  const result = analyse([
++    partyFrame('A', 'CLI', 'BRK', [34, 1]),
++    ...Array.from({ length: 200 }, (_, index) => partyFrame('0', 'ALP', 'BRK', [34, index + 1])),
++  ].join('\n'));
++  result.sessions[0].heartbeat = { note: 'CLI note' };
++  result.sessions[0].cleanEnd = true;
++  result.sessions[1].heartbeat = { note: 'ALP note' };
++  result.sessions[1].cleanEnd = false;
++  for (const [view, numbers] of [
++    [{}, messageNumbers(1, 200)],
++    [{ filters: { senderCompId: 'ALP' } }, messageNumbers(2, 201)],
++    [{ filters: { session: result.sessions[0].id } }, ['#1']],
++    [{ page: 2 }, ['#201']],
++  ]) {
++    render(result, view);
++    expect(cardNumbers()).toEqual(numbers);
++    expect(texts(sessionButtons())).toEqual(['CLI ↔ BRK', 'ALP ↔ BRK']);
++    expect(texts(sessionNotes())).toEqual(['CLI ↔ BRK: CLI note', 'ALP ↔ BRK: ALP note']);
++    expect(sessionEnds()).toEqual([['clean'], []]);
++  }
++});
++
+ test('test_render_session_identifiers_with_markup_remain_literal_text', () => {
+   const text = [
+     partyFrame('A', '<b>CLI</b>', 'BRK', [50, 'selected'], [142, '<i>LON</i>'], [34, 1], [52, atTime('01.000')]),
+@@ -1647,7 +1755,7 @@ test('test_render_session_identifiers_with_markup_remain_literal_text', () => {
+   expect(select('#summary div.sessions [data-marker]')).toBeNull();
+   expect(sessionRows().map(row => row.className)).toEqual(['', '']);
+   const allowedClasses = ['sessions', 'session-table', 'session-pick', 'session-version',
+-    'selected', 'pair-rule', 'pair-text', 'pair-switch'];
++    'selected', 'pair-rule', 'pair-text', 'pair-switch', 'note', 'session-note', 'session-end'];
+   for (const node of all('#summary div.sessions *')) {
+     for (const name of node.getAttributeNames()) expect(['class', 'type']).toContain(name);
+     for (const name of node.classList) expect(allowedClasses).toContain(name);
+@@ -1656,6 +1764,28 @@ test('test_render_session_identifiers_with_markup_remain_literal_text', () => {
+ 
+   render(result, { filters: { session: 2 } });
+   expect(sessionRows().map(row => row.className)).toEqual(['', 'selected']);
++
++  const markup = '<img src=x onerror=alert(1)>';
++  const decorated = analyse([
++    partyFrame('A', markup, 'BRK', [34, 1]),
++    partyFrame('A', 'SUB', 'BRK', [50, markup], [34, 1]),
++    partyFrame('A', 'SUB', 'BRK', [142, markup], [34, 1]),
++    partyFrame('A', 'NOTE', 'BRK', [34, 1]),
++  ].join('\n'));
++  for (const session of decorated.sessions) session.heartbeat = null;
++  decorated.sessions[3].heartbeat = { note: markup };
++  decorated.sessions[3].cleanEnd = true;
++  render(decorated);
++  expect(texts(sessionButtons())).toEqual([
++    `${markup} ↔ BRK`, `SUB/${markup} ↔ BRK`, `SUB@${markup} ↔ BRK`, 'NOTE ↔ BRK',
++  ]);
++  expect(texts(sessionNotes())).toEqual([`NOTE ↔ BRK: ${markup}`]);
++  expect(sessionEnds()).toEqual([[], [], [], ['clean']]);
++  expect(sessionPanel().querySelector('img')).toBeNull();
++  for (const node of sessionPanel().querySelectorAll('*')) {
++    for (const name of node.getAttributeNames()) expect(['class', 'type']).toContain(name);
++    for (const name of node.classList) expect(allowedClasses).toContain(name);
++  }
+ });
+ 
+ function exportRow(number, overrides = {}) {
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index ef9925a..4b6bced 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -99,7 +99,7 @@ test('test_static_checks_render_uses_only_safe_element_writes', () => {
+   expect(fixedClassCalls.length).toBe(calls.length - 1); // Exclude the helper declaration.
+   const classifier = source.match(/function eventClass\(event\) \{([\s\S]*?)\n\}/)[1];
+   expect([...classifier.matchAll(/return (.*);/g)].map(match => match[1])).toEqual([
+-    "'event gap'", "'event reject'", "event.kind === 'order' ? 'event order' : 'event session'",
++    "'event gap'", "'event reject'", "'event warn'", "event.kind === 'order' ? 'event order' : 'event session'",
+   ]);
+ });
+ 
+diff --git a/test/styles.test.js b/test/styles.test.js
+index 9fcfbc4..8a83f15 100644
+--- a/test/styles.test.js
++++ b/test/styles.test.js
+@@ -21,19 +21,24 @@ function parseRules(source) {
+   const text = source.replace(/\/\*[\s\S]*?\*\//g, '');
+   const rules = [];
+   let prelude = '';
++  let depth = 0;
+   for (let index = 0; index < text.length; index += 1) {
+     const char = text[index];
+     if (char === '{') {
+       const selectorText = prelude.trim();
+       prelude = '';
+-      if (selectorText.startsWith('@')) continue;
++      if (selectorText.startsWith('@')) {
++        depth += 1;
++        continue;
++      }
+       const close = text.indexOf('}', index);
+       expect(close, selectorText).toBeGreaterThan(index);
+-      rules.push({ selectorText, declarations: declarations(text.slice(index + 1, close)) });
++      rules.push({ selectorText, depth, declarations: declarations(text.slice(index + 1, close)) });
+       index = close;
+       continue;
+     }
+     if (char === '}') {
++      depth -= 1;
+       prelude = '';
+       continue;
+     }
+@@ -165,6 +170,33 @@ test('test_styles_entry_numbers_use_existing_theme_colours', () => {
+ });
+ 
+ 
++test('test_styles_warning_badge_and_session_annotations_reuse_theme_colours', () => {
++  const badges = rulesFor('.warn .badge');
++  expect(badges.some(rule => rule.depth === 0
++    && (rule.declarations.get('background') ?? rule.declarations.get('background-color')) === 'var(--warn-bg)'
++    && rule.declarations.get('color') === 'var(--warn)')).toBe(true);
++  for (const [theme, ink, background] of [
++    [':root', '#704600', '#fff0ca'],
++    [':root:not(.theme-light)', '#ffdb87', '#422f15'],
++    [':root.theme-dark', '#ffdb87', '#422f15'],
++  ]) {
++    expect(styleFor(theme).get('--warn')).toBe(ink);
++    expect(styleFor(theme).get('--warn-bg')).toBe(background);
++  }
++  const tokens = styleFor(':root');
++  for (const selector of ['.session-end', '.session-note']) {
++    const style = styleFor(selector);
++    const colorToken = /^var\((--[\w-]+)\)$/.exec(style.get('color'))?.[1];
++    expect(tokens.has(colorToken), selector).toBe(true);
++  }
++  for (const rule of [...badges, ...rulesFor('.session-end'), ...rulesFor('.session-note')]) {
++    for (const [property, value] of rule.declarations) {
++      expect(property).not.toMatch(/^--/);
++      expect(value).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(/i);
++    }
++  }
++});
++
+ test('test_styles_sessions_table_and_chosen_row_use_theme_tokens', () => {
+   const table = styleFor('.session-table');
+   expect(table.get('border-collapse')).toBe('collapse');
+-- 
+2.43.0
+

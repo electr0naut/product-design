@@ -1,0 +1,8 @@
+{
+  "id": "D-20261130-20",
+  "action": "approve_test_edit",
+  "key": "FXL-55",
+  "head": "7574ce5809311ccc557cc8776fe8c1ea808fc535",
+  "files": ["test/orders.test.js"],
+  "reason": "FXL-55-block-t_7cdcbcd2-1: the fix pass changed one line, the expected 'sessions' of a test this ticket's own first pass added (test_order_groups_drop_copy_orderid_join_preserves_session_appearance_order), from [2, 1] to [1, 2]. That follows the review's proven finding F1 and the ticket's AC3 ('the one that appears first in the log first'). In the whole ticket's diff of this file no base test is removed; the only removed lines are expected groups that gain the 'sessions' key, which the ticket names, and one import line that gains 'reanalyse'; five tests are new. Gates passed at this head, mutation 30 killed, 0 survived."
+}

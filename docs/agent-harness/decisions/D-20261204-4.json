@@ -1,0 +1,6 @@
+{
+  "id": "D-20261204-4",
+  "action": "release",
+  "key": "FXL-67",
+  "reason": "The hold after FXL-67 is for one hidden test the runner saw fail (see D-20261204-3). On the landed code it passes alone and in a full run in a throwaway container, so it is not a regression of the product; it was given a longer time limit and the copies refreshed by D-20261204-3. FXL-67's own hidden file passes (15 of 15). FXL-68 and FXL-69 stay loaded and go next in order."
+}

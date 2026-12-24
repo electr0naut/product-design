@@ -1,0 +1,7 @@
+{
+  "id": "D-20261129-13",
+  "action": "refresh_copies",
+  "key": "FXL-41",
+  "commit": "8ad1e6e475309f0c18dfb888d7b03d0a87967f0c",
+  "reason": "v2.0 step 3, second part: FXL-41 and FXL-42 (design sections 28 and 30, approved by Ubay Gonzalez on 2026-11-29, 'approved'). The design copy changes in one place: section 28 reads 'to the latest' as the highest number sent before the request, corrected on Ubay's instruction of 2026-11-29 ('the pending questions, research the answer to the best of your ability'); section 32's row follows it. The hidden test files do not change. The board is idle: every loaded ticket is finished (STATE.md: finished FXL-40)."
+}

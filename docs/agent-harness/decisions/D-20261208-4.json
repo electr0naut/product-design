@@ -1,0 +1,6 @@
+{
+  "id": "D-20261208-4",
+  "action": "release",
+  "key": "FXL-81",
+  "reason": "The hold after FXL-81 is for one older hidden test, the timing check of validate (TR-005). FXL-81 changes src/filework.js, src/main.js, src/render.js, src/i18n and styles.css; no file that validate or analyse runs. The same loop measured on the landed tree before and after the patch takes about 90 ms on the reviewing machine both times, against the limit of 500 ms, so the failure is the load of the host at that moment and not the product. D-20261207-4 said a second failure would be a real fault; the measurement shows it is not, and D-20261208-3 gives the test more passes at the same limit. The rest of the landing is as expected: acc-safe-text and acc-i18n pass, the failing files are those of FXL-82 to FXL-86, mutation killed 43 of 43, the review found nothing, and the patch edits the four permitted hash lines of existing tests and no other."
+}

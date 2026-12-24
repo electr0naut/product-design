@@ -1,0 +1,7 @@
+{
+  "id": "D-20261208-10",
+  "action": "refresh_copies",
+  "key": "FXL-83",
+  "commit": "4b45b4ec265aae7006674272154ae7b0eb35676f",
+  "reason": "After FXL-83, which landed with no regression: acc-filepage, acc-filework and acc-pieces are replaced by the copies FXL-84 needs, run with the whole hidden suite on the reference build (84 files, 1,184 tests, none failed). Kit 043a7b31052d was deployed by Ubay Gonzalez on 2026-12-08 before this: a test whose worker died counts as an error, and the FIX Lens hidden run has 8g and two files at a time. No FIX Lens card runs: the queue is empty."
+}

@@ -398,6 +398,84 @@ class CheckTests(unittest.TestCase):
         self.assertIn("US-002: no Given/When/Then acceptance criteria.", warnings)
         self.assertIn("US-002: no tasks.", warnings)
 
+    def with_frontmatter(self, name: str, old: str, new: str) -> None:
+        path = self.dir / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def write_stories(self, must: int, should: int) -> None:
+        for number in range(1, must + should + 1):
+            priority = "Must" if number <= must else "Should"
+            sid = f"US-{number:03d}"
+            self.write(f"{sid}.md", story_text(sid, "S", "E01", "BR-001", priority=priority))
+
+    def test_check_backlog_use_before_create_is_error(self):
+        self.write_clean_backlog()
+        self.with_frontmatter(
+            "US-002-verify.md", "components: [auth-service]", "components: [Users-Table]"
+        )
+        self.with_frontmatter(
+            "US-003-pay.md", "status: Draft", "creates: [users-table]\nstatus: Draft"
+        )
+        self.assertIn(
+            "US-002: uses Users-Table, which US-003 creates, but does not depend on it.",
+            self.check().errors,
+        )
+
+    def test_check_backlog_indirect_dependency_on_creator_passes(self):
+        self.write_clean_backlog()
+        self.with_frontmatter(
+            "US-001-sign-up.md", "status: Draft", "creates: [users-table]\nstatus: Draft"
+        )
+        self.with_frontmatter("US-003-pay.md", "depends_on: [US-001]", "depends_on: [US-002]")
+        self.with_frontmatter(
+            "US-003-pay.md", "components: [auth-service]", "components: [users-table]"
+        )
+        self.assertEqual(self.check().errors, [])
+
+    def test_check_backlog_creator_using_own_component_passes(self):
+        self.write_clean_backlog()
+        self.with_frontmatter(
+            "US-001-sign-up.md",
+            "components: [auth-service]",
+            "components: [auth-service]\ncreates: [auth-service]",
+        )
+        self.assertEqual(self.check().errors, [])
+
+    def test_check_backlog_two_creators_is_error(self):
+        self.write_clean_backlog()
+        for name in ("US-001-sign-up.md", "US-003-pay.md"):
+            self.with_frontmatter(name, "status: Draft", "creates: [users-table]\nstatus: Draft")
+        self.assertIn(
+            "users-table: created by more than one story (US-001, US-003).", self.check().errors
+        )
+
+    def test_check_backlog_must_share_above_limit_warns(self):
+        self.write_stories(must=7, should=3)
+        self.assertIn(
+            "7 of 10 stories are Must (70%); above 60% the priority no longer says "
+            "what to cut. Lower priorities in the PRD story map.",
+            self.check().warnings,
+        )
+
+    def test_check_backlog_must_share_at_limit_is_silent(self):
+        self.write_stories(must=6, should=4)
+        self.assertFalse(any("stories are Must" in w for w in self.check().warnings))
+
+    def test_check_backlog_must_share_small_backlog_is_silent(self):
+        self.write_stories(must=9, should=0)
+        self.assertFalse(any("stories are Must" in w for w in self.check().warnings))
+
+    def test_check_backlog_empty_components_warns(self):
+        self.write_clean_backlog()
+        self.with_frontmatter("US-002-verify.md", "components: [auth-service]", "components: []")
+        self.assertIn(
+            "US-002: names no component of the technical design; if it is not software "
+            "work, take it out of the story map.",
+            self.check().warnings,
+        )
+
 
 class ScriptTests(unittest.TestCase):
     def setUp(self):
@@ -490,6 +568,34 @@ class ScriptTests(unittest.TestCase):
         )
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertNotIn("Reviewed by PM.", edited.read_text(encoding="utf-8"))
+
+    def test_validate_backlog_use_before_create_exits_1_without_lock(self):
+        self.backlog.mkdir()
+        stories = {
+            "US-001": story_text("US-001", "Sign up", "E01", "BR-001"),
+            "US-002": story_text("US-002", "Verify", "E01", "BR-001", "US-001", "Should"),
+            "US-003": story_text("US-003", "Pay", "E02", "BR-002, NFR-001", "US-001"),
+        }
+        stories["US-003"] = stories["US-003"].replace(
+            "status: Draft", "creates: [auth-service]\nstatus: Draft"
+        )
+        for sid, text in stories.items():
+            (self.backlog / f"{sid}.md").write_text(text, encoding="utf-8")
+        result = run_script(
+            "validate_backlog.py",
+            "--brd",
+            str(self.dir / "brd.md"),
+            "--prd",
+            str(self.dir / "prd.md"),
+            "--backlog",
+            str(self.backlog),
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "US-001: uses auth-service, which US-003 creates, but does not depend on it.",
+            result.stdout,
+        )
+        self.assertFalse((self.backlog / "backlog.lock.json").exists())
 
     def test_prompt_only_and_response_import(self):
         result = run_script("generate_stories.py", *self.stories_args("--prompt-only"))

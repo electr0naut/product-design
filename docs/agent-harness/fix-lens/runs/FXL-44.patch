@@ -1,0 +1,418 @@
+From 0830ea0097ed97e1f225c0a0145a1b2a658084f4 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 19:33:08 +0100
+Subject: [PATCH] Read order groups and trading totals from order facts
+
+---
+ src/orders.js        |  28 +++--------
+ src/summary.js       |  81 ++++++++++++++------------------
+ test/orders.test.js  |  47 ++++++++++++++++++-
+ test/summary.test.js | 107 +++++++++++++++++++++++++++++++++++++++++--
+ 4 files changed, 191 insertions(+), 72 deletions(-)
+
+diff --git a/src/orders.js b/src/orders.js
+index b839d17..cf69f38 100644
+--- a/src/orders.js
++++ b/src/orders.js
+@@ -12,34 +12,20 @@ function union(left, right) {
+   a.size += b.size;
+ }
+ 
+-function firstValue(fields, tag) {
+-  return fields.find(field => field.tag === tag)?.value ?? '';
+-}
+-
+-/** Group decoded FIX messages by their connected, party-scoped order identifiers. */
++/** Group records by their connected, party-scoped order identifiers. */
+ export function orderGroups(decoded) {
+   const clientNodes = new Map();
+   const orderNodes = new Map();
+   const messages = [];
+ 
+-  for (const { number, fields } of decoded) {
+-    const type = firstValue(fields, 35);
+-    const sender = firstValue(fields, 49);
+-    const target = firstValue(fields, 56);
+-    const isReply = type === '8' || type === '9';
+-    const client = isReply ? target : sender;
+-    const executor = isReply ? sender : target;
+-    const seenTags = new Set();
++  for (const { number, order } of decoded) {
++    if (order == null) continue;
++    const { clOrdId, origClOrdId, orderId, client, executor } = order;
+     const nodes = [];
+-    for (const { tag, value } of fields) {
+-      if ((tag !== 11 && tag !== 41 && tag !== 37) || seenTags.has(tag)) continue;
+-      // Even an unusable first value prevents a later occurrence from counting.
+-      seenTags.add(tag);
+-      const isOrderId = tag === 37;
+-      if (value === '' || (isOrderId && value === 'NONE')) continue;
+-
++    for (const [value, isOrderId] of [[clOrdId, false], [origClOrdId, false], [orderId, true]]) {
++      if (value == null || value === '') continue;
+       const namespace = isOrderId ? orderNodes : clientNodes;
+-      const party = isOrderId ? executor : client;
++      const party = (isOrderId ? executor : client) ?? '';
+       let partyNodes = namespace.get(party);
+       if (!partyNodes) {
+         partyNodes = new Map();
+diff --git a/src/summary.js b/src/summary.js
+index d69a014..75f4a1d 100644
+--- a/src/summary.js
++++ b/src/summary.js
+@@ -1,8 +1,7 @@
+-import { executionKind } from './execution.js';
+-import { isDecimal } from './validate.js';
++const decimal = /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
+ 
+-function tag(message, number) {
+-  return message.fields.find(field => field.tag === number)?.value;
++function isDecimal(value) {
++  return typeof value === 'string' && decimal.test(value);
+ }
+ 
+ function finiteNumber(value) {
+@@ -12,48 +11,40 @@ function finiteNumber(value) {
+ }
+ 
+ function isNonDecimal(value) {
+-  return value !== undefined && value !== '' && !isDecimal(value);
++  return value != null && value !== '' && !isDecimal(value);
+ }
+ 
+-function hasNonDecimalFillFields(message) {
+-  return isNonDecimal(tag(message, 32)) || isNonDecimal(tag(message, 31));
++function hasNonDecimalFigures({ lastQty, lastPx }) {
++  return isNonDecimal(lastQty) || isNonDecimal(lastPx);
+ }
+ 
+ /** Count visible fill and correction reports excluded for non-decimal syntax, including resends. */
+ export function leftOutFills(decoded, shown) {
+   let count = 0;
+-  for (const message of decoded) {
+-    if (!message.supported || (shown !== undefined && !shown.has(message.number)) || tag(message, 35) !== '8') continue;
+-    const kind = executionKind(message);
+-    if ((kind === 'Fill' || kind === 'TradeCorrect') && hasNonDecimalFillFields(message)) count += 1;
++  for (const { number, supported, order } of decoded) {
++    if (supported === false || (shown !== undefined && !shown.has(number))) continue;
++    if ((order?.kind === 'fill' || order?.kind === 'tradeCorrect') && hasNonDecimalFigures(order)) count += 1;
+   }
+   return count;
+ }
+ 
+-function tradeSide(side) {
+-  if (side === '1' || side === '3') return 'buy';
+-  if (side === '2' || side === '4' || side === '5' || side === '6') return 'sell';
+-  return null;
+-}
+-
+ function replayExecutions(decoded) {
+   const executions = [];
+   const unmatchedNumbers = [];
+-  const senders = new Map();
++  const executors = new Map();
+ 
+   // Index all fills before replaying adjustments in log order.
+   for (const fillPass of [true, false]) {
+-    for (const message of decoded) {
+-      if (typeof message.repeats === 'number' || !message.supported || tag(message, 35) !== '8') continue;
+-      const kind = executionKind(message);
+-      if (fillPass ? kind !== 'Fill' : kind !== 'TradeCancel' && kind !== 'TradeCorrect') continue;
+-      const leftOut = kind !== 'TradeCancel' && hasNonDecimalFillFields(message);
+-      if (kind === 'Fill' && leftOut) continue;
+-
+-      const senderId = tag(message, 49) ?? '';
+-      const orderId = tag(message, 37) ?? '';
+-      const execId = tag(message, 17);
+-      let orders = senders.get(senderId);
++    for (const { number, order } of decoded) {
++      if (order?.counts !== true) continue;
++      const { kind, executor, execId, execRefId, lastQty, lastPx, symbol, side } = order;
++      if (fillPass ? kind !== 'fill' : kind !== 'tradeCancel' && kind !== 'tradeCorrect') continue;
++      const leftOut = kind !== 'tradeCancel' && hasNonDecimalFigures(order);
++      if (kind === 'fill' && leftOut) continue;
++
++      const executorId = executor ?? '';
++      const orderId = order.orderId ?? '';
++      let orders = executors.get(executorId);
+       let reports = orders?.get(orderId);
+       if (execId && reports?.has(execId)) continue;
+ 
+@@ -61,7 +52,7 @@ function replayExecutions(decoded) {
+         if (!execId) return;
+         if (!orders) {
+           orders = new Map();
+-          senders.set(senderId, orders);
++          executors.set(executorId, orders);
+         }
+         if (!reports) {
+           reports = new Map();
+@@ -70,16 +61,15 @@ function replayExecutions(decoded) {
+         reports.set(execId, execution);
+       }
+ 
+-      if (kind !== 'Fill') {
+-        const refId = tag(message, 19);
+-        const execution = refId ? reports?.get(refId) : undefined;
++      if (kind !== 'fill') {
++        const execution = execRefId ? reports?.get(execRefId) : undefined;
+         if (execution) {
+           if (leftOut) {
+             // Keep the correction's ExecID without reviving the cancelled fill.
+             if (!execution.active) remember(execution);
+             continue;
+           }
+-          if (kind === 'TradeCancel') {
++          if (kind === 'tradeCancel') {
+             if (execution.active) {
+               execution.active = false;
+               remember(execution);
+@@ -87,28 +77,26 @@ function replayExecutions(decoded) {
+           } else if (!execution.active) {
+             remember(execution);
+           } else {
+-            const qty = finiteNumber(tag(message, 32));
++            const qty = finiteNumber(lastQty);
+             if (qty !== null && qty > 0) {
+               execution.qty = qty;
+-              execution.px = finiteNumber(tag(message, 31));
++              execution.px = finiteNumber(lastPx);
+               remember(execution);
+             }
+           }
+           continue;
+         }
+-        unmatchedNumbers.push(message.number);
++        unmatchedNumbers.push(number);
+         // Reserve the key for resend detection, even if there is no execution to reference.
+         remember(null);
+-        if (kind === 'TradeCancel' || leftOut) continue;
++        if (kind === 'tradeCancel' || leftOut) continue;
+       }
+ 
+-      const symbol = tag(message, 55);
+-      const side = tradeSide(tag(message, 54));
+-      const qty = finiteNumber(tag(message, 32));
++      const qty = finiteNumber(lastQty);
+       if (!symbol || !side || qty === null || qty <= 0) continue;
+ 
+       // All aliases share one record, so cancellation deactivates them together.
+-      const execution = { number: message.number, symbol, side, qty, px: finiteNumber(tag(message, 31)), active: true };
++      const execution = { number, symbol, side, qty, px: finiteNumber(lastPx), active: true };
+       executions.push(execution);
+       remember(execution);
+     }
+@@ -137,14 +125,13 @@ export function tradeSummary(decoded, shown) {
+     return row[side];
+   }
+ 
+-  for (const message of decoded) {
+-    if (typeof message.repeats === 'number' || !message.supported || !visible(message.number) || tag(message, 35) !== 'D') continue;
+-    const symbol = tag(message, 55);
+-    const side = tradeSide(tag(message, 54));
++  for (const { number, order } of decoded) {
++    if (order?.counts !== true || order.kind !== 'new' || !visible(number)) continue;
++    const { symbol, side, orderQty } = order;
+     if (!symbol || !side) continue;
+     const totals = totalsFor(symbol, side);
+     totals.orders += 1;
+-    totals.orderedQty += finiteNumber(tag(message, 38)) ?? 0;
++    totals.orderedQty += finiteNumber(orderQty) ?? 0;
+   }
+ 
+   for (const { number, symbol, side, qty, px, active } of executions) {
+diff --git a/test/orders.test.js b/test/orders.test.js
+index 32b75d9..96af9a6 100644
+--- a/test/orders.test.js
++++ b/test/orders.test.js
+@@ -87,7 +87,7 @@ test('test_order_groups_interleaved_late_merge_preserves_first_appearance', () =
+     ['8', [11, 'A'], [41, 'C'], [37, 'X']],
+     ['8', [11, 'Z'], [37, 'Y']],
+   )).toEqual([
+-    { clOrdIds: ['Z', 'A', 'C'], orderIds: ['Y', 'X'], numbers: [1, 3, 4, 5] },
++    { clOrdIds: ['A', 'Z', 'C'], orderIds: ['Y', 'X'], numbers: [1, 3, 4, 5] },
+     { clOrdIds: ['B'], orderIds: [], numbers: [2] },
+   ]);
+ });
+@@ -310,3 +310,48 @@ test('test_order_groups_ten_thousand_messages_from_fifty_clients_finishes_under_
+   expect(groups).toHaveLength(clients * ordersPerClient);
+   expect(groups.every(({ numbers }) => numbers.length === 2)).toBe(true);
+ });
++
++test('test_orderGroups_facts_only_order_chain_forms_one_group', () => {
++  const decoded = [
++    { number: 1, order: { kind: 'new', client: 'CLIENT', clOrdId: 'C1' } },
++    { number: 2, order: { kind: 'acknowledgement', client: 'CLIENT', executor: 'VENUE', clOrdId: 'C1', orderId: 'O1' } },
++    { number: 3, order: { kind: 'replaceRequest', client: 'CLIENT', clOrdId: 'C2', origClOrdId: 'C1' } },
++    { number: 4, order: { kind: 'fill', executor: 'VENUE', orderId: 'O1' } },
++  ];
++  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1', 'C2'], orderIds: ['O1'], numbers: [1, 2, 3, 4] }]);
++});
++
++test('test_orderGroups_missing_or_empty_order_identifiers_make_no_group', () => {
++  const decoded = [
++    { number: 1, order: null },
++    { number: 2 },
++    { number: 3, order: { clOrdId: null, origClOrdId: null, orderId: null } },
++    { number: 4, order: { clOrdId: '', origClOrdId: '', orderId: '' } },
++    { number: 5, order: { clOrdId: 'C1', client: null } },
++  ];
++  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [5] }]);
++});
++
++test('test_orderGroups_shared_facts_identifiers_stay_party_scoped', () => {
++  const decoded = [
++    { number: 1, order: { client: 'ALPHA', clOrdId: 'C1' } },
++    { number: 2, order: { client: 'BETA', clOrdId: 'C1' } },
++    { number: 3, order: { executor: 'NORTH', orderId: 'O1' } },
++    { number: 4, order: { executor: 'SOUTH', orderId: 'O1' } },
++  ];
++  expect(orderGroups(decoded)).toStrictEqual([
++    { clOrdIds: ['C1'], orderIds: [], numbers: [1] },
++    { clOrdIds: ['C1'], orderIds: [], numbers: [2] },
++    { clOrdIds: [], orderIds: ['O1'], numbers: [3] },
++    { clOrdIds: [], orderIds: ['O1'], numbers: [4] },
++  ]);
++});
++
++test('test_orderGroups_conflicting_fix_fields_do_not_override_order_facts', () => {
++  const decoded = ['A', 'B'].map((value, i) => ({
++    number: i + 1,
++    order: { client: 'CLIENT', clOrdId: 'C1' },
++    fields: [{ tag: 35, value: 'D' }, { tag: 49, value }, { tag: 11, value }],
++  }));
++  expect(orderGroups(decoded)).toStrictEqual([{ clOrdIds: ['C1'], orderIds: [], numbers: [1, 2] }]);
++});
+diff --git a/test/summary.test.js b/test/summary.test.js
+index 75a1832..c0e9455 100644
+--- a/test/summary.test.js
++++ b/test/summary.test.js
+@@ -1,5 +1,7 @@
+ import { expect, test } from 'vitest';
+ import { analyse } from '../src/analyse.js';
++import { facts } from '../src/facts.js';
++import { orderGroups } from '../src/orders.js';
+ import { leftOutFills, tradeSummary } from '../src/summary.js';
+ import { buildMessage } from './helpers/fix.js';
+ 
+@@ -287,7 +289,7 @@ function decodedReports(reports, version = 'FIX.4.4') {
+     beginString: version,
+     fields: Object.entries({ 8: version, 35: '8', 55: 'ABC', 54: '1', ...tags })
+       .map(([tag, value]) => ({ tag: Number(tag), value })),
+-  }));
++  })).map(message => ({ ...message, ...facts(message) }));
+ }
+ 
+ const northFill = { 49: 'NORTH', 56: 'CLIENT', 37: '1', 17: '1', 150: 'F', 32: '100', 31: '10' };
+@@ -676,7 +678,106 @@ test('test_tradeSummary_missing_repeats_key_preserves_legacy_totals', () => {
+   const order = repeatFrame(repeatOrder, 1);
+   const decoded = decodeFrames([order, order, repeatFrame(`${repeatFill} 17=E1`, 2),
+     repeatFrame(`${repeatFill} 17=E1 43=Y`, 3), repeatFrame('35=8 150=G 37=O1 19=E1 32=4 31=3', 4)]);
+-  const legacy = decoded.map(({ repeats, ...message }) => message);
+-  expect(tradeSummary(legacy)).toEqual({ rows: [row('IBM', metrics(2, 18, 1, 4, 12, 4))], unmatched: 0 });
++  const withRepeats = decoded.map(message => ({ ...message, order: { ...message.order, counts: true } }));
++  expect(tradeSummary(withRepeats)).toEqual({ rows: [row('IBM', metrics(2, 18, 1, 4, 12, 4))], unmatched: 0 });
+   expect(tradeSummary(decoded)).toEqual({ rows: [row('IBM', metrics(1, 9, 1, 4, 12, 4))], unmatched: 0 });
+ });
++
++function factRecords(...orders) {
++  return orders.map((order, i) => ({ number: i + 1, order: { counts: true, ...order } }));
++}
++
++const factNew = { kind: 'new', symbol: 'ZETA', side: 'buy', orderQty: '9' };
++const factFill = { kind: 'fill', symbol: 'ZETA', side: 'buy', executor: 'VENUE', orderId: 'O1', lastQty: '3', lastPx: '2' };
++
++test('test_tradeSummary_visible_order_facts_sum_by_symbol_and_side', () => {
++  const decoded = factRecords(
++    factNew, { ...factNew, orderQty: '11' }, factFill, { ...factFill, lastQty: '4', lastPx: '5' },
++    { ...factNew, symbol: 'ALPHA', side: 'sell' }, { ...factFill, symbol: 'ALPHA', side: 'sell' },
++    { ...factNew, orderQty: '900' }, { ...factFill, lastQty: '900' },
++    { ...factNew, side: null }, { ...factFill, side: null },
++  );
++  expect(tradeSummary(decoded, new Set([1, 2, 3, 4, 5, 6, 9, 10]))).toStrictEqual({
++    rows: [row('ALPHA', metrics(), metrics(1, 9, 1, 3, 6, 3)), row('ZETA', metrics(2, 20, 2, 7, 26, 7))],
++    unmatched: 0,
++  });
++});
++
++test('test_tradeSummary_order_counts_controls_eligibility', () => {
++  const decoded = factRecords(
++    { ...factNew, orderQty: '90', counts: false }, { ...factFill, lastQty: '90', counts: false },
++    factNew, factFill,
++  );
++  decoded[0].supported = decoded[1].supported = true;
++  decoded[2].supported = false;
++  Object.assign(decoded[3], { supported: true, repeats: 2 });
++  expect(tradeSummary(decoded)).toStrictEqual({ rows: [row('ZETA', metrics(1, 9, 1, 3, 6, 3))], unmatched: 0 });
++});
++
++test('test_tradeSummary_same_exec_id_deduplicates_within_executor_and_order', () => {
++  const execution = { ...factFill, execId: 'E1' };
++  const decoded = factRecords(
++    execution, { ...execution, lastQty: '90', lastPx: '50' },
++    { ...execution, executor: 'OTHER', lastQty: '4' }, { ...execution, orderId: 'O2', lastQty: '5' },
++  );
++  expect(tradeSummary(decoded)).toStrictEqual({ rows: [row('ZETA', metrics(0, 0, 3, 12, 24, 12))], unmatched: 0 });
++});
++
++test('test_tradeSummary_fix_none_and_omitted_order_id_share_execution_key', () => {
++  const decoded = decodeLog([
++    '35=8 150=F 37=NONE 17=E1 55=IBM 54=1 32=3 31=2',
++    '35=8 150=F 17=E1 55=IBM 54=1 32=9 31=7',
++  ]);
++  expect(decoded.map(({ order }) => order.counts)).toEqual([true, true]);
++  expect(tradeSummary(decoded)).toStrictEqual({ rows: [row('IBM', fill(3, 6))], unmatched: 0 });
++});
++
++test('test_tradeSummary_facts_adjustments_replay_before_referenced_fills', () => {
++  const decoded = factRecords(
++    { ...factFill, kind: 'tradeCorrect', execId: 'R1', execRefId: 'E1', lastQty: '7', lastPx: '5' },
++    { ...factFill, kind: 'tradeCancel', execId: 'C1', execRefId: 'E2' },
++    { ...factFill, execId: 'E1' }, { ...factFill, execId: 'E2' },
++    { ...factFill, kind: 'tradeCancel', execId: 'C2', execRefId: 'MISSING' },
++  );
++  expect(tradeSummary(decoded, new Set([3, 4, 5]))).toStrictEqual({ rows: [row('ZETA', fill(7, 35))], unmatched: 1 });
++});
++
++test('test_leftOutFills_invalid_fact_figures_count_visible_supported_records', () => {
++  const badFill = { ...factFill, lastQty: '1e3' };
++  const decoded = factRecords(
++    badFill, { ...factFill, kind: 'tradeCorrect', lastPx: '0x10' }, { ...badFill, counts: false },
++    badFill, factFill, { ...factFill, lastQty: undefined, lastPx: null }, { ...factFill, lastPx: '' },
++  );
++  decoded[0].supported = true;
++  Object.assign(decoded[2], { supported: true, repeats: 1 });
++  decoded[3].supported = false;
++  expect(leftOutFills(decoded)).toBe(3);
++  expect(leftOutFills(decoded, new Set([2, 3, 4, 5, 6, 7]))).toBe(2);
++  expect(leftOutFills(decoded, new Set())).toBe(0);
++});
++
++test('test_tradeSummary_invalid_fact_figures_skip_fill_and_preserve_corrected_target', () => {
++  const decoded = factRecords(
++    { ...factFill, execId: 'E1' }, { ...factFill, execId: 'E2', lastQty: '1e3' },
++    { ...factFill, kind: 'tradeCorrect', execId: 'R1', execRefId: 'E1', lastQty: '7', lastPx: '0x10' },
++  );
++  expect(tradeSummary(decoded)).toStrictEqual({ rows: [row('ZETA', fill(3, 6))], unmatched: 0 });
++});
++
++test('test_order_readers_removing_fix_fields_preserves_results', () => {
++  const decoded = decodeFrames([
++    buildMessage([[8, 'FIX.4.4'], [35, 'D'], [49, 'TARGET'], [56, 'SENDER'], [34, 1],
++      [11, 'C1'], [55, 'IBM'], [54, '1'], [38, '9']]),
++    repeatFrame('35=8 150=F 37=O1 11=C1 17=E1 55=IBM 54=1 32=3 31=2', 2),
++    repeatFrame('35=8 150=F 37=O1 11=C1 17=E2 55=IBM 54=1 32=3 31=0x10', 3),
++  ]);
++  const withoutFields = decoded.map(({ fields, ...record }) => record);
++  const groups = [{ clOrdIds: ['C1'], orderIds: ['O1'], numbers: [1, 2, 3] }];
++  for (const records of [decoded, withoutFields]) {
++    expect(orderGroups(records)).toStrictEqual(groups);
++    expect(tradeSummary(records)).toStrictEqual({ rows: [row('IBM', metrics(1, 9, 1, 3, 6, 3))], unmatched: 0 });
++    expect(tradeSummary(records, new Set([2, 3]))).toStrictEqual({ rows: [row('IBM', fill(3, 6))], unmatched: 0 });
++    expect(leftOutFills(records)).toBe(1);
++    expect(leftOutFills(records, new Set([1, 2]))).toBe(0);
++  }
++});
+-- 
+2.43.0
+

@@ -1,0 +1,614 @@
+From 8dcf6541878a2896b7214ae2396f544bd2740217 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Fri, 4 Dec 2026 20:23:42 +0100
+Subject: [PATCH] FXL-68: Read gzip logs in the file worker
+
+---
+ src/filework.js       | 234 ++++++++++++++++++++++++++++++--------
+ test/filework.test.js | 253 +++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 436 insertions(+), 51 deletions(-)
+
+diff --git a/src/filework.js b/src/filework.js
+index aa74a16..3e3429f 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -4,6 +4,8 @@ import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
+ import { prepareView } from './present.js';
+ 
+ const SNIFF_BYTES = 65_536;
++// Limit the amount a single transform write can inflate before backpressure applies.
++const GZIP_FEED_BYTES = 8192;
+ const captureMagics = [0xa1b2c3d4, 0xd4c3b2a1, 0xa1b23c4d, 0x4d3cb2a1, 0x0a0d0d0a];
+ const fileNames = new Intl.Collator('en', { numeric: true });
+ 
+@@ -12,13 +14,101 @@ async function readBytes(file, start, end) {
+ }
+ 
+ function binaryReason(prefix, name) {
+-  if (prefix[0] === 0x1f && prefix[1] === 0x8b) return `${name} is a gzip file. FIX Lens cannot read it yet.`;
+-  if (prefix.length >= 4 && captureMagics.includes(new DataView(prefix.buffer).getUint32(0))) {
++  if (prefix.length >= 4 && captureMagics.includes(new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(0))) {
+     return `${name} is a network capture. FIX Lens cannot read it yet.`;
+   }
+   return prefix.includes(0) ? `${name} is not a text file.` : null;
+ }
+ 
++class DamagedGzip extends Error {
++  constructor(file) {
++    super(`${file.name} is damaged and cannot be read`);
++    this.file = file;
++  }
++}
++
++function gzipInput(file, prefix) {
++  let input = prefix;
++  let cursor = 0;
++  let storedRead = prefix.length;
++  let readFailure;
++  const stored = new ReadableStream({
++    async pull(controller) {
++      if (cursor === input.length) {
++        if (storedRead === file.size) {
++          controller.close();
++          return;
++        }
++        const end = Math.min(file.size, (Math.floor(storedRead / PIECE_BYTES) + 1) * PIECE_BYTES);
++        try {
++          input = await readBytes(file, storedRead, end);
++        } catch (error) {
++          // Keep file I/O failures distinct from native header, data and trailer errors.
++          readFailure = new Error(String(error?.message ?? error));
++          controller.error(readFailure);
++          return;
++        }
++        storedRead = end;
++        cursor = 0;
++      }
++      const end = Math.min(input.length, cursor + GZIP_FEED_BYTES);
++      controller.enqueue(input.subarray(cursor, end));
++      cursor = end;
++    },
++  }, { highWaterMark: 0 });
++  const output = stored.pipeThrough(new DecompressionStream('gzip')).getReader();
++  let carry = null;
++  let finished = false;
++  return {
++    get storedRead() { return storedRead; },
++    async take(max = PIECE_BYTES) {
++      if (finished) return null;
++      if (!carry?.length) {
++        try {
++          do {
++            const { done, value } = await output.read();
++            if (done) {
++              finished = true;
++              return null;
++            }
++            carry = value;
++          } while (!carry.length);
++        } catch (error) {
++          if (readFailure && error === readFailure) throw error;
++          throw new DamagedGzip(file);
++        }
++      }
++      const piece = carry.subarray(0, max);
++      carry = piece.length < carry.length ? carry.subarray(piece.length) : null;
++      return piece;
++    },
++    async close() {
++      try { await output.cancel(); }
++      catch { /* An errored stream is already stopped. */ }
++      finally { output.releaseLock(); }
++    },
++  };
++}
++
++// Keep only the bounded logical prefix for sniffing/sorting. Replay its pieces into the shared reader.
++async function probeGzip(source, size) {
++  const { gzip, probe } = source;
++  const prefix = new Uint8Array(size);
++  let length = 0;
++  for (const piece of probe) {
++    prefix.set(piece, length);
++    length += piece.length;
++  }
++  while (length < size) {
++    const piece = await gzip.take(size - length);
++    if (!piece) break;
++    probe.push(piece);
++    prefix.set(piece, length);
++    length += piece.length;
++  }
++  return prefix.subarray(0, length);
++}
++
+ function uniqueFiles(input) {
+   const seen = new Set();
+   const files = [];
+@@ -44,9 +134,8 @@ function utcMilliseconds(value) {
+   return Number.isFinite(ms) && new Date(ms).toISOString() === iso ? ms : null;
+ }
+ 
+-async function firstInstant(file) {
++function firstInstant(prefix) {
+   const reader = createPieceReader();
+-  const prefix = await readBytes(file, 0, Math.min(PIECE_BYTES, file.size));
+   for (const batch of [() => reader.push(prefix), () => reader.end()]) {
+     for (const candidate of batch().candidates) {
+       if (candidate.error) continue;
+@@ -89,7 +178,7 @@ async function readRecord(sources, offset, length) {
+   const index = sourceIndex(sources, offset);
+   const first = sources[index];
+   const end = offset + length;
+-  if (end <= first.end) return readBytes(first.file, offset - first.start, end - first.start);
++  if (end <= first.end) return readBytes(first.blob ?? first.file, offset - first.start, end - first.start);
+ 
+   const bytes = new Uint8Array(length);
+   for (let i = index; i < sources.length && sources[i].start < end; i++) {
+@@ -97,7 +186,7 @@ async function readRecord(sources, offset, length) {
+     const from = Math.max(offset, source.start);
+     const to = Math.min(end, source.end);
+     if (from < to) {
+-      bytes.set(await readBytes(source.file, from - source.start, to - source.start), from - offset);
++      bytes.set(await readBytes(source.blob ?? source.file, from - source.start, to - source.start), from - offset);
+     }
+   }
+   return bytes;
+@@ -132,30 +221,51 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     current = null;
+     if (!Array.isArray(input) || !input.length) throw new Error('Open at least one file.');
+     const { files, duplicates } = uniqueFiles(input);
+-    for (const file of files) {
+-      const reason = binaryReason(await readBytes(file, 0, Math.min(SNIFF_BYTES, file.size)), file.name);
+-      if (reason) {
+-        post({ type: 'refused', reason, file: file.name, bytes: file.size, messages: 0 });
+-        return;
++    const inputs = [];
++    try {
++      for (const file of files) {
++        let prefix = await readBytes(file, 0, Math.min(SNIFF_BYTES, file.size));
++        const source = { file };
++        inputs.push(source);
++        if (prefix[0] === 0x1f && prefix[1] === 0x8b) {
++          source.probeStarted = now();
++          source.gzip = gzipInput(file, prefix);
++          source.probe = [];
++          prefix = await probeGzip(source, SNIFF_BYTES);
++        }
++        const reason = binaryReason(prefix, file.name);
++        if (reason) {
++          post({ type: 'refused', reason, file: file.name, bytes: file.size, messages: 0 });
++          return;
++        }
+       }
++      if (inputs.length > 1) {
++        for (const source of inputs) {
++          const { file, gzip } = source;
++          const prefix = gzip ? await probeGzip(source, PIECE_BYTES)
++            : await readBytes(file, 0, Math.min(PIECE_BYTES, file.size));
++          source.instant = firstInstant(prefix);
++        }
++        inputs.sort(compareSources);
++      }
++      await scan(inputs, duplicates);
++    } catch (error) {
++      if (!(error instanceof DamagedGzip)) throw error;
++      const { file } = error;
++      post({ type: 'refused', reason: error.message, file: file.name, bytes: file.size,
++        messages: 0, damaged: true, others: files.length - 1 });
++    } finally {
++      await Promise.all(inputs.map(source => source.gzip?.close()));
+     }
+-    if (files.length === 1) return scan(files, duplicates);
+-    const probed = [];
+-    for (const file of files) probed.push({ file, instant: await firstInstant(file) });
+-    return scan(probed.sort(compareSources).map(({ file }) => file), duplicates);
+   }
+ 
+-  async function scan(files, duplicates) {
++  async function scan(inputs, duplicates) {
+     current = null;
+-    let bytes = 0;
+-    const sources = files.map(file => {
+-      const start = bytes;
+-      bytes += file.size;
+-      return { file, start, end: bytes, lineBase: 0,
+-        stats: { name: file.name, bytes: file.size, messages: 0, first: null, last: null } };
+-    });
+-    const multi = files.length > 1;
+-    const set = { name: multi ? `${files.length} files` : files[0].name, bytes, duplicates, sources };
++    const sources = inputs.map(({ file, blob }) => ({ file, blob, start: 0, end: 0, lineBase: 0,
++      stats: { name: file.name, bytes: file.size, messages: 0, first: null, last: null } }));
++    const bytes = sources.reduce((sum, { file }) => sum + file.size, 0);
++    const multi = sources.length > 1;
++    const set = { name: multi ? `${sources.length} files` : sources[0].file.name, bytes, duplicates, sources };
+     const reader = createPieceReader();
+     const records = [];
+     const errors = [];
+@@ -188,37 +298,69 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     const reading = file => multi ? `Reading ${file.name}` : 'Reading';
+     let breaks = 0;
+     let afterCR = false;
+-    for (const source of sources) {
+-      const { file, start: base } = source;
+-      let last = now();
+-      progress(set, reading(file), count(), base);
++    let logicalEnd = 0;
++    let storedBase = 0;
++    for (let i = 0; i < sources.length; i++) {
++      const source = sources[i];
++      const { file, blob } = source;
++      const { gzip, probe, probeStarted } = inputs[i];
++      const parts = [];
++      let last = probeStarted ?? now();
++      let lastRead = 0;
++      progress(set, reading(file), count(), storedBase);
++      source.start = source.end = logicalEnd;
+       source.lineBase = breaks;
+-      for (let start = 0; start < file.size; start += PIECE_BYTES) {
+-        const end = Math.min(file.size, start + PIECE_BYTES);
+-        const piece = await readBytes(file, start, end);
++      function accept(piece) {
+         // A leading LF paired with the previous file's CR is still a local line break.
+-        if (start === 0 && afterCR && piece[0] === 10) source.lineBase--;
+-        if (!collect(reader.push(piece))) return;
+-        // Save the global line origin for the next source, without retaining its bytes.
+-        if (source !== sources.at(-1)) {
+-          for (let i = 0; i < piece.length; i++) {
+-            const byte = piece[i];
++        if (source.end === source.start && afterCR && piece[0] === 10) source.lineBase--;
++        source.end = logicalEnd += piece.length;
++        if (!collect(reader.push(piece))) return false;
++        // Save the global line origin for the next source.
++        if (i < sources.length - 1) {
++          for (let j = 0; j < piece.length; j++) {
++            const byte = piece[j];
+             if (byte === 13 || (byte === 10 && !afterCR)) breaks++;
+             afterCR = byte === 13;
+           }
+         }
+-        if (end < file.size) {
+-          const time = now();
+-          if (time - last >= 100) {
+-            progress(set, reading(file), count(), base + end);
+-            last = time;
+-          }
++        return true;
++      }
++      function report(storedRead) {
++        if (storedRead === lastRead || storedRead === file.size) return;
++        const time = now();
++        if (time - last >= 100) {
++          progress(set, reading(file), count(), storedBase + storedRead);
++          last = time;
++          lastRead = storedRead;
++        }
++      }
++      if (gzip) {
++        // The probe may already have read several stored slices before sorting.
++        for (const piece of probe) {
++          if (!accept(piece)) return;
++          parts.push(new Blob([piece]));
++        }
++        probe.length = 0;
++        report(gzip.storedRead);
++        for (let piece; (piece = await gzip.take());) {
++          if (!accept(piece)) return;
++          parts.push(new Blob([piece]));
++          report(gzip.storedRead);
++        }
++        source.blob = new Blob(parts);
++      } else {
++        const data = blob ?? file;
++        for (let start = 0; start < data.size; start += PIECE_BYTES) {
++          const end = Math.min(data.size, start + PIECE_BYTES);
++          if (!accept(await readBytes(data, start, end))) return;
++          if (!blob) report(end);
+         }
+       }
++      storedBase += file.size;
+     }
+     if (!collect(reader.end())) return;
+     const messages = count();
+-    progress(set, reading(files.at(-1)), messages);
++    progress(set, reading(sources.at(-1).file), messages);
+     const result = analyseRecords(records, errors, {}, step => progress(set, step, messages));
+     const metadata = { ...result.reader, empty: 'No FIX messages found in the file.' };
+     complete(set, { ...result, reader: metadata }, messages);
+@@ -233,7 +375,7 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     const { set, result, messages } = current;
+     if (type === 'order') {
+       if (!isPermutation(message.order, set.sources.length)) throw new Error('Order must list every file index once.');
+-      return scan(message.order.map(index => set.sources[index].file), set.duplicates);
++      return scan(message.order.map(index => set.sources[index]), set.duplicates);
+     }
+     if (type === 'rules') {
+       const updated = reanalyse(result, message.sessionRules, step => progress(set, step, messages));
+diff --git a/test/filework.test.js b/test/filework.test.js
+index eaec52d..df7fac1 100644
+--- a/test/filework.test.js
++++ b/test/filework.test.js
+@@ -1,9 +1,11 @@
+ import { beforeEach, expect, test } from 'vitest';
++import { gzipSync } from 'node:zlib';
++import { createCipheriv } from 'node:crypto';
+ import { readFileSync } from 'node:fs';
+ import { JSDOM } from 'jsdom';
+ import { auditSource } from '../tools/audit-source.mjs';
+ import { analyse, reanalyse } from '../src/analyse.js';
+-import { createPieceReader, PIECE_BYTES } from '../src/pieces.js';
++import { createPieceReader, FILE_LIMITS, PIECE_BYTES } from '../src/pieces.js';
+ import { draw, render } from '../src/render.js';
+ 
+ const modules = import.meta.glob('../src/{filework,worker}.js');
+@@ -221,10 +223,9 @@ test('test_open_scripted_clock_paces_monotone_reading_progress', async () => {
+ });
+ 
+ test('test_open_binary_prefixes_refuses_once_with_exact_reason', async () => {
+-  for (const [magic, description] of [['1f8b', 'a gzip file. FIX Lens cannot read it yet.'],
+-    ...['a1b2c3d4', 'd4c3b2a1', 'a1b23c4d', '4d3cb2a1', '0a0d0d0a'].map(hex =>
++  for (const [magic, description] of [...['a1b2c3d4', 'd4c3b2a1', 'a1b23c4d', '4d3cb2a1', '0a0d0d0a'].map(hex =>
+       [hex, 'a network capture. FIX Lens cannot read it yet.']), ['610062', 'not a text file.']]) {
+-    const data = Buffer.concat([Buffer.from(magic, 'hex'), Buffer.alloc(magic === '1f8b' ? 0 : 70_000, 10)]);
++    const data = Buffer.concat([Buffer.from(magic, 'hex'), Buffer.alloc(70_000, 10)]);
+     if (magic === '0a0d0d0a') data[10] = 0;
+     const file = fileOf(data, 'literal <&>.log');
+     const work = harness();
+@@ -753,7 +754,6 @@ test('test_open_later_nontext_file_refuses_set_by_member_name', async () => {
+   await work.open(fileOf(order(1)));
+   expect(work.answers.at(-1).type).toBe('ready');
+   for (const [bytes, reason] of [[encode('x\x00'), 'not a text file.'],
+-    [Buffer.from('1f8b', 'hex'), 'a gzip file. FIX Lens cannot read it yet.'],
+     [Buffer.from('a1b2c3d4', 'hex'), 'a network capture. FIX Lens cannot read it yet.']]) {
+     work.answers.length = 0;
+     await openSet(work, [fileOf(order(2), 'a.log'), fileOf(bytes, 'b.log')]);
+@@ -764,3 +764,246 @@ test('test_open_later_nontext_file_refuses_set_by_member_name', async () => {
+     }
+   }
+ });
++
++
++const zipped = (bytes, name = 'archive.gz', onRead) => fileOf(gzipSync(bytes), name, onRead);
++
++test('test_view_single_gzip_matches_plain_log_in_all_views', async () => {
++  const { bytes } = splitFixture();
++  const log = zipped(bytes, 'rotated.log.7.gz');
++  const work = harness();
++  const plain = harness();
++  await plain.open(fileOf(bytes));
++  await work.open(log);
++  expect(readySet(work).file).toBe(log.name);
++  await compareViews(work, plain);
++  expect(await work.view({ page: 2 })).toEqual(await plain.view({ page: 2 }));
++});
++
++test('test_open_gzip_magic_decides_without_filename_extension', async () => {
++  const bytes = order(1, '|9001=東京');
++  const work = harness();
++  for (const log of [zipped(bytes, 'compressed.log'), fileOf(bytes, 'plain.gz')]) {
++    await work.open(log);
++    expect(readySet(work)).toEqual(ready(log, 1));
++    expect((await work.view()).cards[0].fields).toContainEqual(expect.objectContaining({ tag: 9001, value: '東京' }));
++  }
++});
++
++test('test_open_gzip_binary_payload_refuses_by_stored_member', async () => {
++  for (const [bytes, reason] of [[Buffer.from('a1b2c3d4', 'hex'), 'a network capture. FIX Lens cannot read it yet.'],
++    [Buffer.concat([Buffer.alloc(65_535, 10), Buffer.of(0)]), 'not a text file.']]) {
++    const log = zipped(bytes, 'binary.log');
++    const work = harness();
++    await openSet(work, [fileOf(order(1)), log]);
++    expect(work.answers.filter(answer => answer.type !== 'progress')).toEqual([
++      { type: 'refused', reason: `${log.name} is ${reason}`, file: log.name, bytes: log.size, messages: 0 },
++    ]);
++  }
++  const work = harness();
++  await work.open(zipped(Buffer.concat([Buffer.alloc(65_536, 10), Buffer.of(0, 10), order(1)])));
++  expect(readySet(work).messages).toBe(1);
++});
++
++function gzipSplitFixture() {
++  const before = join(Array.from({ length: 203 }, (_, i) => order(i + 1,
++    `|1=acct|50=${i % 2 ? 'Y' : 'X'}${i === 0 ? `|52=${t0}` : ''}`)));
++  const cross = order(205, '|1=shown|9001=東京');
++  const cut = cross.indexOf(encode('東京')) + 1;
++  const prefix = Buffer.concat([before, encode(`é ${early}\n`)]);
++  const left = Buffer.concat([prefix, cross.subarray(0, cut)]);
++  const right = Buffer.concat([cross.subarray(cut), encode(`\r\nQ${early}\n`), timed(207, t1)]);
++  return { left, right, prefix, cut, cross };
++}
++
++test('test_open_mixed_gzip_set_matches_ordered_decompressed_join', async () => {
++  const { left, right } = gzipSplitFixture();
++  const work = harness();
++  const joined = await openJoined(work, [fileOf(right, 'part.1'), zipped(left, 'part.2')],
++    ['part.2', 'part.1'], new Map([['part.2', left], ['part.1', right]]));
++  await compareViews(work, joined);
++  const cards = (await work.view({ page: 2 })).cards;
++  expect(cards.filter(card => card.malformed).map(card => card.error)).toEqual([
++    'Message 204: header order wrong at part.2, line 204, column 14',
++    'Message 206: header order wrong at part.1, line 2, column 12',
++  ]);
++  expect(cards.find(card => card.number === '#205').fields).toContainEqual(expect.objectContaining({ tag: 9001, value: '東京' }));
++});
++
++test('test_open_gzip_late_sending_time_does_not_sort_member', async () => {
++  const work = harness();
++  const after = zipped(Buffer.concat([Buffer.alloc(PIECE_BYTES + 1, 10), timed(1, t0)]), 'a.log');
++  await openSet(work, [after, fileOf(timed(2, t1), 'b.log')]);
++  expect(names(readySet(work))).toEqual(['b.log', 'a.log']);
++  expect((await work.view()).cards.map(card => card.fields.find(field => field.tag === 52).value)).toEqual([t1, t0]);
++});
++
++test('test_view_gzip_pages_read_retained_blob_ranges', async () => {
++  const { left, right, prefix, cut, cross } = gzipSplitFixture();
++  let locked = false;
++  const log = zipped(left, 'part.2', () => { if (locked) throw new Error('archive read after ready'); });
++  const plain = fileOf(right, 'part.1');
++  const work = harness();
++  const joined = await openJoined(work, [plain, log], [log.name, plain.name], new Map([[log.name, left], [plain.name, right]]));
++  const orderView = { orderId: 'ID205', orderMessage: 205 };
++  const expected = await joined.view(orderView);
++  locked = true;
++  const slice = Blob.prototype.slice;
++  const ranges = [];
++  Blob.prototype.slice = function (...args) {
++    if (this.size === left.length) ranges.push(args);
++    return slice.apply(this, args);
++  };
++  try {
++    for (const view of [{ page: 2 }, { page: 1 }, { page: 2 }]) {
++      const reference = await joined.view(view);
++      expect(neutralLocation(await work.view(view))).toEqual(neutralLocation(reference));
++    }
++    ranges.length = 0;
++    plain.reads.length = 0;
++    expect(await work.view(orderView)).toEqual(expected);
++    expect(ranges).toEqual([[prefix.length, left.length]]);
++    expect(plain.reads).toEqual([[0, cross.length - cut]]);
++  } finally {
++    Blob.prototype.slice = slice;
++  }
++});
++
++test('test_order_ready_gzip_reuses_retained_bytes', async () => {
++  let locked = false;
++  const a = join([timed(1, t0)]);
++  const b = join([timed(2, t1)]);
++  const log = zipped(a, 'last.log', () => { if (locked) throw new Error('archive read after ready'); });
++  const work = harness();
++  await openSet(work, [fileOf(b, 'first.log'), log]);
++  expect(names(readySet(work))).toEqual(['last.log', 'first.log']);
++  const reads = log.reads.slice();
++  locked = true;
++  await work.handle({ type: 'order', order: [1, 0] });
++  expect(names(readySet(work))).toEqual(['first.log', 'last.log']);
++  expect(log.reads).toEqual(reads);
++  const joined = harness();
++  await joined.open(fileOf(Buffer.concat([b, a])));
++  expect(await work.view()).toEqual(await joined.view());
++});
++
++function largeGzip() {
++  const bytes = Buffer.alloc(PIECE_BYTES * 2 + 200, 10);
++  timed(2, t1).copy(bytes, 0);
++  order(3).copy(bytes, PIECE_BYTES * 2);
++  return gzipSync(bytes, { level: 0 });
++}
++
++test('test_open_gzip_reports_stored_ready_and_progress_bytes', async () => {
++  const data = largeGzip();
++  for (const mixed of [false, true]) {
++    let time = 0;
++    const log = fileOf(data, 'large.gz', () => { time += 150; });
++    const plain = fileOf(join([timed(1, t0)]), 'plain.log');
++    const work = harness(() => time);
++    await openSet(work, mixed ? [log, plain] : [log]);
++    const total = log.size + (mixed ? plain.size : 0);
++    expect(readySet(work)).toMatchObject({ bytes: total, messages: mixed ? 3 : 2 });
++    expect(readySet(work).files.map(member => member.bytes)).toEqual(mixed ? [plain.size, log.size] : [log.size]);
++    const reports = work.answers.filter(answer => answer.type === 'progress');
++    expect(reports.every(report => report.bytesTotal === total)).toBe(true);
++    const read = reports.map(report => report.bytesRead);
++    expect(read).toEqual(read.slice().sort((a, b) => a - b));
++    expect(read.at(-1)).toBe(total);
++    const base = mixed ? plain.size : 0;
++    expect(read.some(n => n >= base + PIECE_BYTES && n < total)).toBe(true);
++    for (const n of read.filter(n => n > base && n < total)) {
++      expect(log.reads.some(([, end]) => end === n - base)).toBe(true);
++    }
++  }
++});
++
++test('test_open_damaged_gzip_refuses_and_leaves_other_files_reopenable', async () => {
++  const valid = gzipSync(join([order(1)]));
++  const change = (bytes, i, value) => { const copy = Buffer.from(bytes); copy[i] = value; return copy; };
++  const large = largeGzip();
++  const damaged = [Buffer.from('1f8b', 'hex'), change(valid, 2, 0), change(valid, 10, 7),
++    change(large, large.length - 8, large[large.length - 8] ^ 1), large.subarray(0, -3)];
++  for (const bytes of damaged) {
++    for (const mixed of [false, true]) {
++      const log = fileOf(bytes, 'broken.gz');
++      const plain = fileOf(join([order(2)]), 'good.log');
++      const gzip = fileOf(valid, 'good.gz');
++      const work = harness();
++      await work.open(plain);
++      work.answers.length = 0;
++      await openSet(work, mixed ? [plain, gzip, plain, log, gzip, log] : [log]);
++      expect(work.answers.filter(answer => answer.type !== 'progress')).toEqual([
++        { type: 'refused', reason: 'broken.gz is damaged and cannot be read', file: log.name,
++          bytes: log.size, messages: 0, damaged: true, others: mixed ? 2 : 0 },
++      ]);
++      expect(work.answers.at(-1).type).toBe('refused');
++      await work.handle({ type: 'view' });
++      expect(work.answers.at(-1)).toEqual({ type: 'failed', text: 'No file is ready.' });
++      await openSet(work, [plain, gzip]);
++      expect(readySet(work).messages).toBe(2);
++    }
++  }
++});
++
++test('test_open_gzip_slice_error_posts_failed_with_read_text', async () => {
++  const log = fileOf(largeGzip(), 'broken-read.gz');
++  const slice = log.slice;
++  log.slice = (start, end) => {
++    if (start >= PIECE_BYTES) throw new Error('camera storage disconnected');
++    return slice(start, end);
++  };
++  const work = harness();
++  await work.open(log);
++  expect(work.answers.filter(answer => answer.type !== 'progress')).toEqual([
++    { type: 'failed', text: 'camera storage disconnected' },
++  ]);
++});
++
++function gzipWithUnreadTail(prefix) {
++  const cipher = createCipheriv('aes-128-ctr', Buffer.alloc(16), Buffer.alloc(16));
++  // Deterministic, poorly compressible ASCII tail without NUL or line breaks.
++  const tail = cipher.update(Buffer.alloc(PIECE_BYTES * 2)).map(byte => 32 + byte % 95);
++  return fileOf(gzipSync(Buffer.concat([prefix, tail]), { level: 1 }));
++}
++
++async function underLimit(key, limit, run) {
++  const saved = FILE_LIMITS[key];
++  FILE_LIMITS[key] = limit;
++  try { await run(); }
++  finally { FILE_LIMITS[key] = saved; }
++}
++
++function earlyGzipRefusal(work, log, name) {
++  const { bytes, messages } = work.answers.at(-1);
++  expect(work.answers.filter(answer => answer.type !== 'progress')).toEqual([
++    { type: 'refused', file: name, bytes, messages,
++      reason: `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.` },
++  ]);
++  expect(log.reads.every(([, end]) => end < log.size)).toBe(true);
++  return { bytes, messages };
++}
++
++test('test_open_gzip_logical_byte_limit_refuses_before_input_ends', async () => {
++  const log = gzipWithUnreadTail(Buffer.alloc(PIECE_BYTES, 10));
++  const work = harness();
++  const limit = 131_072;
++  await underLimit('bytes', limit, () => work.open(log));
++  const { bytes, messages } = earlyGzipRefusal(work, log, log.name);
++  expect(bytes).toBeGreaterThan(limit);
++  expect(bytes).toBeLessThanOrEqual(limit + PIECE_BYTES);
++  expect(messages).toBe(0);
++});
++
++test('test_open_gzip_candidate_limit_refuses_before_input_ends', async () => {
++  const line = `${early}\n`;
++  const prefix = Buffer.concat([join([timed(2, t1)]), encode(line.repeat(Math.ceil(PIECE_BYTES * 1.5 / line.length)))]);
++  const log = gzipWithUnreadTail(prefix);
++  const plain = fileOf(join([timed(1, t0)]), 'first.log');
++  const work = harness();
++  await underLimit('messages', 3000, () => openSet(work, [log, plain]));
++  const { bytes, messages } = earlyGzipRefusal(work, log, '2 files');
++  expect(messages).toBeGreaterThan(3000);
++  expect(bytes).toBeLessThanOrEqual(prefix.length + plain.size);
++  expect(messages).toBe(2 + Math.floor((bytes - plain.size - timed(2, t1).length - 1) / line.length));
++});
+-- 
+2.43.0
+

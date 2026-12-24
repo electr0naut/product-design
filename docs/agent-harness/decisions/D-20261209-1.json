@@ -1,0 +1,6 @@
+{
+  "id": "D-20261209-1",
+  "action": "refresh_cards",
+  "key": "FXL-84",
+  "reason": "FXL-84-block-t_3cadabf8-1: the implementer found that test/filework.test.js line 1008 expects every candidate (3,273) where the ticket's rule gives the limit plus one (3,001), and asked before changing a line that was not on the ticket's list. The ticket was amended at ad4de67: that line is the ninth permitted line (permission of Ubay Gonzalez, 2026-12-09), and Ubay recorded the amended text on the host by hand on 2026-12-09 ('recorded: FXL-84 in /home/ubay/.local/state/agent-harness/tickets'). This puts that text in ticket.md and on the open cards. Nothing is unblocked by this decision."
+}

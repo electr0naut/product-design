@@ -1,0 +1,10 @@
+{
+  "id": "D-20261202-11",
+  "action": "load_tickets",
+  "key": "FXL-64",
+  "tickets": [
+    "FXL-64"
+  ],
+  "commit": "286b7f008b97f786fd0afd98e04a89329c6d8031",
+  "reason": "FXL-62 and FXL-63, which block it, landed on the trusted main (853 of 900 hidden tests pass at c02bdc1, no regressions, no review findings; each changed the import check by one narrow edit). FXL-64 is next in the approved phase 3 order (design sections 52 to 61, approved by Ubay 2026-12-02). Its ticket was amended at e6111d5 so that the import checks may name filework.js and worker.js. The queue is empty."
+}

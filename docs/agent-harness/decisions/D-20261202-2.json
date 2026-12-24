@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-2",
+  "action": "rerun_mutation",
+  "repo": "recon-desk",
+  "key": "RCD-9",
+  "reason": "RCD-9's rerun under D-20261202-1 did not finish: timed out after 1020s. PostgreSQL servers start one at a time on a machine, so 239 mutants did not fit in 900 seconds. The kit with the 1800-second cap for Recon Desk (b0628756f1389b0e04563bc21659f5bedc1ab6ce, branch j35-recon-mutation-cap, jobs J-20261202-4 and J-20261202-5) is deployed: Ubay Gonzalez, 2026-12-02, 'deployed', in answer to the request to run harness-deploy on that commit. No card runs: the queue is empty. Report-only; it changes nothing on the trusted repository."
+}

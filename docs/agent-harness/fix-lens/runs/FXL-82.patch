@@ -1,0 +1,816 @@
+From 726eb6961a2906300f5c56d76a76e3e6cd85172e Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 8 Dec 2026 12:38:25 +0100
+Subject: [PATCH] FXL-82 Bound card, filter and session display
+
+---
+ src/present.js                       |  48 +++--
+ src/render.js                        |  43 +++--
+ styles.css                           |   1 +
+ test/filepage-display-limits.test.js | 160 +++++++++++++++++
+ test/page-display-limits.test.js     | 250 +++++++++++++++++++++++++++
+ test/present-display-limits.test.js  | 137 +++++++++++++++
+ test/render.test.js                  |  10 +-
+ 7 files changed, 624 insertions(+), 25 deletions(-)
+ create mode 100644 test/filepage-display-limits.test.js
+ create mode 100644 test/page-display-limits.test.js
+ create mode 100644 test/present-display-limits.test.js
+
+diff --git a/src/present.js b/src/present.js
+index a9a7b81..4bf4941 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -9,6 +9,13 @@ const direction = (sender, target) => `${sender ?? ''} → ${target ?? ''}`;
+ const sequence = seqNum => seqNum == null ? '' : t('present.seq', { number: seqNum });
+ const time = sendingTime => sendingTime?.slice(sendingTime.indexOf('-') + 1) ?? '';
+ const NOT_AVAILABLE = '–';
++const CARD_LIMIT = 2000;
++const PAGE_BUDGET = 10000;
++const FILTER_LIMIT = 500;
++const displayCount = count => count.toLocaleString('en-US');
++// tn always substitutes the raw count. Pick the plural form before formatting it.
++const omission = (key, count) => count === 0 ? null
++  : t(`${key}.${count === 1 ? 'one' : 'other'}`, { count: displayCount(count) });
+ 
+ // Sums arrive from the summary as exact decimal text; the display scale lives in decimal.js.
+ const figure = ({ text, rounded }) => rounded ? `≈${text}` : text;
+@@ -64,11 +71,18 @@ function selectedFilters(filters, has, chosen) {
+   return Object.fromEntries(entries);
+ }
+ 
++function filterSelect(key, label, allValues, chosen, disabled = false) {
++  const values = allValues.slice(0, FILTER_LIMIT);
++  const more = allValues.length > FILTER_LIMIT
++    ? t('present.filterMore', { shown: displayCount(values.length), count: displayCount(allValues.length) }) : null;
++  return { key, label, values, more, selectedIndex: values.indexOf(chosen) + 1, disabled };
++}
++
+ function filtersOf({ filters, has }, options, chosen, isFiltered) {
+   return {
+     selects: filters.map(({ key, label }) => {
+       const values = Object.hasOwn(options, key) ? options[key] : [];
+-      return { key, label, values: [...values], selectedIndex: values.indexOf(chosen[key]) + 1, disabled: values.length === 0 };
++      return filterSelect(key, label, values, chosen[key], values.length === 0);
+     }),
+     findings: has.findings ? { checked: chosen.findings === true } : null,
+     clear: isFiltered,
+@@ -96,11 +110,12 @@ function sessionsOf(sessions, pairs, chosenId, requestedPage) {
+     };
+   });
+   const notes = [];
+-  for (const session of sessions) {
++  for (const session of info.items) {
+     const note = session.heartbeat?.note;
+     if (note != null) notes.push(`${sessionCaption(session)}: ${note}`);
+   }
+-  const rules = pairs.filter(({ basis }) => basis !== 'single').map(({ key, rule, compIds, text }) => {
++  const visiblePairs = new Set(info.items.map(session => session.pair));
++  const rules = pairs.filter(({ key, basis }) => visiblePairs.has(key) && basis !== 'single').map(({ key, rule, compIds, text }) => {
+     const next = rule === 'comp' ? 'sub' : 'comp';
+     return {
+       text: `${compIds.join(' ↔ ')}: ${text}`, key, next,
+@@ -302,11 +317,22 @@ function meaningOf(text, supported) {
+     ? t('decode.unknownValue') : part).join(', ');
+ }
+ 
+-function cardOf({ message, error, number }, hasGroups, byNumber, detail = message) {
++function cardOf({ message, error, number }, hasGroups, byNumber, budget, detail = message) {
+   if (!message) return { number: `#${number}`, title: t('present.malformedTitle'), malformed: true, error: error.text };
+   const { from, to, seq, time } = message.head;
+-  const flagged = new Set(message.findings?.map(finding => finding.index));
+-  const fields = detail.fields.map((field, index) => {
++  const allFindings = message.findings ?? [];
++  const fieldCount = Math.min(CARD_LIMIT, budget.fields, detail.fields.length);
++  const findingCount = Math.min(CARD_LIMIT, budget.findings, allFindings.length);
++  budget.fields -= fieldCount;
++  budget.findings -= findingCount;
++  // Even a finding not listed in the card can mark a visible field.
++  const flagged = new Set();
++  if (fieldCount > 0) {
++    for (const { index } of allFindings) {
++      if (index != null && index < fieldCount) flagged.add(index);
++    }
++  }
++  const fields = detail.fields.slice(0, fieldCount).map((field, index) => {
+     const group = hasGroups ? detail.groups?.[index] : undefined;
+     const depth = group?.depth > 0 ? GROUP_DEPTH_CLASSES[Math.min(group.depth, GROUP_DEPTH_CLASSES.length) - 1] : null;
+     const starts = group?.depth > 0 && group.starts === true;
+@@ -321,10 +347,11 @@ function cardOf({ message, error, number }, hasGroups, byNumber, detail = messag
+     number: `#${number}`, title: titleOf(message),
+     direction: direction(from, to), seq: sequence(seq), time,
+     repeat: typeof message.repeats === 'number' ? t('present.repeatsMessage', { number: message.repeats }) : null,
+-    findings: hasFindings(message) ? message.findings.map(finding => finding.text) : [],
++    findings: allFindings.slice(0, findingCount).map(finding => finding.text),
++    moreFindings: omission('present.moreFindings', allFindings.length - findingCount),
+     notes: [...(message.notes ?? [])],
+     also: message.also?.length ? alsoSentence(message.also, byNumber) : null,
+-    fields, pickNumber: number,
++    fields, moreFields: omission('present.moreFields', detail.fields.length - fieldCount), pickNumber: number,
+   };
+ }
+ 
+@@ -493,7 +520,8 @@ export function prepareView(result, view, fileContext, pasteText, searchNumbers)
+       : (shared.listed ??= matchingOrders(orders, passingNumbers));
+     const options = (shared.options ??= filterOptions(result.decoded));
+     const controls = filtersOf(result, options, chosen, isFiltered);
+-    if (fileNames) controls.file = { key: 'file', label: t('present.file'), values: [...fileNames], selectedIndex: fileIndex + 1 };
++    if (fileNames) controls.file = filterSelect('file', t('present.file'), fileNames, view?.filters?.file);
++    const budget = { fields: PAGE_BUDGET, findings: PAGE_BUDGET };
+     return {
+       story,
+       stats: narrowed ? stats : stats.map(stat => ({ ...stat })),
+@@ -503,7 +531,7 @@ export function prepareView(result, view, fileContext, pasteText, searchNumbers)
+       pager: pagerOf(info, narrowed, nouns),
+       timeline: timelineOf(events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, byNumber),
+       cards: info.items.map(item => {
+-        const card = cardOf(item, has.groups, byNumber, details?.get(item.number));
++        const card = cardOf(item, has.groups, byNumber, budget, details?.get(item.number));
+         if (fileContext) {
+           const { owner, line } = fileContext.locations.get(item.number);
+           card.place = t('present.place', { file: fileNames[owner], line: line.toLocaleString('en-US') });
+diff --git a/src/render.js b/src/render.js
+index 9cfbd4e..98f0192 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -60,17 +60,37 @@ function drawTrades(section, { rows, empty, note, unmatched, leftOut, pager }, h
+   if (leftOut != null) add(trades, 'p', 'note left-out', leftOut);
+ }
+ 
++const filtersBySection = new WeakMap();
++
++function sameValues(a, b) {
++  return a.length === b.length && a.every((value, i) => value === b[i]);
++}
++
+ function drawFilters(section, { selects, findings, file, clear }, handlers) {
++  const previous = filtersBySection.get(section);
++  const kept = new Map();
++  filtersBySection.set(section, kept);
+   const panel = add(section, 'div', 'filters');
+-  const drawSelect = ({ key, label, values, selectedIndex, disabled = false }) => {
+-    const wrapper = add(panel, 'label', 'filter');
+-    add(wrapper, 'span', null, label);
+-    const select = add(wrapper, 'select');
+-    add(select, 'option', null, t('render.all'));
+-    for (const value of values) add(select, 'option', null, value);
+-    select.selectedIndex = selectedIndex;
+-    select.disabled = disabled;
+-    select.addEventListener('change', () => handlers?.setFilter?.(key, values[select.selectedIndex - 1] ?? null));
++  const all = t('render.all');
++  const drawSelect = ({ key, label, values, more, selectedIndex, disabled = false }) => {
++    let entry = previous?.get(key);
++    if (entry && entry.label === label && entry.all === all && entry.more === more && sameValues(entry.values, values)) {
++      panel.append(entry.wrapper);
++    } else {
++      const wrapper = add(panel, 'label', 'filter');
++      add(wrapper, 'span', null, label);
++      const select = add(wrapper, 'select');
++      add(select, 'option', null, all);
++      for (const value of values) add(select, 'option', null, value);
++      if (more != null) add(wrapper, 'span', 'filter-more', more);
++      const control = { wrapper, select, label, all, more, values: [...values] };
++      select.addEventListener('change', () => control.handlers?.setFilter?.(key, control.values[select.selectedIndex - 1] ?? null));
++      entry = control;
++    }
++    Object.assign(entry, { handlers });
++    entry.select.selectedIndex = selectedIndex;
++    entry.select.disabled = disabled;
++    kept.set(key, entry);
+   };
+   selects.forEach(drawSelect);
+   if (findings) {
+@@ -218,10 +238,11 @@ function drawCard(section, message, handlers) {
+   add(head, 'span', 'seq', message.seq);
+   add(head, 'span', 'time', message.time);
+   if (message.repeat != null) add(card, 'p', 'repeats', message.repeat);
+-  if (message.findings.length) {
++  if (message.findings.length || message.moreFindings != null) {
+     const list = add(card, 'ul', 'findings');
+     for (const text of message.findings) add(list, 'li', 'finding', text);
+   }
++  if (message.moreFindings != null) add(card, 'p', 'more-findings', message.moreFindings);
+   for (const note of message.notes) add(card, 'p', 'check-note', note);
+   if (message.also != null) add(card, 'p', 'also', message.also);
+   const body = tableBody(card, 'fields', fieldColumns());
+@@ -241,6 +262,7 @@ function drawCard(section, message, handlers) {
+     } else add(row, 'td', null, field.value);
+     add(row, 'td', null, field.meaning);
+   }
++  if (message.moreFields != null) add(card, 'p', 'more-fields', message.moreFields);
+ }
+ 
+ /** Replace generated output without replacing the page's headings. */
+@@ -251,6 +273,7 @@ export function draw(presented, handlers) {
+   summary.replaceChildren();
+   for (const section of [timeline, decode]) section.replaceChildren(section.firstElementChild);
+   if (presented.refused) {
++    filtersBySection.delete(summary);
+     handlers?.showOrderTools?.();
+     add(decode, 'p', 'warning', presented.warning);
+     return;
+diff --git a/styles.css b/styles.css
+index 525536d..2d96c6c 100644
+--- a/styles.css
++++ b/styles.css
+@@ -259,6 +259,7 @@ span.reader, .stat, .findings-stat { font-weight: 600; }
+ .trade-table td { border-top: 1px solid var(--soft); }
+ .trade-table th:first-child, .trade-table td:first-child { min-width: 8rem; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+ .trade-table td:first-child, .trade-table td:last-child { font-weight: 650; }
++.more-fields, .more-findings, .filter-more { color: var(--muted); font-size: .875rem; }
+ .note { margin-top: .5rem; color: var(--muted); font-size: .8rem; }
+ .note.unmatched, .note.left-out { color: var(--warn); background: var(--warn-bg); padding: .3rem .6rem; border-radius: .35rem; font-weight: 600; }
+ .trades .empty { padding: 0; border: 0; }
+diff --git a/test/filepage-display-limits.test.js b/test/filepage-display-limits.test.js
+new file mode 100644
+index 0000000..bfcdfdc
+--- /dev/null
++++ b/test/filepage-display-limits.test.js
+@@ -0,0 +1,160 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { buildMessage } from './helpers/fix.js';
++import { File } from 'node:buffer';
++import { createFileWork } from '../src/filework.js';
++
++const html = readFileSync('index.html', 'utf8');
++const get = selector => document.querySelector(selector);
++const all = selector => [...document.querySelectorAll(selector)];
++let listeners = [];
++afterEach(() => {
++  for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
++  listeners = [];
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++  history.replaceState(null, '', '/');
++});
++
++async function start() {
++  vi.resetModules();
++  document.documentElement.lang = 'en';
++  document.documentElement.className = '';
++  document.documentElement.innerHTML = html.split('<html lang="en">')[1].split('</html>')[0];
++  history.replaceState(null, '', '/#lang=en');
++  vi.stubGlobal('matchMedia', () => ({ matches: false }));
++  const spies = [window, document].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      if (['hashchange', 'dragover', 'dragleave', 'drop'].includes(type)) listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  await import('../src/main.js');
++  spies.forEach(spy => spy.mockRestore());
++}
++
++function spanish() {
++  const oldURL = location.href;
++  history.replaceState(null, '', '/#lang=es');
++  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
++  expect(document.documentElement.lang).toBe('es');
++}
++
++const frame = (type, fields) => buildMessage([[8, 'FIX.4.4'], [35, type], ...fields]);
++const header = (seq = 1, sender = 'CLIENT') => [[49, sender], [56, 'VENUE'], [34, seq], [52, '20261208-10:00:00']];
++const wide = (count, seq = 1) => frame('0', [...header(seq), ...Array(count - 8).fill([20001, 'x'])]);
++const filters = () => all('#summary label.filter select');
++const selectFor = name => filters().find(select => select.previousElementSibling.textContent === name);
++const snapshot = () => filters().map(select => [select, [...select.options]]);
++function assertRetained(original, create) {
++  expect(filters()).toHaveLength(original.length);
++  for (const [i, select] of filters().entries()) {
++    expect(select).toBe(original[i][0]);
++    expect(select.options).toHaveLength(original[i][1].length);
++    [...select.options].forEach((option, j) => expect(option).toBe(original[i][1][j]));
++  }
++  expect(create.mock.calls.filter(([tag]) => tag === 'option')).toEqual([]);
++}
++const selectIndex = (select, index) => {
++  select.selectedIndex = index;
++  select.dispatchEvent(new Event('change', { bubbles: true }));
++};
++const cardNumbers = () => all('#decode .card-head .num').map(node => node.textContent);
++const tableOf = () => get('#decode .card table.fields');
++function assertFieldNotice(count, text) {
++  const table = tableOf();
++  expect(table.tBodies[0].rows).toHaveLength(count);
++  if (text === null) expect(get('#decode .more-fields')).toBeNull();
++  else {
++    expect(table.nextElementSibling?.matches('p.more-fields')).toBe(true);
++    expect(table.nextElementSibling.textContent).toBe(text);
++  }
++}
++
++const workers = [];
++async function startFiles() {
++  workers.length = 0;
++  vi.stubGlobal('Worker', class extends EventTarget {
++    pending = [];
++    replies = [];
++    work = createFileWork(reply => {
++      const data = structuredClone(reply);
++      if (data.type === 'presented') this.replies.push(data.presented);
++      this.dispatchEvent(new MessageEvent('message', { data }));
++    });
++    constructor() {
++      super();
++      workers.push(this);
++    }
++    postMessage(data) { this.pending.push(this.work.handle(data)); }
++    terminate() {}
++    async flush() { while (this.pending.length) await this.pending.shift(); }
++  });
++  await start();
++}
++
++async function open(...files) {
++  const input = get('#file-input');
++  Object.defineProperty(input, 'files', { configurable: true, value: files });
++  input.dispatchEvent(new Event('change', { bubbles: true }));
++  delete input.files;
++  await workers.at(-1).flush();
++  return workers.at(-1);
++}
++const file = (name, log) => new File([log], name);
++
++test('test_filepage_worker_wide_card_renders_localized_field_notice', async () => {
++  await startFiles();
++  const check = (worker, rows, text) => {
++    const card = worker.replies.at(-1).cards[0];
++    expect(card.fields).toHaveLength(rows);
++    expect(card.moreFields).toBe(text);
++    assertFieldNotice(rows, text);
++  };
++  check(await open(file('overflow.fix', wide(2001))), 2000, '1 more field is not shown.');
++  check(await open(file('wide.fix', wide(200014))), 2000, '198,014 more fields are not shown.');
++  spanish();
++  await workers.at(-1).flush();
++  check(workers.at(-1), 2000, 'No se muestran 198,014 campos más.');
++  for (const lang of ['es', 'en']) {
++    if (lang === 'en') await startFiles();
++    for (const count of [2000, 24]) check(await open(file('ordinary.fix', wide(count))), count, null);
++  }
++}, 30000);
++
++test('test_filepage_many_open_files_render_first_five_hundred_choices', async () => {
++  await startFiles();
++  // File work orders equal-timestamp files by natural filename, not chooser order.
++  const names = Array.from({ length: 501 }, (_, i) => `f${i}.fix`);
++  const worker = await open(...names.toReversed().map(name => file(name, wide(8))));
++  expect(worker.replies.at(-1).filters.file.values).toEqual(names.slice(0, 500));
++  const select = selectFor('File');
++  expect([...select.options].map(option => option.textContent)).toEqual(['All', ...names.slice(0, 500)]);
++  expect(select.nextElementSibling?.matches('span.filter-more')).toBe(true);
++  expect(select.nextElementSibling.textContent).toBe('The first 500 of 501 values are listed.');
++}, 15000);
++
++test('test_filepage_cloned_filter_replies_reuse_all_selects_and_options', async () => {
++  await startFiles();
++  const worker = await open(file('a.fix', frame('0', header(1, 'A'))), file('b.fix', frame('0', header(1, 'B'))));
++  const original = snapshot();
++  const create = vi.spyOn(document, 'createElement');
++  selectIndex(selectFor('File'), 2);
++  await worker.flush();
++  expect(worker.replies.at(-1).filters.file.values).not.toBe(worker.replies[0].filters.file.values);
++  assertRetained(original, create);
++  expect(selectFor('File').selectedIndex).toBe(2);
++  expect(cardNumbers()).toEqual(['#2']);
++  get('.clear-filters').click();
++  await worker.flush();
++  assertRetained(original, create);
++  expect(filters().every(select => select.selectedIndex === 0)).toBe(true);
++  expect(cardNumbers()).toEqual(['#1', '#2']);
++  selectIndex(selectFor('SenderCompID'), 1);
++  await worker.flush();
++  assertRetained(original, create);
++  expect(selectFor('SenderCompID').selectedIndex).toBe(1);
++  expect(cardNumbers()).toEqual(['#1']);
++});
+diff --git a/test/page-display-limits.test.js b/test/page-display-limits.test.js
+new file mode 100644
+index 0000000..2e2cc22
+--- /dev/null
++++ b/test/page-display-limits.test.js
+@@ -0,0 +1,250 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++const get = selector => document.querySelector(selector);
++const all = selector => [...document.querySelectorAll(selector)];
++let listeners = [];
++afterEach(() => {
++  for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
++  listeners = [];
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++  history.replaceState(null, '', '/');
++});
++
++async function start() {
++  vi.resetModules();
++  document.documentElement.lang = 'en';
++  document.documentElement.className = '';
++  document.documentElement.innerHTML = html.split('<html lang="en">')[1].split('</html>')[0];
++  history.replaceState(null, '', '/#lang=en');
++  vi.stubGlobal('matchMedia', () => ({ matches: false }));
++  const spies = [window, document].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      if (['hashchange', 'dragover', 'dragleave', 'drop'].includes(type)) listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  await import('../src/main.js');
++  spies.forEach(spy => spy.mockRestore());
++}
++
++function spanish() {
++  const oldURL = location.href;
++  history.replaceState(null, '', '/#lang=es');
++  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
++  expect(document.documentElement.lang).toBe('es');
++}
++
++const frame = (type, fields) => buildMessage([[8, 'FIX.4.4'], [35, type], ...fields]);
++const header = (seq = 1, sender = 'CLIENT') => [[49, sender], [56, 'VENUE'], [34, seq], [52, '20261208-10:00:00']];
++const wide = (count, seq = 1) => frame('0', [...header(seq), ...Array(count - 8).fill([20001, 'x'])]);
++const filters = () => all('#summary label.filter select');
++const selectFor = name => filters().find(select => select.previousElementSibling.textContent === name);
++const snapshot = () => filters().map(select => [select, [...select.options]]);
++function assertRetained(original, create) {
++  expect(filters()).toHaveLength(original.length);
++  for (const [i, select] of filters().entries()) {
++    expect(select).toBe(original[i][0]);
++    expect(select.options).toHaveLength(original[i][1].length);
++    [...select.options].forEach((option, j) => expect(option).toBe(original[i][1][j]));
++  }
++  expect(create.mock.calls.filter(([tag]) => tag === 'option')).toEqual([]);
++}
++const selectIndex = (select, index) => {
++  select.selectedIndex = index;
++  select.dispatchEvent(new Event('change', { bubbles: true }));
++};
++const cardNumbers = () => all('#decode .card-head .num').map(node => node.textContent);
++const tableOf = () => get('#decode .card table.fields');
++function assertFieldNotice(count, text) {
++  const table = tableOf();
++  expect(table.tBodies[0].rows).toHaveLength(count);
++  if (text === null) expect(get('#decode .more-fields')).toBeNull();
++  else {
++    expect(table.nextElementSibling?.matches('p.more-fields')).toBe(true);
++    expect(table.nextElementSibling.textContent).toBe(text);
++  }
++}
++
++function paste(log) {
++  get('#paste').value = log;
++  get('#decode-button').click();
++}
++const accounts = count => Array.from({ length: count }, (_, i) => frame('0', [...header(i + 1),
++  [1, `AC${String(i).padStart(4, '0')}`]])).join('\n');
++
++test('test_page_pasted_wide_card_renders_localized_field_notice', async () => {
++  await start();
++  // Exercise an inexpensive overflow before the large fixture.
++  paste(wide(2001));
++  assertFieldNotice(2000, '1 more field is not shown.');
++  paste(wide(200014));
++  assertFieldNotice(2000, '198,014 more fields are not shown.');
++  spanish();
++  assertFieldNotice(2000, 'No se muestran 198,014 campos más.');
++  for (const lang of ['es', 'en']) {
++    if (lang === 'en') await start();
++    for (const count of [2000, 24]) {
++      paste(wide(count));
++      assertFieldNotice(count, null);
++    }
++  }
++}, 30000);
++
++test('test_page_pasted_order_with_late_fields_still_lists_order', async () => {
++  await start();
++  const log = frame('D', [...header(), ...Array(2492).fill([20001, 'x']), [11, 'LATE-ID'], [55, 'XYZ'],
++    [21, 1], [54, 1], [38, 1], [40, 1], [60, '20261208-10:00:00'], [20002, 'x'], [20003, 'x'],
++    [20004, 'x'], [20005, 'x'], [20006, 'x'], [20007, 'x'], [20008, 'x']]);
++  paste(log);
++  expect(get('.order-table button.order-pick')?.textContent).toBe('LATE-ID');
++  expect(get('.order-table tbody').textContent).toContain('XYZ');
++  assertFieldNotice(2000, '514 more fields are not shown.');
++  expect([...tableOf().tBodies[0].rows].some(row => row.firstElementChild.textContent === '11')).toBe(false);
++});
++
++test('test_page_many_findings_render_prefix_and_omission_notice', async () => {
++  await start();
++  const { analyse } = await import('../src/analyse.js');
++  const { present } = await import('../src/present.js');
++  const log = frame('0', [...header(), ...Array(1200).fill([112, ''])]);
++  const short = frame('0', [...header(), ...Array(50).fill([20001, ''])]);
++  for (const lang of ['en', 'es']) {
++    if (lang === 'es') spanish();
++    const result = analyse(log);
++    const full = result.decoded[0].findings;
++    const count = (full.length - 2000).toLocaleString('en-US');
++    const note = lang === 'en' ? `${count} more findings are not shown.` : `No se muestran ${count} incidencias más.`;
++    const [card] = present(result).cards;
++    expect(full.length).toBeGreaterThan(2000);
++    expect(card.findings).toEqual(full.slice(0, 2000).map(finding => finding.text));
++    expect(card.moreFindings).toBe(note);
++    paste(log);
++    const list = get('#decode ul.findings');
++    expect([...list.children].map(node => node.textContent)).toEqual(card.findings);
++    expect(list.nextElementSibling?.matches('p.more-findings')).toBe(true);
++    expect(list.nextElementSibling.textContent).toBe(note);
++    const small = analyse(short);
++    expect(small.decoded[0].findings).toHaveLength(50);
++    expect(present(small).cards[0].moreFindings).toBeNull();
++    paste(short);
++    expect(get('#decode .more-findings')).toBeNull();
++  }
++});
++
++test('test_page_long_account_list_renders_note_and_filters_last_value', async () => {
++  await start();
++  paste(accounts(501));
++  const select = selectFor('Account');
++  expect(select.options).toHaveLength(501);
++  expect(select.options[0].textContent).toBe('All');
++  expect(select.options[500].textContent).toBe('AC0499');
++  expect(all('span.filter-more')).toEqual([select.nextElementSibling]);
++  expect(select.nextElementSibling.textContent).toBe('The first 500 of 501 values are listed.');
++  selectIndex(select, 500);
++  expect(cardNumbers()).toEqual(['#500']);
++  paste(accounts(3));
++  expect(all('.filter-more')).toEqual([]);
++}, 15000);
++
++test('test_page_filter_and_clear_reuse_all_selects_and_options', async () => {
++  await start();
++  paste(accounts(3));
++  const original = snapshot();
++  const create = vi.spyOn(document, 'createElement');
++  selectIndex(selectFor('Account'), 2);
++  assertRetained(original, create);
++  expect(selectFor('Account').selectedIndex).toBe(2);
++  expect(cardNumbers()).toEqual(['#2']);
++  get('.clear-filters').click();
++  assertRetained(original, create);
++  expect(filters().every(select => select.selectedIndex === 0)).toBe(true);
++  expect(cardNumbers()).toEqual(['#1', '#2', '#3']);
++  selectIndex(selectFor('Account'), 3);
++  assertRetained(original, create);
++  expect(selectFor('Account').selectedIndex).toBe(3);
++  expect(cardNumbers()).toEqual(['#3']);
++});
++
++test('test_draw_reused_filter_dispatches_to_latest_handler', async () => {
++  await start();
++  const { analyse } = await import('../src/analyse.js');
++  const { present } = await import('../src/present.js');
++  const { draw } = await import('../src/render.js');
++  const view = present(analyse(accounts(2)));
++  const oldHandler = vi.fn(), latest = vi.fn();
++  draw(view, { setFilter: oldHandler });
++  const select = selectFor('Account');
++  draw(structuredClone(view), { setFilter: latest });
++  expect(selectFor('Account')).toBe(select);
++  selectIndex(select, 2);
++  expect(oldHandler).not.toHaveBeenCalled();
++  expect(latest).toHaveBeenCalledExactlyOnceWith('account', 'AC0001');
++});
++
++test('test_page_replacement_log_with_changed_values_rebuilds_filter', async () => {
++  await start();
++  paste(accounts(2));
++  const original = selectFor('Account');
++  const options = [...original.options];
++  const peer = selectFor('SenderCompID');
++  paste([0, 1].map(i => frame('0', [...header(i + 1), [1, `NEW${i}`]])).join('\n'));
++  const replacement = selectFor('Account');
++  expect(replacement).not.toBe(original);
++  expect([...replacement.options].map(option => option.textContent)).toEqual(['All', 'NEW0', 'NEW1']);
++  [...replacement.options].forEach((option, i) => expect(option).not.toBe(options[i]));
++  expect(selectFor('SenderCompID')).toBe(peer);
++});
++
++test('test_page_language_change_rebuilds_localized_filter', async () => {
++  await start();
++  paste(accounts(501));
++  const original = selectFor('Account');
++  const values = [...original.options].slice(1).map(option => option.textContent);
++  spanish();
++  const replacement = selectFor('Account');
++  expect(replacement).not.toBe(original);
++  expect([...replacement.options].map(option => option.textContent)).toEqual(['Todos', ...values]);
++  expect(replacement.nextElementSibling?.textContent).toBe('Se listan los primeros 500 de 501 valores.');
++}, 15000);
++
++test('test_page_pasted_full_card_page_renders_at_most_ten_thousand_rows', async () => {
++  await start();
++  const log = n => Array.from({ length: n }, (_, i) => wide(2001, i + 1)).join('\n');
++  // A small whole-page overflow catches an uncapped drawer without building 400,200 DOM rows.
++  paste(log(6));
++  expect(all('#decode .card table.fields tbody tr')).toHaveLength(10000);
++  paste(log(200));
++  const cards = all('#decode .card');
++  expect(cards).toHaveLength(200);
++  expect(all('#decode .card table.fields tbody tr')).toHaveLength(10000);
++  cards.forEach((card, i) => {
++    expect(card.querySelector('.card-head .num').textContent).toBe(`#${i + 1}`);
++    const table = card.querySelector('table.fields');
++    expect(table.tBodies[0].rows).toHaveLength(i < 5 ? 2000 : 0);
++    expect(table.nextElementSibling?.matches('p.more-fields')).toBe(true);
++    expect(table.nextElementSibling.textContent).toBe(i < 5 ? '1 more field is not shown.' : '2,001 more fields are not shown.');
++  });
++}, 30000);
++
++test('test_page_session_pager_renders_only_visible_notes_and_pair_rules', async () => {
++  await start();
++  paste(Array.from({ length: 450 }, (_, i) => frame('A', [[49, i >= 448 ? 'LATE' : `C${i}`],
++    [56, 'VENUE'], [34, 1], ...(i >= 448 ? [[50, `D${i}`]] : [])])).join('\n'));
++  expect(get('.session-pager .page-info').textContent).toBe('Sessions 1 to 200 of 450');
++  expect(all('.session-table tbody tr')).toHaveLength(200);
++  expect(all('.session-note')).toHaveLength(200);
++  expect(all('.pair-rule')).toHaveLength(0);
++  get('.session-pager .page-last').click();
++  expect(get('.session-pager .page-info').textContent).toBe('Sessions 401 to 450 of 450');
++  expect(all('.session-table tbody tr')).toHaveLength(50);
++  expect(all('.session-note')).toHaveLength(50);
++  expect(all('.pair-rule')).toHaveLength(1);
++  expect(get('.pair-rule .pair-text').textContent).toMatch(/^LATE ↔ VENUE: /);
++  expect(get('.pair-rule .pair-switch').textContent).toBe('Read as one session');
++}, 15000);
+diff --git a/test/present-display-limits.test.js b/test/present-display-limits.test.js
+new file mode 100644
+index 0000000..e378fbe
+--- /dev/null
++++ b/test/present-display-limits.test.js
+@@ -0,0 +1,137 @@
++import { afterEach, expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { present } from '../src/present.js';
++import { setLanguage } from '../src/i18n/index.js';
++import { buildMessage } from './helpers/fix.js';
++
++const frame = (type, fields) => buildMessage([[8, 'FIX.4.4'], [35, type], ...fields]);
++const header = seq => [[49, 'CLIENT'], [56, 'VENUE'], [34, seq], [52, '20261208-10:00:00']];
++const wide = (count, seq = 1) => frame('0', [...header(seq),
++  ...Array.from({ length: count - 8 }, (_, i) => [20001, i % 10])]);
++const many = (count, build) => Array.from({ length: count }, (_, i) => build(i)).join('\n');
++const display = (log, view) => present(analyse(log), view);
++const sizes = cards => cards.map(card => card.fields.length);
++const account = i => `AC${String(i).padStart(4, '0')}`;
++const accountList = view => view.filters.selects.find(select => select.key === 'account');
++
++afterEach(() => setLanguage('en'));
++
++test('test_present_field_boundaries_keep_order_and_localize_omissions', () => {
++  for (const [locale, one, plural] of [
++    ['en', '1 more field is not shown.', '500 more fields are not shown.'],
++    ['es', 'No se muestra 1 campo más.', 'No se muestran 500 campos más.'],
++  ]) {
++    setLanguage(locale);
++    for (const [count, note] of [[24, null], [2000, null], [2001, one], [2500, plural]]) {
++      const log = wide(count);
++      const [card] = display(log).cards;
++      expect(card.fields.map(({ tag, value }) => `${tag}=${value}`)).toEqual(log.split('|').slice(0, -1).slice(0, 2000));
++      expect(card.moreFields).toBe(note);
++    }
++  }
++});
++
++test('test_present_huge_message_returns_bounded_cloneable_data', () => {
++  const result = analyse(wide(200014));
++  expect(result.decoded[0].fields).toHaveLength(200014);
++  const view = present(result);
++  expect(view.cards[0].fields).toHaveLength(2000);
++  expect(view.cards[0].moreFields).toBe('198,014 more fields are not shown.');
++  expect(JSON.stringify(view).length).toBeLessThan(2000000);
++  expect(structuredClone(view)).toEqual(view);
++}, 30000);
++
++test('test_present_account_values_keep_first_five_hundred_and_selection', () => {
++  for (const [count, note] of [[1204, 'The first 500 of 1,204 values are listed.'],
++    [501, 'The first 500 of 501 values are listed.'], [500, null], [3, null]]) {
++    const log = many(count, i => frame('0', [...header(i + 1), [1, account(count - 1 - i)]]));
++    const result = analyse(log);
++    expect(accountList(present(result))).toMatchObject({
++      values: Array.from({ length: Math.min(count, 500) }, (_, i) => account(i)), more: note,
++    });
++    if (count === 1204) {
++      expect(accountList(present(result, { filters: { account: account(499) } })).selectedIndex).toBe(500);
++      const beyond = present(result, { filters: { account: account(500) } });
++      expect(accountList(beyond).selectedIndex).toBe(0);
++      expect(beyond.cards.map(card => card.number)).toEqual(['#704']);
++      setLanguage('es');
++      expect(accountList(display(log)).more).toBe('Se listan los primeros 500 de 1,204 valores.');
++      setLanguage('en');
++    }
++  }
++});
++
++test('test_present_field_budget_distributes_rows_in_page_order', () => {
++  const frames = (n, count) => many(n, i => wide(count, i + 1));
++  const six = display(frames(6, 3014)).cards;
++  expect(sizes(six)).toEqual([2000, 2000, 2000, 2000, 2000, 0]);
++  expect(six.slice(0, 5).map(card => card.moreFields)).toEqual(Array(5).fill('1,014 more fields are not shown.'));
++  expect(six[5]).toMatchObject({ number: '#6', title: 'Heartbeat', direction: 'CLIENT → VENUE',
++    moreFields: '3,014 more fields are not shown.' });
++  const eight = display(frames(8, 1514)).cards;
++  expect(sizes(eight)).toEqual([1514, 1514, 1514, 1514, 1514, 1514, 916, 0]);
++  expect(eight[6].moreFields).toBe('598 more fields are not shown.');
++  const log = frames(11, 999);
++  const eleven = display(log).cards;
++  expect(sizes(eleven)).toEqual([...Array(10).fill(999), 10]);
++  expect(eleven[10].moreFields).toBe('989 more fields are not shown.');
++  setLanguage('es');
++  expect(display(log).cards[10].moreFields).toBe('No se muestran 989 campos más.');
++});
++
++test('test_present_next_card_page_starts_with_full_field_budget', () => {
++  const result = analyse(many(206, i => wide(i < 200 ? 14 : 3014, i + 1)));
++  const first = present(result).cards;
++  expect(sizes(first)).toEqual(Array(200).fill(14));
++  expect(first.map(card => card.moreFields)).toEqual(Array(200).fill(null));
++  const next = present(result, { page: 2 }).cards;
++  expect(next[0].number).toBe('#201');
++  expect(sizes(next)).toEqual([2000, 2000, 2000, 2000, 2000, 0]);
++  expect(next.map(card => card.moreFields)).toEqual([...Array(5).fill('1,014 more fields are not shown.'),
++    '3,014 more fields are not shown.']);
++});
++
++test('test_present_delimited_records_share_the_field_budget', () => {
++  const csv = (rows, cols) => {
++    const suffix = n => Array.from({ length: cols - 3 }, (_, i) => `${n}${i}`).join(',');
++    return `Symbol,Side,OrderID,${suffix('Memo')}\n${many(rows, i => `ABC,Buy,O${i},${suffix('x')}`)}`;
++  };
++  const eight = display(csv(8, 3000)).cards;
++  expect(sizes(eight)).toEqual([2000, 2000, 2000, 2000, 2000, 0, 0, 0]);
++  expect(eight[0].moreFields).toBe('1,000 more fields are not shown.');
++  expect(eight[7].moreFields).toBe('3,000 more fields are not shown.');
++  const first = display(csv(300, 100)).cards;
++  expect(sizes(first)).toEqual([...Array(100).fill(100), ...Array(100).fill(0)]);
++  expect(first.slice(100).map(card => card.moreFields)).toEqual(Array(100).fill('100 more fields are not shown.'));
++});
++
++test('test_present_findings_budget_limits_later_cards_independently', () => {
++  const result = analyse(many(6, i => frame('0', [...header(i + 1), ...Array(1200).fill([112, ''])])));
++  const { cards } = present(result);
++  const findings = result.decoded[0].findings;
++  expect(findings.length).toBeGreaterThan(2000);
++  expect(cards.map(card => card.findings.length)).toEqual([2000, 2000, 2000, 2000, 2000, 0]);
++  expect(cards[0].findings).toEqual(findings.slice(0, 2000).map(finding => finding.text));
++  const note = count => `${count.toLocaleString('en-US')} more findings are not shown.`;
++  expect(cards[0].moreFindings).toBe(note(findings.length - 2000));
++  expect(cards[5].moreFindings).toBe(note(findings.length));
++  expect(sizes(cards)).toEqual(Array(6).fill(1208));
++  expect(cards[5].fields.at(-2).flagged).toBe(true);
++});
++
++test('test_present_session_page_contains_only_its_notes_and_pair_rules', () => {
++  const sessions = n => analyse(many(n, i => frame('A', [[49, i >= n - 2 ? 'LATE' : `C${i}`],
++    [56, 'VENUE'], [34, 1], ...(i >= n - 2 ? [[50, `D${i}`]] : [])])));
++  const result = sessions(450);
++  const first = present(result).sessions;
++  const last = present(result, { sessionPage: 3 }).sessions;
++  for (const [panel, count] of [[first, 200], [last, 50]]) {
++    expect(panel.rows).toHaveLength(count);
++    expect(panel.notes).toHaveLength(count);
++    panel.rows.forEach(({ caption }, i) => expect(panel.notes[i].startsWith(`${caption}: `)).toBe(true));
++  }
++  expect(first.rules).toEqual([]);
++  expect(last.rules).toHaveLength(1);
++  expect(last.rules[0].text).toMatch(/^LATE ↔ VENUE: /);
++  expect(JSON.stringify(present(sessions(4000)).sessions).length).toBeLessThan(JSON.stringify(first).length * 1.2);
++});
+diff --git a/test/render.test.js b/test/render.test.js
+index 59c0ba8..5a50bd6 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -2493,16 +2493,16 @@ test('test_render_paged_sessions_keep_all_notes_and_rules', () => {
+     + 'The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.');
+   const expectedRules = ['EARLY', 'LATE'].map(client => `${client} ↔ VENUE: `
+     + 'Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.');
+-  for (const [view, range, count] of [[{}, '1 to 200', 200], [{ sessionPage: 7 }, '1,201 to 1,250', 50]]) {
++  for (const [view, range, count, from, pair] of [[{}, '1 to 200', 200, 0, 0], [{ sessionPage: 7 }, '1,201 to 1,250', 50, 1200, 1]]) {
+     render(result, view);
+     expect(select('.session-pager .page-info')?.textContent).toBe(`Sessions ${range} of 1,250`);
+     expect(sessionRows()).toHaveLength(count);
+     expect(Array.from(sessionPanel().children).map(node => node.className)).toEqual([
+-      'pager session-pager', 'session-table', ...expectedNotes.map(() => 'note session-note'), 'pair-rule', 'pair-rule',
++      'pager session-pager', 'session-table', ...Array.from({ length: count }, () => 'note session-note'), 'pair-rule',
+     ]);
+-    expect(texts(sessionNotes())).toEqual(expectedNotes);
+-    expect(texts(all('.pair-rule > .pair-text'))).toEqual(expectedRules);
+-    expect(texts(all('.pair-rule > .pair-switch'))).toEqual(['Read as one session', 'Read as one session']);
++    expect(texts(sessionNotes())).toEqual(expectedNotes.slice(from, from + count));
++    expect(texts(all('.pair-rule > .pair-text'))).toEqual([expectedRules[pair]]);
++    expect(texts(all('.pair-rule > .pair-switch'))).toEqual(['Read as one session']);
+   }
+ });
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,9 @@
+{
+  "id": "D-20261129-7",
+  "action": "retire_hidden",
+  "key": "FXL-36",
+  "tests": [
+    "test/acc-findings.test.js > decode() and analyse() keep their keys; findings are added to each decoded message by analyse()"
+  ],
+  "reason": "acceptance/README.md, section v2.0 step 2: this test pins the keys of a decoded message, and FXL-36 adds `groups` to them on purpose (PRD v2.0 AC-070, approved by Ubay Gonzalez on 2026-11-28, 'v2.0 approved, start phase 2'; design section 19, approved the same day, 'design E approved'; step 2 approved on 2026-11-29, 'yes to both'). Replaced in acc-group-findings.test.js; the test is removed from its file in the commit that carries this decision"
+}

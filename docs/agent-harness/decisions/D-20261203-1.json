@@ -1,0 +1,7 @@
+{
+  "id": "D-20261203-1",
+  "action": "refresh_copies",
+  "key": "FXL-66",
+  "commit": "5417cacc602d9738dcab75760da1c8735f10e3cb",
+  "reason": "New hidden file acc-keep.test.js for FXL-66 (65 hidden files). Checked in a throwaway container: on the landed code at 247a115 four of its six tests fail and the other 900 pass; on a reference build of FXL-66 all 906 pass. No other hidden file changes. The queue is empty and no card reads the copies."
+}

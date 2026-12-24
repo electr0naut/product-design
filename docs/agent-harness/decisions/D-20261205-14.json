@@ -1,0 +1,8 @@
+{
+  "id": "D-20261205-14",
+  "action": "unblock_once",
+  "repo": "recon-desk",
+  "key": "RCD-11",
+  "card": "t_6dfeeeb5",
+  "reason": "RCD-11-block-t_6dfeeeb5-3: the host stopped the gates at cmd_timeout_s 1500 (exit 124) while Recon Desk's mutation run may take 1800 s and, since f24841a, be retried once. Kit 33b8a32 (J-20261205-5 and J-20261205-6, proofs 1017 passed), deployed by Ubay on 2026-12-05 ('deployed') and shown as the kit in STATE.md, gives Recon Desk's gates 4200 s. Let the gatekeeper card run once more. If it blocks again, report and stop."
+}

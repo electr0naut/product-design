@@ -1,0 +1,6 @@
+{
+  "id": "D-20261206-6",
+  "action": "refresh_cards",
+  "key": "FXL-75",
+  "reason": "FXL-75-block-t_754eb10f-1: the ticket was amended at 082afa2 (both source-reading loops of test/filework.test.js move to test/static-checks.test.js; AC2 names five modules; AC3 keeps the gzip search test's behaviour assertions) and Ubay recorded the amended text on the host by hand on 2026-12-06 ('recorded: FXL-75 in /home/ubay/.local/state/agent-harness/tickets'). This puts that text in ticket.md and on the open cards. Nothing is unblocked by this decision."
+}

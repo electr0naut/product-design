@@ -1,0 +1,8 @@
+{
+  "id": "D-20261129-16",
+  "action": "load_tickets",
+  "key": "FXL-43",
+  "tickets": ["FXL-43", "FXL-44", "FXL-45", "FXL-46"],
+  "commit": "c4acccb64d231961ad4b9e7df5e33050d214a02a",
+  "reason": "v2.0 step 3b, readers (PRD US-019; design sections 33 to 40, approved by Ubay Gonzalez on 2026-11-29, 'approved fhe readers draft'; section 41, approved by him on 2026-11-29, '1 agree'). FXL-43 is blocked by FXL-42, which is finished (543 of 543); FXL-44 to FXL-46 follow in order. The copies were refreshed from this commit by D-20261129-15 (applied, design sha256 0d9f20caec72, 44 hidden test files)."
+}

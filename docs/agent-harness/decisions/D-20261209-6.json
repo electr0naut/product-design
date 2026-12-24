@@ -1,0 +1,10 @@
+{
+  "id": "D-20261209-6",
+  "action": "load_tickets",
+  "key": "FXL-85",
+  "tickets": [
+    "FXL-85"
+  ],
+  "commit": "5cc4ec19ebfe3a18e064f065ac3fbd9fba3ac338",
+  "reason": "Fifth ticket of the fix round of the security gate (technical design section 84, PRD v3.2), blocked by FXL-84, which is finished. Limits and permitted test edits agreed by Ubay Gonzalez on 2026-12-08. Loaded alone; copies refreshed from this commit by D-20261209-4 and the renamed hidden test retired by D-20261209-5. Nothing is held."
+}

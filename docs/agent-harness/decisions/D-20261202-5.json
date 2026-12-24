@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-5",
+  "action": "unblock_once",
+  "key": "FXL-61",
+  "card": "t_5ad2eaf4",
+  "reason": "FXL-61-block-t_5ad2eaf4-1: the block is transient; the reviewer profile's finder call did not answer within its 900 seconds (a subprocess timeout, by the form of the message; the gates passed at head 0858beee45c41373c2b67c56383234dc47c2d0dc and nothing was reviewed). Let the reviewer card run once more. If it blocks again, report and stop."
+}

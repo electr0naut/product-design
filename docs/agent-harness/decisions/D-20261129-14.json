@@ -1,0 +1,8 @@
+{
+  "id": "D-20261129-14",
+  "action": "load_tickets",
+  "key": "FXL-41",
+  "tickets": ["FXL-41", "FXL-42"],
+  "commit": "8ad1e6e475309f0c18dfb888d7b03d0a87967f0c",
+  "reason": "v2.0 step 3, second part (design sections 28 and 30, approved by Ubay Gonzalez on 2026-11-29, 'approved'). FXL-41 is blocked by FXL-40, which is finished; FXL-42 is blocked by FXL-41. The copies were refreshed from this commit by D-20261129-13 (applied, design sha256 d3b13e1f5f06, 40 hidden test files)."
+}

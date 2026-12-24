@@ -1,0 +1,459 @@
+From a753687f993121126774bccd672836f9f5990c42 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Sun, 6 Dec 2026 01:17:08 +0100
+Subject: [PATCH] RCD-18: Invalidate sign-offs for material late data
+
+---
+ src/recondesk/api/breaks.py            |   2 +
+ src/recondesk/matching.py              |  60 ++++---
+ src/recondesk/migrations/0012_late.sql |   1 +
+ tests/test_breaks.py                   |   1 +
+ tests/test_late_data.py                | 220 +++++++++++++++++++++++++
+ tests/test_migrate.py                  |  20 +--
+ 6 files changed, 269 insertions(+), 35 deletions(-)
+ create mode 100644 src/recondesk/migrations/0012_late.sql
+ create mode 100644 tests/test_late_data.py
+
+diff --git a/src/recondesk/api/breaks.py b/src/recondesk/api/breaks.py
+index 20ce737..6c8c60c 100644
+--- a/src/recondesk/api/breaks.py
++++ b/src/recondesk/api/breaks.py
+@@ -43,6 +43,7 @@ BREAK_FIELDS = (
+     "opened_at",
+     "closed_at",
+     "suggested_break_id",
++    "late",
+ )
+ 
+ #: The columns read from ``executions``, in the order RCD-6 writes them.
+@@ -354,6 +355,7 @@ def _item(row: tuple[Any, ...]) -> dict[str, Any]:
+         "opened_at": values.write_time(row[8]),
+         "closed_at": None if row[9] is None else values.write_time(row[9]),
+         "suggested_pair": row[10],
++        "late": row[11],
+     }
+ 
+ 
+diff --git a/src/recondesk/matching.py b/src/recondesk/matching.py
+index 5e43781..a980f37 100644
+--- a/src/recondesk/matching.py
++++ b/src/recondesk/matching.py
+@@ -92,7 +92,8 @@ def compare(
+ 
+ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
+     """Match in the caller's transaction; report a pair set change or any break event."""
+-    requested_seq = _lock_day(conn, broker, trade_date)
++    requested_seq, signoff_id = _lock_day(conn, broker, trade_date)
++    signed_off = signoff_id is not None
+     price_tolerance = read_price_tolerance(conn, broker)
+     broker_executions = _executions(conn, "broker", broker, trade_date)
+     internal_executions = _executions(conn, "internal", broker, trade_date)
+@@ -113,7 +114,7 @@ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
+             (AGREE, []) if exec_id in operator_keys
+             else _outcome(broker_execution, internal_execution, price_tolerance)
+         )
+-        if _apply(conn, broker, trade_date, exec_id, outcome, fields):
++        if _apply(conn, broker, trade_date, exec_id, outcome, fields, late=signed_off):
+             break_changed = True
+         if outcome == AGREE and broker_execution is not None and internal_execution is not None:
+             difference = broker_execution["price"] - internal_execution["price"]
+@@ -123,12 +124,19 @@ def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> bool:
+         conn, broker, trade_date, broker_executions, internal_executions, price_tolerance
+     )
+     pairs_changed = _replace_pairs(conn, broker, trade_date, pairs)
++    changed = break_changed or pairs_changed
++    if signed_off and changed:
++        conn.execute(
++            "UPDATE days SET signoff_id = NULL, changed_by_load = last_load_id"
++            " WHERE broker = %s AND trade_date = %s",
++            (broker, trade_date),
++        )
+     conn.execute(
+         "UPDATE days SET matched_seq = %s, last_matched_at = now()"
+         " WHERE broker = %s AND trade_date = %s",
+         (requested_seq, broker, trade_date),
+     )
+-    return break_changed or pairs_changed
++    return changed
+ 
+ 
+ def _operator_pairs(
+@@ -290,24 +298,24 @@ def _as_decimal(value: Any) -> Decimal:
+     return Decimal(str(value))
+ 
+ 
+-def _lock_day(conn: psycopg.Connection, broker: str, trade_date: date) -> int:
+-    """Lock the day's row and answer the ``requested_seq`` read under the lock."""
+-    row = conn.execute(
+-        "SELECT requested_seq FROM days WHERE broker = %s AND trade_date = %s FOR UPDATE",
+-        (broker, trade_date),
+-    ).fetchone()
+-    if row is not None:
+-        return int(row[0])
+-    conn.execute(
+-        "INSERT INTO days (broker, trade_date, requested_seq, matched_seq) VALUES (%s, %s, 0, 0)"
+-        " ON CONFLICT (broker, trade_date) DO NOTHING",
+-        (broker, trade_date),
++def _lock_day(
++    conn: psycopg.Connection, broker: str, trade_date: date
++) -> tuple[int, int | None]:
++    """Lock the day and read its requested sequence and active sign-off under the lock."""
++    select = (
++        "SELECT requested_seq, signoff_id FROM days"
++        " WHERE broker = %s AND trade_date = %s FOR UPDATE"
+     )
+-    row = conn.execute(
+-        "SELECT requested_seq FROM days WHERE broker = %s AND trade_date = %s FOR UPDATE",
+-        (broker, trade_date),
+-    ).fetchone()
+-    return 0 if row is None else int(row[0])
++    scope = (broker, trade_date)
++    row = conn.execute(select, scope).fetchone()
++    if row is None:
++        conn.execute(
++            "INSERT INTO days (broker, trade_date, requested_seq, matched_seq) VALUES (%s, %s, 0, 0)"
++            " ON CONFLICT (broker, trade_date) DO NOTHING",
++            scope,
++        )
++        row = conn.execute(select, scope).fetchone()
++    return (0, None) if row is None else (int(row[0]), row[1])
+ 
+ 
+ def _executions(
+@@ -347,6 +355,8 @@ def _apply(
+     exec_id: str,
+     outcome: str,
+     fields: list[dict[str, str]],
++    *,
++    late: bool,
+ ) -> bool:
+     """Bring the key's break to the outcome; report whether an event was written."""
+     row = conn.execute(
+@@ -358,9 +368,9 @@ def _apply(
+         if outcome == AGREE:
+             return False
+         break_id = conn.execute(
+-            "INSERT INTO breaks (broker, trade_date, exec_id, type, state, fields)"
+-            " VALUES (%s, %s, %s, %s, 'OPEN', %s) RETURNING id",
+-            (broker, trade_date, exec_id, outcome, Jsonb(fields)),
++            "INSERT INTO breaks (broker, trade_date, exec_id, type, state, fields, late)"
++            " VALUES (%s, %s, %s, %s, 'OPEN', %s, %s) RETURNING id",
++            (broker, trade_date, exec_id, outcome, Jsonb(fields), late),
+         ).fetchone()[0]
+         _event(conn, break_id, "OPENED", {"type": outcome})
+         return True
+@@ -370,8 +380,8 @@ def _apply(
+             return False
+         conn.execute(
+             "UPDATE breaks SET type = %s, state = 'OPEN', close_reason = NULL,"
+-            " closed_at = NULL, fields = %s WHERE id = %s",
+-            (outcome, Jsonb(fields), break_id),
++            " closed_at = NULL, fields = %s, late = late OR %s WHERE id = %s",
++            (outcome, Jsonb(fields), late, break_id),
+         )
+         _event(conn, break_id, "REOPENED", {"type": outcome})
+         return True
+diff --git a/src/recondesk/migrations/0012_late.sql b/src/recondesk/migrations/0012_late.sql
+new file mode 100644
+index 0000000..832cb2a
+--- /dev/null
++++ b/src/recondesk/migrations/0012_late.sql
+@@ -0,0 +1 @@
++ALTER TABLE breaks ADD COLUMN late BOOLEAN NOT NULL DEFAULT FALSE;
+diff --git a/tests/test_breaks.py b/tests/test_breaks.py
+index aab96c7..e013688 100644
+--- a/tests/test_breaks.py
++++ b/tests/test_breaks.py
+@@ -66,6 +66,7 @@ BREAK_FIELDS = {
+     "opened_at",
+     "closed_at",
+     "suggested_pair",
++    "late",
+ }
+ 
+ #: The one time form section 3 writes.
+diff --git a/tests/test_late_data.py b/tests/test_late_data.py
+new file mode 100644
+index 0000000..6f5b47a
+--- /dev/null
++++ b/tests/test_late_data.py
+@@ -0,0 +1,220 @@
++"""Late data, sign-off invalidation and sticky break flags (RCD-18)."""
++
++from recondesk import matching
++from test_breaks import BREAK_FIELDS
++from test_brokers import BREAKS, DAYS, PAIRS, _get, _put
++from test_days import _post, _row
++from test_signoffs import DAY, HISTORY, UNSIGNED, _matched_day, _sign
++
++
++def _load(client, row, source="broker"):
++    load = _post(client, [row], source=source)
++    assert load["accepted"] == 1, load
++    return load["id"]
++
++
++def _run(database_url):
++    assert matching.run_pending(database_url) == 1
++
++
++def _correct(client, correction_id="C-1", **changes):
++    return _load(client, _row(record_type="CORRECT", exec_id=correction_id,
++                              ref_exec_id="E-1", **changes))
++
++
++def _assert_invalidated(client, load_id):
++    day = _get(client, DAY)
++    expected = dict(UNSIGNED, changed_after_signoff=True, changed_by_load=load_id)
++    assert {key: day[key] for key in expected} == expected
++    assert day["matching"] is False
++    assert _get(client, DAYS)["items"] == [day]
++    return day
++
++
++def _only_break(client):
++    (item,) = _get(client, BREAKS)["items"]
++    return item
++
++
++def _detail(client, item):
++    return _get(client, f"{BREAKS}/{item['id']}")
++
++
++def _pair(client):
++    (item,) = _get(client, PAIRS)["items"]
++    return item
++
++
++def _execution_ids(pair):
++    return pair["broker_execution"]["id"], pair["internal_execution"]["id"]
++
++
++def test_match_day_signed_day_with_new_missing_execution_lifts_signoff(client, database_url):
++    _matched_day(client, database_url)
++    _sign(client)
++    history = _get(client, HISTORY)
++    load_id = _load(client, _row(exec_id="E-2"))
++    _run(database_url)
++
++    _assert_invalidated(client, load_id)
++    assert len(history) == 1
++    assert _get(client, HISTORY) == history
++    item = _only_break(client)
++    assert (item["exec_id"], item["state"], item["type"]) == ("E-2", "OPEN", "MISSING_INTERNAL")
++    assert item["late"] is True
++    detail = _detail(client, item)
++    assert detail["late"] is True
++    assert [event["event"] for event in detail["events"]] == ["OPENED"]
++
++
++def test_match_day_signed_day_with_reopened_break_marks_it_late(client, database_url):
++    _load(client, _row())
++    _run(database_url)
++    original = _only_break(client)
++    assert original["type"] == "MISSING_INTERNAL"
++    _load(client, _row(), source="internal")
++    _run(database_url)
++    assert _detail(client, original)["state"] == "CLOSED"
++    _sign(client)
++
++    load_id = _correct(client, price="72.51")
++    _run(database_url)
++    _assert_invalidated(client, load_id)
++    reopened = _only_break(client)
++    assert (reopened["id"], reopened["state"], reopened["type"]) == (
++        original["id"], "OPEN", "MISMATCH",
++    )
++    assert reopened["late"] is True
++    detail = _detail(client, reopened)
++    assert detail["late"] is True
++    assert [event["event"] for event in detail["events"]] == ["OPENED", "CLOSED", "REOPENED"]
++
++    # Reopening again without an active sign-off must not clear the late flag.
++    _correct(client, "C-2", price="72.50")
++    _run(database_url)
++    assert _detail(client, original)["state"] == "CLOSED"
++    _correct(client, "C-3", price="72.51")
++    _run(database_url)
++    detail = _detail(client, original)
++    assert detail["state"] == "OPEN"
++    assert detail["late"] is True
++    assert detail["events"][-1]["event"] == "REOPENED"
++    _assert_invalidated(client, load_id)
++
++
++def test_match_day_signed_day_with_repeats_preserves_signoff(client, database_url):
++    _matched_day(client, database_url)
++    signed = _sign(client)
++    history = _get(client, HISTORY)
++    repeat = _post(client, [_row()])
++    assert (repeat["accepted"], repeat["repeats"]) == (0, 1)
++    assert matching.run_pending(database_url) == 0
++    assert _get(client, DAY) == signed
++    assert signed["changed_after_signoff"] is False
++    assert signed["changed_by_load"] is None
++    assert len(history) == 1
++    assert _get(client, HISTORY) == history
++
++    # In contrast, a load that changes the match lifts the same sign-off.
++    load_id = _load(client, _row(exec_id="E-2"))
++    _run(database_url)
++    _assert_invalidated(client, load_id)
++
++
++def test_match_day_exact_pair_corrected_to_tolerance_lifts_signoff(client, database_url):
++    _put(client, "0.01")
++    _matched_day(client, database_url)
++    signed = _sign(client)
++    before = _pair(client)
++    assert before["basis"] == "EXACT"
++
++    load_id = _correct(client, price="72.51")
++    _run(database_url)
++    after = _pair(client)
++    assert _execution_ids(after) == _execution_ids(before)
++    assert after["basis"] == "TOLERANCE"
++    assert _get(client, BREAKS)["items"] == []
++    assert _assert_invalidated(client, load_id)["counts"]["agree"] == signed["counts"]["agree"] == 1
++
++
++def test_match_day_executed_at_only_correction_preserves_signoff(client, database_url):
++    _matched_day(client, database_url)
++    signed = _sign(client)
++    history = _get(client, HISTORY)
++    before = _pair(client)
++    new_time = "2026-02-03T14:31:00Z"
++    assert before["broker_execution"]["executed_at"] != new_time
++    _correct(client, executed_at=new_time)
++    _run(database_url)
++
++    after = _pair(client)
++    assert _execution_ids(after) == _execution_ids(before)
++    assert after["basis"] == before["basis"] == "EXACT"
++    assert after["broker_execution"]["executed_at"] == new_time
++    day = _get(client, DAY)
++    for key in UNSIGNED:
++        assert day[key] == signed[key]
++    assert day["signed_off"] is True
++    assert day["changed_after_signoff"] is False
++    assert day["changed_by_load"] is None
++    assert _get(client, HISTORY) == history
++    assert _get(client, BREAKS)["items"] == []
++
++    # Changing a compared field on that execution does lift the sign-off.
++    load_id = _correct(client, "C-2", executed_at=new_time, price="72.51")
++    _run(database_url)
++    _assert_invalidated(client, load_id)
++
++
++def test_signoff_late_break_closed_allows_new_signoff(client, database_url):
++    _matched_day(client, database_url)
++    _sign(client)
++    (original_signoff,) = _get(client, HISTORY)
++    new = _row(exec_id="E-2")
++    opening_load = _load(client, new)
++    _run(database_url)
++    opened = _only_break(client)
++    assert opened["late"] is True
++
++    assert _load(client, new, source="internal") != opening_load
++    _run(database_url)
++    _assert_invalidated(client, opening_load)
++    closed = _only_break(client)
++    assert (closed["id"], closed["state"], closed["late"]) == (opened["id"], "CLOSED", True)
++    signed = _sign(client)
++    assert signed["signed_off"] is True
++    assert signed["changed_after_signoff"] is False
++    assert signed["changed_by_load"] is None
++    assert _get(client, DAY) == signed
++    first, second = _get(client, HISTORY)
++    assert first == original_signoff
++    assert second["id"] > first["id"]
++    assert second["signed_at"] == signed["signed_off_at"]
++    assert _detail(client, closed)["late"] is True
++
++
++def test_break_never_signed_off_day_is_not_late(client, database_url):
++    _load(client, _row())
++    _run(database_url)
++    assert _get(client, HISTORY) == []
++    item = _only_break(client)
++    assert item.keys() == BREAK_FIELDS
++    assert item["state"] == "OPEN"
++    assert item["late"] is False
++    detail = _detail(client, item)
++    assert detail.keys() == BREAK_FIELDS | {"events"}
++    assert detail["late"] is False
++
++
++def test_break_created_before_signoff_stays_not_late(client, database_url):
++    _load(client, _row())
++    _run(database_url)
++    opened = _only_break(client)
++    assert opened["late"] is False
++    _load(client, _row(), source="internal")
++    _run(database_url)
++    closed = _detail(client, opened)
++    assert closed["state"] == "CLOSED"
++    assert closed["late"] is False
++    _sign(client)
++    assert _detail(client, opened) == closed
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index a4324c1..f0c828a 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -47,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+-    assert migrate.current(database_url) == 11
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
++    assert migrate.current(database_url) == 12
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -122,9 +122,9 @@ def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
+     assert migrate.upgrade(database_url, tmp_path) == [1, 2]
+ 
+     _insert_execution(database_url, "SELL")
+-    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7, 8, 9, 10, 11]
+-    assert migrate.current(database_url) == 11
+-    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
++    assert migrate.upgrade(database_url) == [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
++    assert migrate.current(database_url) == 12
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+     with psycopg.connect(database_url, autocommit=True) as conn:
+         kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
+     assert [tuple(row) for row in kept] == [("E-1", "SELL")]
+@@ -153,7 +153,7 @@ def test_upgrade_v4_with_stored_executions_backfills_version_one(tmp_path, setti
+     _insert_execution(database_url, "SELL_SHORT")
+     with psycopg.connect(database_url) as conn:
+         execution_id, load_id = conn.execute("SELECT id, load_id FROM executions").fetchone()
+-    assert migrate.upgrade(database_url) == [5, 6, 7, 8, 9, 10, 11]
++    assert migrate.upgrade(database_url) == [5, 6, 7, 8, 9, 10, 11, 12]
+     uri = f"/api/v1/executions/{execution_id}"
+     auth = ("operator", settings.operator_password)
+     with TestClient(create_app(settings)) as client:
+@@ -212,7 +212,7 @@ def test_upgrade_v5_with_existing_load_defaults_held_to_zero(tmp_path, settings,
+             "INSERT INTO loads (source, filename, loaded_by, loaded_at, accepted, repeats, rejected)"
+             " VALUES ('internal', 'old.csv', 'tester', '2026-02-03T14:30:00Z', 2, 1, 3) RETURNING id"
+         ).fetchone()
+-    assert migrate.upgrade(database_url) == [6, 7, 8, 9, 10, 11]
++    assert migrate.upgrade(database_url) == [6, 7, 8, 9, 10, 11, 12]
+     auth = ("viewer", settings.viewer_password)
+     with TestClient(create_app(settings)) as client:
+         load = client.get(f"/api/v1/loads/{load_id}", auth=auth)
+-- 
+2.43.0
+

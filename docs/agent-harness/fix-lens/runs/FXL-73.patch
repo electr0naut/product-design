@@ -1,0 +1,418 @@
+From 4d605b7afd0d5e7e70f89da353fc2d3b4ab3157b Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sat, 5 Dec 2026 18:43:10 +0100
+Subject: [PATCH] FXL-73 Paginate sessions and trading summary
+
+---
+ src/main.js           |  12 +++++
+ src/present.js        |  29 ++++++----
+ src/render.js         |  23 +++++---
+ test/filepage.test.js |  35 +++++++++++++
+ test/page.test.js     | 119 ++++++++++++++++++++++++++++++++++++++++++
+ test/render.test.js   |  46 ++++++++++++++++
+ 6 files changed, 247 insertions(+), 17 deletions(-)
+
+diff --git a/src/main.js b/src/main.js
+index f48afc9..e36a4d7 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -92,6 +92,7 @@ const handlers = {
+       view.orderId = null;
+       view.orderMessage = null;
+       view.page = 1;
++      delete view.tradePage;
+       latest = undefined;
+       phase = 'rules';
+       showProgress();
+@@ -111,6 +112,16 @@ const handlers = {
+     view.orderPage = page;
+     renderCurrent();
+   },
++  setSessionPage(page) {
++    if (isBusy()) return;
++    view.sessionPage = page;
++    renderCurrent();
++  },
++  setTradePage(page) {
++    if (isBusy()) return;
++    view.tradePage = page;
++    renderCurrent();
++  },
+ };
+ function scrollResults() {
+   document.querySelector('.results').scrollIntoView?.();
+@@ -128,6 +139,7 @@ function renderCurrent(scroll = false) {
+ }
+ function renderFirstPage() {
+   view.page = 1;
++  delete view.tradePage;
+   renderCurrent();
+ }
+ 
+diff --git a/src/present.js b/src/present.js
+index cae1401..d3352d9 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -91,20 +91,24 @@ function endpoint({ compId, subId, locationId }) {
+ const sessionTime = sendingTime => sendingTime == null ? NOT_AVAILABLE : time(sendingTime);
+ 
+ 
+-function sessionsOf(sessions, pairs, chosenId) {
+-  const notes = [];
+-  const rows = sessions.map(session => {
+-    const { id, a, b, beginString, count, first, last, gaps, tooLow, resends, rejects, restarts, late } = session;
++const sessionCaption = ({ a, b }) => `${endpoint(a)} ↔ ${endpoint(b)}`;
++
++function sessionsOf(sessions, pairs, chosenId, requestedPage) {
++  const info = pageOf(sessions, requestedPage);
++  const rows = info.items.map(session => {
++    const { id, beginString, count, first, last, gaps, tooLow, resends, rejects, restarts, late } = session;
+     const selected = id === chosenId;
+-    const caption = `${endpoint(a)} ↔ ${endpoint(b)}`;
+-    const note = session.heartbeat?.note;
+-    if (note != null) notes.push(`${caption}: ${note}`);
+     return {
+-      selected, caption, beginString, clean: session.cleanEnd === true, filter: selected ? null : id,
++      selected, caption: sessionCaption(session), beginString, clean: session.cleanEnd === true, filter: selected ? null : id,
+       cells: [`${count.ab} → · ${count.ba} ←`, sessionTime(first), sessionTime(last),
+         gaps, tooLow, resends, rejects, restarts, late],
+     };
+   });
++  const notes = [];
++  for (const session of sessions) {
++    const note = session.heartbeat?.note;
++    if (note != null) notes.push(`${sessionCaption(session)}: ${note}`);
++  }
+   const rules = pairs.filter(({ basis }) => basis !== 'single').map(({ key, rule, compIds, text }) => {
+     const next = rule === 'comp' ? 'sub' : 'comp';
+     return {
+@@ -112,7 +116,7 @@ function sessionsOf(sessions, pairs, chosenId) {
+       label: next === 'sub' ? 'Separate by SubID and LocationID' : 'Read as one session',
+     };
+   });
+-  return { rows, notes, rules };
++  return { rows, notes, rules, pager: pagerOf(info, false, 'sessions') };
+ }
+ 
+ function pagerOf(info, narrowed, nouns) {
+@@ -440,6 +444,8 @@ export function prepareView(result, view, fileContext, pasteText, searchNumbers)
+   });
+   const project = details => {
+     const { stats, trades } = narrowed ? summaries() : (shared.summaries ??= summaries());
++    // Page the already aggregated symbols, never the messages contributing to their totals.
++    const tradeInfo = pageOf(trades.rows, view?.tradePage);
+     const listed = isFiltered ? matchingOrders(orders, passingNumbers)
+       : (shared.listed ??= matchingOrders(orders, passingNumbers));
+     const options = (shared.options ??= filterOptions(result.decoded));
+@@ -448,7 +454,7 @@ export function prepareView(result, view, fileContext, pasteText, searchNumbers)
+     return {
+       story,
+       stats: narrowed ? stats : stats.map(stat => ({ ...stat })),
+-      trades: narrowed ? trades : { ...trades, rows: trades.rows.map(row => [...row]) },
++      trades: { ...trades, rows: tradeInfo.items.map(row => [...row]), pager: pagerOf(tradeInfo, narrowed, 'symbols') },
+       orderList: orders.length ? orderListOf(listed, byNumber, view?.orderPage, group?.numbers[0], isFiltered) : null,
+       filters: controls,
+       pager: pagerOf(info, narrowed, nouns),
+@@ -462,7 +468,8 @@ export function prepareView(result, view, fileContext, pasteText, searchNumbers)
+         return card;
+       }),
+       empty: info.items.length ? null : total === 0 ? reader.empty : `No ${nouns} match the current filters.`,
+-      sessions: has.sessions && result.sessions?.length ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session) : null,
++      sessions: has.sessions && result.sessions?.length
++        ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session, view?.sessionPage) : null,
+     };
+   };
+   return { records, present: project };
+diff --git a/src/render.js b/src/render.js
+index e50e03b..c195f5b 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -39,10 +39,11 @@ function drawStats(section, stats) {
+ 
+ const TRADE_COLUMNS = ['Symbol', 'Buy orders', 'Bought', 'Avg buy', 'Sell orders', 'Sold', 'Avg sell', 'Net'];
+ 
+-function drawTrades(section, { rows, empty, note, unmatched, leftOut }) {
++function drawTrades(section, { rows, empty, note, unmatched, leftOut, pager }, handlers) {
+   const trades = add(section, 'div', 'trades');
+   if (empty != null) add(trades, 'p', 'empty', empty);
+   else {
++    if (pager) drawPager(trades, pager, destination => handlers?.setTradePage?.(destination), 'trade-pager');
+     const body = tableBody(trades, 'trade-table', TRADE_COLUMNS);
+     for (const values of rows) {
+       const row = add(body, 'tr');
+@@ -82,8 +83,9 @@ function drawFilters(section, { selects, findings, file, clear }, handlers) {
+ const SESSION_COLUMNS = ['Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low',
+   'Resends', 'Rejects', 'Restarts', 'Late'];
+ 
+-function drawSessions(section, { rows, notes, rules }, handlers) {
++function drawSessions(section, { rows, notes, rules, pager }, handlers) {
+   const panel = add(section, 'div', 'sessions');
++  if (pager) drawPager(panel, pager, destination => handlers?.setSessionPage?.(destination), 'session-pager');
+   const body = tableBody(panel, 'session-table', SESSION_COLUMNS);
+   for (const { selected, caption, beginString, clean, filter, cells } of rows) {
+     const row = add(body, 'tr');
+@@ -103,8 +105,17 @@ function drawSessions(section, { rows, notes, rules }, handlers) {
+ }
+ 
+ const PAGER_CONTROLS = [['page-first', 'First'], ['page-prev', 'Previous'], ['page-next', 'Next'], ['page-last', 'Last']];
+-function drawPager(section, { label, destinations, disabled }, goTo, isOrderPager = false) {
+-  const pager = isOrderPager ? add(section, 'nav', 'pager order-pager') : add(section, 'nav', 'pager');
++function pagerNav(section, panelClass) {
++  switch (panelClass) {
++    case 'session-pager': return add(section, 'nav', 'pager session-pager');
++    case 'trade-pager': return add(section, 'nav', 'pager trade-pager');
++    case 'order-pager': return add(section, 'nav', 'pager order-pager');
++    default: return add(section, 'nav', 'pager');
++  }
++}
++
++function drawPager(section, { label, destinations, disabled }, goTo, panelClass) {
++  const pager = pagerNav(section, panelClass);
+   add(pager, 'span', 'page-info', label);
+   for (const [i, [className, text]] of PAGER_CONTROLS.entries()) {
+     button(pager, className, text, () => goTo(destinations[i]), disabled[i]);
+@@ -134,7 +145,7 @@ function drawOrderList(section, { rows, pager }, handlers) {
+     if (flagged) add(row, 'td', 'flagged', findings);
+     else add(row, 'td', null, findings);
+   }
+-  if (pager) drawPager(panel, pager, destination => handlers?.setOrderPage?.(destination), true);
++  if (pager) drawPager(panel, pager, destination => handlers?.setOrderPage?.(destination), 'order-pager');
+ }
+ 
+ // Translate the presentation's highlights to the fixed CSS classes used by the page.
+@@ -227,7 +238,7 @@ export function draw(presented, handlers) {
+   const { story, stats, trades, orderList, filters, pager, sessions, cards, empty } = presented;
+   if (story) drawOrderStory(summary, story, handlers);
+   drawStats(summary, stats);
+-  drawTrades(summary, trades);
++  drawTrades(summary, trades, handlers);
+   if (orderList) drawOrderList(summary, orderList, handlers);
+   drawFilters(summary, filters, handlers);
+   drawTimeline(timeline, presented.timeline, handlers);
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index 649673f..b4f7ca9 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -963,3 +963,38 @@ test('test_filepage_search_ignores_failed_stale_view', async () => {
+   expect(get('#file-note').hidden).toBe(true);
+   expect(get('#decode .card').textContent).toContain('FILE');
+ });
++
++test('test_filepage_panel_pagers_keep_independent_view_positions', async () => {
++  await start(true);
++  const log = Array.from({ length: 403 }, (_, index) => {
++    const n = index + 1;
++    return frame('D', [[49, 'CLIENT'], [56, `VENUE${n}`], [34, 1], [11, `C${n}`],
++      [55, `SYM${String(n).padStart(3, '0')}`], [54, '1'], [38, '1']]);
++  }).join('\n');
++  const worker = choose(file('pages.log', log));
++  await worker.flush();
++  expect(worker.posts.at(-1)).toMatchObject({ type: 'view', view: defaultView() });
++  expect(worker.posts.at(-1).view).not.toHaveProperty('sessionPage');
++  expect(worker.posts.at(-1).view).not.toHaveProperty('tradePage');
++  const labels = () => ['#summary > .pager', '.session-pager', '.trade-pager']
++    .map(selector => get(`${selector} .page-info`)?.textContent);
++  const numbers = () => all('#decode .card-head .num').map(node => node.textContent);
++  const secondPage = Array.from({ length: 200 }, (_, i) => `#${i + 201}`);
++  const click = async selector => {
++    press(selector);
++    await worker.flush();
++  };
++  await click('#decode .page-next');
++  expect(labels()).toEqual(['Messages 201 to 400 of 403', 'Sessions 1 to 200 of 403', 'Symbols 1 to 200 of 403']);
++  expect(numbers()).toEqual(secondPage);
++  await click('.session-pager .page-next');
++  expect(labels()).toEqual(['Messages 201 to 400 of 403', 'Sessions 201 to 400 of 403', 'Symbols 1 to 200 of 403']);
++  expect(numbers()).toEqual(secondPage);
++  await click('.trade-pager .page-next');
++  expect(labels()).toEqual(['Messages 201 to 400 of 403', 'Sessions 201 to 400 of 403', 'Symbols 201 to 400 of 403']);
++  expect(numbers()).toEqual(secondPage);
++  await click('#decode .page-next');
++  expect(labels()).toEqual(['Messages 401 to 403 of 403', 'Sessions 201 to 400 of 403', 'Symbols 201 to 400 of 403']);
++  expect(numbers()).toEqual(['#401', '#402', '#403']);
++  expect(scroll).toHaveBeenCalledTimes(2);
++});
+diff --git a/test/page.test.js b/test/page.test.js
+index dfbe86f..f5193b4 100644
+--- a/test/page.test.js
++++ b/test/page.test.js
+@@ -716,3 +716,122 @@ test('test_page_search_form_follows_paste_lifecycle', async () => {
+   expect(get('#decode .card').textContent).toContain('replacement');
+   expect(pageTexts('#summary .stat')).toContain('1 message');
+ });
++
++const sessionRange = () => get('.session-pager .page-info')?.textContent;
++const tradeRange = () => get('.trade-pager .page-info')?.textContent;
++const symbolRows = () => pageTexts('.trade-table tbody td:first-child');
++const namesInRange = (first, last, name) => Array.from({ length: last - first + 1 }, (_, i) => name(i + first));
++const symbol = n => `SYM${String(n).padStart(3, '0')}`;
++const caption = n => `CLIENT ↔ VENUE${n}`;
++const buttonStates = group => [...document.querySelectorAll(`${group} button`)].map(button => button.disabled);
++
++function marketFrames(count, { separate = false, tail = 0, sharedOrder = false } = {}) {
++  return namesInRange(1, count, n => {
++    const keep = n <= count - tail;
++    return scopedFrame('D', keep ? 'CLIENT' : 'OTHER', separate ? `VENUE${n}` : 'VENUE',
++      [34, separate ? 1 : n], [11, sharedOrder && keep ? 'SHARED' : `C${n}`],
++      [55, symbol(n)], [54, '1'], [38, '1'], [58, keep ? 'needle' : 'other']);
++  });
++}
++
++function selectSender(value) {
++  const sender = senderFilter();
++  sender.value = value;
++  sender.dispatchEvent(new Event('change', { bubbles: true }));
++}
++
++test('test_page_450_sessions_navigates_exact_ranges', async () => {
++  await start();
++  decodeFrames(namesInRange(1, 450, n => scopedFrame('0', 'CLIENT', `VENUE${n}`, [34, 1])));
++  expect(get('#summary > div.sessions > nav.pager.session-pager + table.session-table')).not.toBeNull();
++  expect(get('#summary > nav.session-pager')).toBeNull();
++  const expectSlice = (first, last, disabled) => {
++    expect(sessionRange()).toBe(`Sessions ${first} to ${last} of 450`);
++    expect(sessionCaptions()).toEqual(namesInRange(first, last, caption));
++    expect(buttonStates('.session-pager')).toEqual(disabled);
++  };
++  expectSlice(1, 200, [true, true, false, false]);
++  press('.session-pager .page-next');
++  expectSlice(201, 400, [false, false, false, false]);
++  press('.session-pager .page-last');
++  expectSlice(401, 450, [false, false, true, true]);
++  press('.session-pager .page-prev');
++  expectSlice(201, 400, [false, false, false, false]);
++  press('.session-pager .page-first');
++  expectSlice(1, 200, [true, true, false, false]);
++});
++
++test('test_page_250_symbols_pages_until_filter_leaves_three', async () => {
++  await start();
++  decodeFrames(marketFrames(250, { tail: 3 }));
++  expect(get('#summary > div.trades > nav.pager.trade-pager + table.trade-table')).not.toBeNull();
++  expect(pageTexts('.trade-pager button')).toEqual(['First', 'Previous', 'Next', 'Last']);
++  expect(tradeRange()).toBe('Symbols 1 to 200 of 250');
++  expect(symbolRows()).toEqual(namesInRange(1, 200, symbol));
++  expect(buttonStates('.trade-pager')).toEqual([true, true, false, false]);
++  press('.trade-pager .page-next');
++  expect(tradeRange()).toBe('Symbols 201 to 250 of 250');
++  expect(symbolRows()).toEqual(namesInRange(201, 250, symbol));
++  expect(buttonStates('.trade-pager')).toEqual([false, false, true, true]);
++  selectSender('OTHER');
++  expect(get('.trade-pager')).toBeNull();
++  expect(symbolRows()).toEqual(namesInRange(248, 250, symbol));
++});
++
++async function startOnSecondTradePage(sharedOrder = false) {
++  await start();
++  decodeFrames(marketFrames(250, { tail: 25, sharedOrder }));
++  press('.trade-pager .page-next');
++  expect(tradeRange()).toBe('Symbols 201 to 250 of 250');
++}
++
++function expectFirstScopedTradePage() {
++  expect(tradeRange()).toBe('Symbols 1 to 200 of 225 shown');
++  expect(symbolRows()).toEqual(namesInRange(1, 200, symbol));
++}
++
++test('test_page_trade_filter_from_second_page_resets_to_first', async () => {
++  await startOnSecondTradePage();
++  selectSender('CLIENT');
++  expectFirstScopedTradePage();
++});
++
++test('test_page_trade_search_from_second_page_resets_to_first', async () => {
++  await startOnSecondTradePage();
++  submitSearch('needle');
++  expectFirstScopedTradePage();
++});
++
++test('test_page_trade_order_pick_from_second_page_resets_to_first', async () => {
++  // Synthetic messages deliberately reuse a single scoped order ID across symbols.
++  await startOnSecondTradePage(true);
++  expect(orderFirstPick()).toBe('SHARED');
++  press('.order-table tbody tr:first-child .order-pick');
++  expect(get('.order-story strong')?.textContent).toBe('SHARED');
++  expectFirstScopedTradePage();
++  press('.trade-pager .page-next');
++  expect(tradeRange()).toBe('Symbols 201 to 225 of 225 shown');
++  press('.order-story .show-all');
++  expect(tradeRange()).toBe('Symbols 1 to 200 of 250');
++});
++
++test('test_page_session_trade_and_message_pagers_keep_independent_positions', async () => {
++  await start();
++  decodeFrames(marketFrames(403, { separate: true }));
++  const expectPanels = (messageFirst, messageLast, sessionFirst, sessionLast, tradeFirst, tradeLast) => {
++    expect(messagePageInfo()).toBe(`Messages ${messageFirst} to ${messageLast} of 403`);
++    expect(pageCards()).toEqual(namesInRange(messageFirst, messageLast, n => `#${n}`));
++    expect(sessionRange()).toBe(`Sessions ${sessionFirst} to ${sessionLast} of 403`);
++    expect(sessionCaptions()).toEqual(namesInRange(sessionFirst, sessionLast, caption));
++    expect(tradeRange()).toBe(`Symbols ${tradeFirst} to ${tradeLast} of 403`);
++    expect(symbolRows()).toEqual(namesInRange(tradeFirst, tradeLast, symbol));
++  };
++  press('#decode .page-next');
++  expectPanels(201, 400, 1, 200, 1, 200);
++  press('.session-pager .page-next');
++  expectPanels(201, 400, 201, 400, 1, 200);
++  press('.trade-pager .page-next');
++  expectPanels(201, 400, 201, 400, 201, 400);
++  press('#decode .page-next');
++  expectPanels(401, 403, 201, 400, 201, 400);
++});
+diff --git a/test/render.test.js b/test/render.test.js
+index ddce613..59c0ba8 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -2482,3 +2482,49 @@ test('test_draw_after_emptying_result_preserves_presented_page', async () => {
+   expect(result).toEqual({});
+   expect(capturePage(handlers => rendering.draw(structuredClone(saved), handlers))).toEqual(expected);
+ });
++
++test('test_render_paged_sessions_keep_all_notes_and_rules', () => {
++  const sender = i => i < 2 ? 'EARLY' : i >= 1248 ? 'LATE' : `CLIENT${i}`;
++  const desk = i => i < 2 || i >= 1248 ? `D${i}` : '';
++  const log = Array.from({ length: 1250 }, (_, i) => partyFrame('A', sender(i), 'VENUE',
++    ...(desk(i) ? [[50, desk(i)]] : []), [34, 1]));
++  const result = analyse(log.join('\n'));
++  const expectedNotes = log.map((_, i) => `${sender(i)}${desk(i) ? `/${desk(i)}` : ''} ↔ VENUE: `
++    + 'The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.');
++  const expectedRules = ['EARLY', 'LATE'].map(client => `${client} ↔ VENUE: `
++    + 'Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.');
++  for (const [view, range, count] of [[{}, '1 to 200', 200], [{ sessionPage: 7 }, '1,201 to 1,250', 50]]) {
++    render(result, view);
++    expect(select('.session-pager .page-info')?.textContent).toBe(`Sessions ${range} of 1,250`);
++    expect(sessionRows()).toHaveLength(count);
++    expect(Array.from(sessionPanel().children).map(node => node.className)).toEqual([
++      'pager session-pager', 'session-table', ...expectedNotes.map(() => 'note session-note'), 'pair-rule', 'pair-rule',
++    ]);
++    expect(texts(sessionNotes())).toEqual(expectedNotes);
++    expect(texts(all('.pair-rule > .pair-text'))).toEqual(expectedRules);
++    expect(texts(all('.pair-rule > .pair-switch'))).toEqual(['Read as one session', 'Read as one session']);
++  }
++});
++
++test('test_render_200_session_and_symbol_rows_omit_panel_pagers', () => {
++  const frames = Array.from({ length: 201 }, (_, i) => partyFrame('D', i < 2 ? 'CLIENT' : `CLIENT${i}`, 'VENUE',
++    ...(i < 2 ? [[50, `D${i}`]] : []), [34, 1], [11, `C${i}`], [55, `SYM${i}`], [54, '1'], [38, '1']));
++  // Compare the true threshold with one row over it, then check the old panel structure.
++  render(analyse(frames.join('\n')));
++  expect(select('.session-pager .page-info')?.textContent).toBe('Sessions 1 to 200 of 201');
++  expect(select('.trade-pager .page-info')?.textContent).toBe('Symbols 1 to 200 of 201');
++  render(analyse(frames.slice(0, 200).join('\n')), { sessionPage: 5, tradePage: 5 });
++  expect(all('.session-pager, .trade-pager')).toHaveLength(0);
++  expect(sessionRows()).toHaveLength(200);
++  expect(all('.trade-table tbody tr')).toHaveLength(200);
++  expect(texts(all('.session-table th'))).toEqual([
++    'Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low', 'Resends', 'Rejects', 'Restarts', 'Late',
++  ]);
++  expect(texts(all('.trade-table th'))).toEqual([
++    'Symbol', 'Buy orders', 'Bought', 'Avg buy', 'Sell orders', 'Sold', 'Avg sell', 'Net',
++  ]);
++  expect(childrenNames(sessionPanel())).toEqual([
++    'table.session-table', ...Array(200).fill('p.note session-note'), 'p.pair-rule',
++  ]);
++  expect(childrenNames(select('div.trades'))).toEqual(['table.trade-table', 'p.note']);
++});
+-- 
+2.43.0
+

@@ -1,0 +1,1073 @@
+From 92edb15d9727e883640de86854e6386177aa3822 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 7 Dec 2026 14:20:41 +0100
+Subject: [PATCH] FXL-78: Localize presentation, drawing, and file work
+
+---
+ src/filework.js             |  46 ++--
+ src/i18n/index.js           |   5 +-
+ src/paging.js               |  17 +-
+ src/present.js              | 148 ++++++++-----
+ src/render.js               |  50 +++--
+ test/view-file-i18n.test.js | 423 ++++++++++++++++++++++++++++++++++++
+ 6 files changed, 597 insertions(+), 92 deletions(-)
+ create mode 100644 test/view-file-i18n.test.js
+
+diff --git a/src/filework.js b/src/filework.js
+index ed47611..d9fcbd8 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -2,6 +2,7 @@ import { createPieceReader, PIECE_BYTES } from './pieces.js';
+ import { coreRecord, valueOf } from './core.js';
+ import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
+ import { fileMatcher, fileSearch, prepareView } from './present.js';
++import { setLanguage, t, tn } from './i18n/index.js';
+ 
+ const SNIFF_BYTES = 65_536;
+ // Limit the amount a single transform write can inflate before backpressure applies.
+@@ -15,14 +16,14 @@ async function readBytes(file, start, end) {
+ 
+ function binaryReason(prefix, name) {
+   if (prefix.length >= 4 && captureMagics.includes(new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(0))) {
+-    return `${name} is a network capture. FIX Lens cannot read it yet.`;
++    return t('filework.capture', { name });
+   }
+-  return prefix.includes(0) ? `${name} is not a text file.` : null;
++  return prefix.includes(0) ? t('filework.notText', { name }) : null;
+ }
+ 
+ class DamagedGzip extends Error {
+   constructor(file) {
+-    super(`${file.name} is damaged and cannot be read`);
++    super(t('filework.damaged', { name: file.name }));
+     this.file = file;
+   }
+ }
+@@ -155,12 +156,26 @@ function compareSources(a, b) {
+     (x.lastModified ?? -Infinity) - (y.lastModified ?? -Infinity);
+ }
+ 
++// The framing error only exposes the rendered sentence. Recover its problem
++// through the catalog framing template so it can be placed in this file's terms.
++function problemOf(error) {
++  const mark = '\u0000';
++  const frame = t('framing.error', { number: error.number, problem: mark, position: error.position });
++  const [before, after] = frame.split(mark);
++  if (!before || !after || !error.text.startsWith(before) || !error.text.endsWith(after)) return error.text;
++  return error.text.slice(before.length, error.text.length - after.length);
++}
++
+ function fileError({ error, offset, line, column }, source) {
+-  const place = source ? `${source.file.name}, ` : '';
+   const localLine = source ? line - source.lineBase : line;
+   const localColumn = source ? Math.min(column, offset - source.start + 1) : column;
+   const errorColumn = localColumn + error.position - (offset + 1);
+-  return { ...error, text: error.text.replace(/ at position \d+$/, () => ` at ${place}line ${localLine}, column ${errorColumn}`) };
++  const problem = problemOf(error);
++  const text = source
++    ? t('filework.errorAtFile', { number: error.number, problem, file: source.file.name,
++      line: localLine, column: errorColumn })
++    : t('filework.errorAt', { number: error.number, problem, line: localLine, column: errorColumn });
++  return { ...error, text };
+ }
+ 
+ // Reserve literal names too, so no choice can select multiple source files.
+@@ -234,9 +249,11 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+       files: set.sources.map(source => source.stats), duplicates: set.duplicates });
+   }
+ 
+-  async function open(input) {
++  async function open(input, language) {
++    // Every open, including a failing one, selects the language before any read.
++    setLanguage(language);
+     current = null;
+-    if (!Array.isArray(input) || !input.length) throw new Error('Open at least one file.');
++    if (!Array.isArray(input) || !input.length) throw new Error(t('filework.openOne'));
+     const { files, duplicates } = uniqueFiles(input);
+     const inputs = [];
+     try {
+@@ -282,7 +299,8 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+       stats: { name: file.name, bytes: file.size, messages: 0, first: null, last: null } }));
+     const bytes = sources.reduce((sum, { file }) => sum + file.size, 0);
+     const multi = sources.length > 1;
+-    const set = { name: multi ? `${sources.length} files` : sources[0].file.name, bytes, duplicates, sources };
++    const set = { name: multi ? t('filework.files', { count: sources.length }) : sources[0].file.name,
++      bytes, duplicates, sources };
+     const reader = createPieceReader();
+     const records = [];
+     const errors = [];
+@@ -381,7 +399,7 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     const messages = count();
+     progress(set, reading(sources.at(-1).file), messages);
+     const result = analyseRecords(records, errors, {}, step => progress(set, step, messages));
+-    const metadata = { ...result.reader, empty: 'No FIX messages found in the file.' };
++    const metadata = { ...result.reader, empty: t('filework.empty') };
+     if (locations) set.fileContext = { locations, names: displayNames(sources) };
+     complete(set, { ...result, reader: metadata }, messages);
+   }
+@@ -457,13 +475,15 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+ 
+   async function work(message, request) {
+     const type = message?.type;
+-    if (type === 'open') return open(message.files);
+-    if (type !== 'view' && type !== 'rules' && type !== 'order') throw new Error(`Unknown message type: ${String(type)}`);
+-    if (!current) throw new Error('No file is ready.');
++    if (type === 'open') return open(message.files, message.language);
++    if (type !== 'view' && type !== 'rules' && type !== 'order') {
++      throw new Error(t('filework.unknownType', { type: String(type) }));
++    }
++    if (!current) throw new Error(t('filework.notReady'));
+ 
+     const { set, result, messages } = current;
+     if (type === 'order') {
+-      if (!isPermutation(message.order, set.sources.length)) throw new Error('Order must list every file index once.');
++      if (!isPermutation(message.order, set.sources.length)) throw new Error(t('filework.badOrder'));
+       return scan(message.order.map(index => set.sources[index]), set.duplicates);
+     }
+     if (type === 'rules') {
+diff --git a/src/i18n/index.js b/src/i18n/index.js
+index 8eaeddb..d2f52b2 100644
+--- a/src/i18n/index.js
++++ b/src/i18n/index.js
+@@ -12,8 +12,9 @@ export function language() {
+   return currentLanguage;
+ }
+ 
+-export function t(key, values) {
+-  const catalog = currentLanguage === 'es' ? es : en;
++// A caller reading an existing label can inspect its source locale without switching the UI.
++export function t(key, values, code = currentLanguage) {
++  const catalog = code === 'es' ? es : en;
+   if (!Object.hasOwn(catalog, key)) throw new Error(`No text for ${key}`);
+   return catalog[key].replace(/\{(\w+)\}/g, (place, word) => {
+     if (!Object.hasOwn(values ?? {}, word)) throw new Error(`No value for ${place} in ${key}`);
+diff --git a/src/paging.js b/src/paging.js
+index 528f210..b6433fb 100644
+--- a/src/paging.js
++++ b/src/paging.js
+@@ -1,3 +1,5 @@
++import { t, tn } from './i18n/index.js';
++
+ export const PAGE_SIZE = 200;
+ 
+ const pageNumberFormat = new Intl.NumberFormat('en-US');
+@@ -21,9 +23,18 @@ export function pageOf(entries, requestedPage) {
+   };
+ }
+ 
+-export function pageLabel({ from, to, total }, narrowed, nouns = 'messages') {
++function pageText(key, { from, to, total }, narrowed, values) {
+   const format = pageNumberFormat.format;
+-  const suffix = narrowed === true ? ' shown' : '';
++  return t(`paging.${key}${narrowed === true ? 'Shown' : ''}`, {
++    ...values, from: format(from), to: format(to), total: format(total),
++  });
++}
++
++export function pageLabel(info, narrowed, nouns = t('paging.messages')) {
+   const label = nouns.charAt(0).toUpperCase() + nouns.slice(1);
+-  return `${label} ${format(from)} to ${format(to)} of ${format(total)}${suffix}`;
++  return pageText('items', info, narrowed, { label });
++}
++
++export function panelPageLabel(info, narrowed, panel) {
++  return pageText(panel, info, narrowed);
+ }
+diff --git a/src/present.js b/src/present.js
+index 7f54aee..a9a7b81 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -2,16 +2,12 @@ import { findOrder, orderGroups } from './orders.js';
+ import { tradeSummary, leftOutFills } from './summary.js';
+ import { ZERO, compare, parse, quotient, shown, subtract } from './decimal.js';
+ import { filterOptions, applyFilters, hasFindings, parseQuery, matches } from './filters.js';
+-import { PAGE_SIZE, pageOf, pageLabel } from './paging.js';
++import { PAGE_SIZE, pageOf, pageLabel, panelPageLabel } from './paging.js';
++import { LANGUAGES, language, t, tn } from './i18n/index.js';
+ 
+ const direction = (sender, target) => `${sender ?? ''} → ${target ?? ''}`;
+-const sequence = seqNum => seqNum == null ? '' : `seq ${seqNum}`;
++const sequence = seqNum => seqNum == null ? '' : t('present.seq', { number: seqNum });
+ const time = sendingTime => sendingTime?.slice(sendingTime.indexOf('-') + 1) ?? '';
+-const count = (n, singular) => `${n} ${singular}${n === 1 ? '' : 's'}`;
+-
+-const TRADE_NOTE = 'Bought and sold are filled quantities from execution reports in this log, counted once per ExecID, after trade cancels and corrections.';
+-const NO_TRADES = 'No orders or fills in the messages shown.';
+-const NO_EVENTS = 'No timeline events found.';
+ const NOT_AVAILABLE = '–';
+ 
+ // Sums arrive from the summary as exact decimal text; the display scale lives in decimal.js.
+@@ -27,9 +23,6 @@ const netText = (buy, sell) => {
+   const signed = compare(net, ZERO) > 0 && netShown.text !== '0' ? `+${netShown.text}` : netShown.text;
+   return figure({ text: signed, rounded: netShown.rounded });
+ };
+-const unmatchedText = n => n === 1
+-  ? '1 trade cancel or correction refers to an execution that is not in this log.'
+-  : `${n} trade cancels or corrections refer to an execution that is not in this log.`;
+ 
+ function statsOf({ reader, has, decoded, errors, events, groups, shown, total, narrowed }) {
+   const orders = narrowed
+@@ -38,15 +31,15 @@ function statsOf({ reader, has, decoded, errors, events, groups, shown, total, n
+   const stats = [{ style: 'reader', text: reader.name }];
+   const stat = (text, style = 'stat') => stats.push({ style, text });
+   if (narrowed) {
+-    stat(`${shown.size + errors.length} of ${total} ${reader.noun[1]}`);
++    stat(t('present.shownOf', { shown: shown.size + errors.length, total, nouns: reader.noun[1] }));
+   } else {
+-    stat(`${total} ${reader.noun[total === 1 ? 0 : 1]}`);
+-    stat(`${decoded.length} valid`, 'stat valid-stat');
+-    stat(`${errors.length} malformed`);
++    stat(t('present.total', { count: total, noun: reader.noun[total === 1 ? 0 : 1] }));
++    stat(tn('present.valid', decoded.length), 'stat valid-stat');
++    stat(tn('present.malformed', errors.length));
+   }
+-  if (has.sequence) stat(count(events.filter(event => event.name === 'SequenceGap').length, 'sequence gap'));
+-  stat(count(orders, 'order'));
+-  if (has.findings) stat(`${decoded.filter(hasFindings).length} with findings`, 'findings-stat');
++  if (has.sequence) stat(tn('present.gaps', events.filter(event => event.name === 'SequenceGap').length));
++  stat(tn('present.orders', orders));
++  if (has.findings) stat(tn('present.withFindings', decoded.filter(hasFindings).length), 'findings-stat');
+   return stats;
+ }
+ 
+@@ -55,12 +48,10 @@ function tradesOf(summary, leftOut) {
+     sell.orders, sideQuantity(sell), sideAverage(sell), netText(buy, sell)]);
+   return {
+     rows,
+-    empty: rows.length ? null : NO_TRADES,
+-    note: rows.length ? TRADE_NOTE : null,
+-    unmatched: rows.length && summary.unmatched > 0 ? unmatchedText(summary.unmatched) : null,
+-    leftOut: leftOut === 0 ? null : leftOut === 1
+-      ? '1 fill was left out because its quantity or price is not a number.'
+-      : `${leftOut} fills were left out because their quantity or price is not a number.`,
++    empty: rows.length ? null : t('present.noTrades'),
++    note: rows.length ? t('present.tradeNote') : null,
++    unmatched: rows.length && summary.unmatched > 0 ? tn('present.unmatched', summary.unmatched) : null,
++    leftOut: leftOut === 0 ? null : tn('present.leftOut', leftOut),
+   };
+ }
+ 
+@@ -113,17 +104,17 @@ function sessionsOf(sessions, pairs, chosenId, requestedPage) {
+     const next = rule === 'comp' ? 'sub' : 'comp';
+     return {
+       text: `${compIds.join(' ↔ ')}: ${text}`, key, next,
+-      label: next === 'sub' ? 'Separate by SubID and LocationID' : 'Read as one session',
++      label: t(next === 'sub' ? 'present.separate' : 'present.readAsOne'),
+     };
+   });
+-  return { rows, notes, rules, pager: pagerOf(info, false, 'sessions') };
++  return { rows, notes, rules, pager: pagerOf(info, false, 'sessions', panelPageLabel) };
+ }
+ 
+-function pagerOf(info, narrowed, nouns) {
++function pagerOf(info, narrowed, nouns, labelOf = pageLabel) {
+   const { page, pages } = info;
+   if (pages <= 1) return null;
+   return {
+-    label: pageLabel(info, narrowed, nouns),
++    label: labelOf(info, narrowed, nouns),
+     destinations: [1, page - 1, page + 1, pages],
+     disabled: [page === 1, page === 1, page === pages, page === pages],
+   };
+@@ -144,15 +135,16 @@ function orderStateText(entry) {
+   const asOf = state.asOf;
+   const parts = [];
+   if (hasText(state.shown)) parts.push(state.shown);
+-  if (hasText(state.rejReason)) parts.push(`reason: ${state.rejReason}`);
++  if (hasText(state.rejReason)) parts.push(t('present.reason', { reason: state.rejReason }));
+   if (hasText(state.text)) parts.push(`"${state.text}"`);
+   const quantity = filled == null ? null : parse(filled);
+   if (quantity !== null && compare(quantity, ZERO) > 0) {
+     const text = figure(shown(quantity));
+-    parts.push(avgPx ? `${text} filled @ ${figure(avgPx)}` : `${text} filled`);
++    parts.push(avgPx ? t('present.filledAt', { quantity: text, price: figure(avgPx) })
++      : t('present.filled', { quantity: text }));
+   }
+-  if (hasText(ended)) parts.push(ended);
+-  parts.push(`as of message ${asOf}`);
++  if (hasText(ended)) parts.push(endingText(ended));
++  parts.push(t('present.asOf', { number: asOf }));
+   return parts.join(' · ');
+ }
+ 
+@@ -161,7 +153,7 @@ function orderStoryOf(group, orders, entry) {
+     ids: [...group.clOrdIds, ...group.orderIds].join(' · '),
+     terms: orderTerms(orders) || null,
+     state: entry?.state ? orderStateText(entry) : null,
+-    base: entry?.base != null ? `fills counted from message ${entry.base}` : null,
++    base: entry?.base != null ? t('present.fillsCountedFrom', { number: entry.base }) : null,
+   };
+ }
+ 
+@@ -170,10 +162,19 @@ const orderFilledText = filled => {
+   return quantity === null ? NOT_AVAILABLE : figure(shown(quantity));
+ };
+ const orderAverageText = average => average == null ? NOT_AVAILABLE : figure(average);
++// Read producer text from either catalog; a view may reuse analysis created
++// before the current language was selected. Leave reader data and FIX names alone.
++const isCatalogText = (key, text) => LANGUAGES.some(code => text === t(key, undefined, code));
++const endingKeys = ['orderbook.filledInFull', 'orderbook.filledInPart', 'orderbook.cancelledNoFill'];
++function endingText(ended) {
++  const key = endingKeys.find(key => isCatalogText(key, ended));
++  return key ? t(key) : ended;
++}
++
+ const orderCellState = entry => {
+   const parts = [];
+   if (entry.state && hasText(entry.state.shown)) parts.push(entry.state.shown);
+-  if (hasText(entry.ended)) parts.push(entry.ended);
++  if (hasText(entry.ended)) parts.push(endingText(entry.ended));
+   return parts.join(' · ');
+ };
+ 
+@@ -191,7 +192,9 @@ function orderListOf(orders, byNumber, view, picked, isFiltered) {
+   if (view?.orderSort === 'last') {
+     listed = listed.toSorted((a, b) => b.numbers.at(-1) - a.numbers.at(-1));
+   } else if (view?.orderSort === 'state') {
+-    listed = listed.toSorted((a, b) => orderCellState(a).localeCompare(orderCellState(b), 'en')
++    const states = new Map(listed.map(entry => [entry, orderCellState(entry)]));
++    const locale = language();
++    listed = listed.toSorted((a, b) => states.get(a).localeCompare(states.get(b), locale)
+       || a.numbers[0] - b.numbers[0]);
+   }
+   const info = pageOf(listed, view?.orderPage);
+@@ -205,9 +208,9 @@ function orderListOf(orders, byNumber, view, picked, isFiltered) {
+       findings: entry.findings,
+       flagged: entry.findings > 0,
+     })),
+-    pager: pagerOf(info, isFiltered || foundFewer, 'orders'),
++    pager: pagerOf(info, isFiltered || foundFewer, 'orders', panelPageLabel),
+     countLine: foundFewer && orders.length > PAGE_SIZE && info.pages === 1 && info.total > 0
+-      ? pageLabel(info, true, 'orders') : null,
++      ? panelPageLabel(info, true, 'orders') : null,
+   };
+ }
+ 
+@@ -226,29 +229,32 @@ function ownEvents(events) {
+ 
+ 
+ function timelineOf(events, ordersByNumber, byNumber) {
+-  if (!events.length) return { empty: NO_EVENTS, rows: [] };
++  if (!events.length) return { empty: t('present.noEvents'), rows: [] };
+   const own = ownEvents(events);
+   const rows = events.map(event => {
+     const { name, number } = event;
+     const order = ordersByNumber.get(number);
+-    const answer = own.has(event) ? answerText(byNumber.get(number)) : null;
++    const record = own.has(event) ? byNumber.get(number) : null;
++    const unanswered = record != null && !Object.hasOwn(record, 'answers')
++      && Object.hasOwn(record, 'answer') && record.answer == null;
++    const testUnanswered = name === 'TestRequest' && isCatalogText('timeline.testNotAnswered', event.detail);
+     return {
+       // Resolve semantic highlighting here; the drawer maps these styles to CSS.
+       gap: name === 'SequenceGap' || name === 'SequenceTooLow',
+       reject: ['SessionReject', 'BusinessReject', 'CancelReject'].includes(name),
+       warn: name === 'HeartbeatLate' || name === 'RestartWithoutLogout'
+-        || (name === 'TestRequest' && event.detail === 'not answered in this log'),
++        || testUnanswered,
+       kind: event.kind === 'order' ? 'order' : 'session',
+-      unanswered: answer === 'not answered',
++      unanswered,
+       number: `#${number}`, time: time(event.sendingTime), badge: name,
+       direction: direction(event.sender, event.target), seq: sequence(event.seqNum),
+-      repeat: typeof event.repeats === 'number' ? `repeats #${event.repeats}` : null,
+-      detail: event.detail,
++      repeat: typeof event.repeats === 'number' ? t('present.repeatsEvent', { number: event.repeats }) : null,
++      detail: testUnanswered ? t('timeline.testNotAnswered') : event.detail,
+       ids: [timelineId('ClOrdID', event.clOrdId, order?.clOrdId, number),
+         timelineId('OrderID', event.orderId, order?.orderId, number),
+         timelineId('OrigClOrdID', event.origClOrdId, order?.origClOrdId, number)].filter(Boolean),
+       ref: event.execRefId != null ? `ExecRefID ${event.execRefId}` : null,
+-      answer,
++      answer: answerText(record, unanswered),
+     };
+   });
+   return { empty: null, rows };
+@@ -258,25 +264,46 @@ const GROUP_DEPTH_CLASSES = ['depth-1', 'depth-2', 'depth-3', 'depth-4'];
+ 
+ function alsoName(number, byNumber) {
+   const to = byNumber.get(number)?.head?.to;
+-  return hasText(to) ? `#${number} (to ${to})` : `#${number}`;
++  return hasText(to) ? t('present.alsoTo', { number, target: to }) : `#${number}`;
+ }
+ 
+ function alsoSentence(numbers, byNumber) {
+   const items = numbers.map(number => alsoName(number, byNumber));
+   const last = items[items.length - 1];
+-  const joined = items.length === 1 ? last : `${items.slice(0, -1).join(', ')} and ${last}`;
+-  return `The same execution is in ${items.length === 1 ? 'message' : 'messages'} ${joined}.`;
++  const joined = items.length === 1 ? last : t('present.listAnd', { items: items.slice(0, -1).join(', '), last });
++  return tn('present.also', items.length, { list: joined });
+ }
+ 
+-function answerText(record) {
++function answerText(record, unanswered) {
+   if (!record) return null;
+-  if (Object.hasOwn(record, 'answers')) return `answers #${record.answers}`;
++  if (Object.hasOwn(record, 'answers')) return t('present.answers', { number: record.answers });
+   if (!Object.hasOwn(record, 'answer')) return null;
+-  return record.answer == null ? 'not answered' : `answered by #${record.answer}`;
++  return unanswered ? t('present.notAnswered') : t('present.answeredBy', { number: record.answer });
++}
++
++// FIX labels may come from full or compact records. Match the producer's
++// exact label prefix, not a particular language or the first colon in the title.
++function titleOf({ label, number, supported }) {
++  for (const code of LANGUAGES) {
++    const prefix = t('decode.label', { number, title: '' }, code);
++    if (label.startsWith(prefix)) {
++      const title = label.slice(prefix.length);
++      return supported && isCatalogText('decode.unknownValue', title) ? t('decode.unknownValue') : title;
++    }
++  }
++  return label;
++}
++
++function meaningOf(text, supported) {
++  if (supported === false) return '';
++  if (supported !== true || text == null) return text;
++  // FIX MultipleValueString meanings arrive separated by comma-space.
++  return text.split(', ').map(part => isCatalogText('decode.unknownValue', part)
++    ? t('decode.unknownValue') : part).join(', ');
+ }
+ 
+ function cardOf({ message, error, number }, hasGroups, byNumber, detail = message) {
+-  if (!message) return { number: `#${number}`, title: 'Malformed message', malformed: true, error: error.text };
++  if (!message) return { number: `#${number}`, title: t('present.malformedTitle'), malformed: true, error: error.text };
+   const { from, to, seq, time } = message.head;
+   const flagged = new Set(message.findings?.map(finding => finding.index));
+   const fields = detail.fields.map((field, index) => {
+@@ -285,15 +312,15 @@ function cardOf({ message, error, number }, hasGroups, byNumber, detail = messag
+     const starts = group?.depth > 0 && group.starts === true;
+     return {
+       tag: field.tag, name: message.supported === false ? '' : field.name,
+-      value: field.value, meaning: message.supported === false ? '' : field.enumName,
++      value: field.value, meaning: meaningOf(field.enumName, message.supported),
+       flagged: flagged.has(index), depth, starts, entry: starts ? group.entry : null,
+       link: field.link === true,
+     };
+   });
+   return {
+-    number: `#${number}`, title: message.label.replace(/^Message \d+: /, ''),
++    number: `#${number}`, title: titleOf(message),
+     direction: direction(from, to), seq: sequence(seq), time,
+-    repeat: typeof message.repeats === 'number' ? `Repeats message #${message.repeats}.` : null,
++    repeat: typeof message.repeats === 'number' ? t('present.repeatsMessage', { number: message.repeats }) : null,
+     findings: hasFindings(message) ? message.findings.map(finding => finding.text) : [],
+     notes: [...(message.notes ?? [])],
+     also: message.also?.length ? alsoSentence(message.also, byNumber) : null,
+@@ -453,19 +480,24 @@ export function prepareView(result, view, fileContext, pasteText, searchNumbers)
+     stats: statsOf({ reader, has, decoded, errors, events, groups, shown, total, narrowed }),
+     trades: tradesOf(tradeSummary(result.decoded, tradeScope), leftOutFills(result.decoded, tradeScope)),
+   });
++  const cacheSummaries = () => {
++    const snapshot = summaries();
++    shared.summaries.set(language(), snapshot);
++    return snapshot;
++  };
+   const project = details => {
+-    const { stats, trades } = narrowed ? summaries() : (shared.summaries ??= summaries());
++    const { stats, trades } = narrowed ? summaries() : ((shared.summaries ??= new Map()).get(language()) ?? cacheSummaries());
+     // Page the already aggregated symbols, never the messages contributing to their totals.
+     const tradeInfo = pageOf(trades.rows, view?.tradePage);
+     const listed = isFiltered ? matchingOrders(orders, passingNumbers)
+       : (shared.listed ??= matchingOrders(orders, passingNumbers));
+     const options = (shared.options ??= filterOptions(result.decoded));
+     const controls = filtersOf(result, options, chosen, isFiltered);
+-    if (fileNames) controls.file = { key: 'file', label: 'File', values: [...fileNames], selectedIndex: fileIndex + 1 };
++    if (fileNames) controls.file = { key: 'file', label: t('present.file'), values: [...fileNames], selectedIndex: fileIndex + 1 };
+     return {
+       story,
+       stats: narrowed ? stats : stats.map(stat => ({ ...stat })),
+-      trades: { ...trades, rows: tradeInfo.items.map(row => [...row]), pager: pagerOf(tradeInfo, narrowed, 'symbols') },
++      trades: { ...trades, rows: tradeInfo.items.map(row => [...row]), pager: pagerOf(tradeInfo, narrowed, 'symbols', panelPageLabel) },
+       orderList: orders.length ? orderListOf(listed, byNumber, view, group?.numbers[0], isFiltered) : null,
+       filters: controls,
+       pager: pagerOf(info, narrowed, nouns),
+@@ -474,11 +506,11 @@ export function prepareView(result, view, fileContext, pasteText, searchNumbers)
+         const card = cardOf(item, has.groups, byNumber, details?.get(item.number));
+         if (fileContext) {
+           const { owner, line } = fileContext.locations.get(item.number);
+-          card.place = `${fileNames[owner]}, line ${line.toLocaleString('en-US')}`;
++          card.place = t('present.place', { file: fileNames[owner], line: line.toLocaleString('en-US') });
+         }
+         return card;
+       }),
+-      empty: info.items.length ? null : total === 0 ? reader.empty : `No ${nouns} match the current filters.`,
++      empty: info.items.length ? null : total === 0 ? reader.empty : t('present.noMatch', { nouns }),
+       sessions: has.sessions && result.sessions?.length
+         ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session, view?.sessionPage) : null,
+     };
+diff --git a/src/render.js b/src/render.js
+index bcec068..4ea557c 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -1,4 +1,5 @@
+ import { present } from './present.js';
++import { t, tn } from './i18n/index.js';
+ 
+ // Text and classes travel separately: call sites supply only fixed class names.
+ function add(parent, tag, className, text) {
+@@ -37,14 +38,18 @@ function drawStats(section, stats) {
+   }
+ }
+ 
+-const TRADE_COLUMNS = ['Symbol', 'Buy orders', 'Bought', 'Avg buy', 'Sell orders', 'Sold', 'Avg sell', 'Net'];
++// Headings are asked for when the table is made, in the language in force then.
++function tradeColumns() {
++  return [t('render.symbol'), t('render.buyOrders'), t('render.bought'), t('render.avgBuy'),
++    t('render.sellOrders'), t('render.sold'), t('render.avgSell'), t('render.net')];
++}
+ 
+ function drawTrades(section, { rows, empty, note, unmatched, leftOut, pager }, handlers) {
+   const trades = add(section, 'div', 'trades');
+   if (empty != null) add(trades, 'p', 'empty', empty);
+   else {
+     if (pager) drawPager(trades, pager, destination => handlers?.setTradePage?.(destination), 'trade-pager');
+-    const body = tableBody(trades, 'trade-table', TRADE_COLUMNS);
++    const body = tableBody(trades, 'trade-table', tradeColumns());
+     for (const values of rows) {
+       const row = add(body, 'tr');
+       for (const value of values) add(row, 'td', null, value);
+@@ -61,7 +66,7 @@ function drawFilters(section, { selects, findings, file, clear }, handlers) {
+     const wrapper = add(panel, 'label', 'filter');
+     add(wrapper, 'span', null, label);
+     const select = add(wrapper, 'select');
+-    add(select, 'option', null, 'All');
++    add(select, 'option', null, t('render.all'));
+     for (const value of values) add(select, 'option', null, value);
+     select.selectedIndex = selectedIndex;
+     select.disabled = disabled;
+@@ -73,27 +78,30 @@ function drawFilters(section, { selects, findings, file, clear }, handlers) {
+     const checkbox = add(label, 'input');
+     checkbox.type = 'checkbox';
+     checkbox.checked = findings.checked;
+-    add(label, 'span', null, 'Only messages with findings');
++    add(label, 'span', null, t('render.onlyFindings'));
+     checkbox.addEventListener('change', () => handlers?.setFilter?.('findings', checkbox.checked ? true : null));
+   }
+   if (file) drawSelect(file);
+-  if (clear) button(panel, 'clear-filters', 'Clear filters', () => handlers?.setFilter?.(null, null));
++  if (clear) button(panel, 'clear-filters', t('render.clearFilters'), () => handlers?.setFilter?.(null, null));
+ }
+ 
+-const SESSION_COLUMNS = ['Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low',
+-  'Resends', 'Rejects', 'Restarts', 'Late'];
++function sessionColumns() {
++  return [t('render.session'), t('render.messages'), t('render.first'), t('render.last'),
++    t('render.gaps'), t('render.tooLow'), t('render.resends'), t('render.rejects'),
++    t('render.restarts'), t('render.late')];
++}
+ 
+ function drawSessions(section, { rows, notes, rules, pager }, handlers) {
+   const panel = add(section, 'div', 'sessions');
+   if (pager) drawPager(panel, pager, destination => handlers?.setSessionPage?.(destination), 'session-pager');
+-  const body = tableBody(panel, 'session-table', SESSION_COLUMNS);
++  const body = tableBody(panel, 'session-table', sessionColumns());
+   for (const { selected, caption, beginString, clean, filter, cells } of rows) {
+     const row = add(body, 'tr');
+     row.classList.toggle('selected', selected);
+     const cell = add(row, 'td');
+     button(cell, 'session-pick', caption, () => handlers?.setFilter?.('session', filter));
+     add(cell, 'span', 'session-version', beginString);
+-    if (clean) add(cell, 'span', 'session-end', 'clean');
++    if (clean) add(cell, 'span', 'session-end', t('render.clean'));
+     for (const value of cells) add(row, 'td', null, value);
+   }
+   for (const note of notes) add(panel, 'p', 'note session-note', note);
+@@ -104,7 +112,11 @@ function drawSessions(section, { rows, notes, rules, pager }, handlers) {
+   }
+ }
+ 
+-const PAGER_CONTROLS = [['page-first', 'First'], ['page-prev', 'Previous'], ['page-next', 'Next'], ['page-last', 'Last']];
++function pagerControls() {
++  return [['page-first', t('render.pageFirst')], ['page-prev', t('render.pagePrevious')],
++    ['page-next', t('render.pageNext')], ['page-last', t('render.pageLast')]];
++}
++
+ function pagerNav(section, panelClass) {
+   switch (panelClass) {
+     case 'session-pager': return add(section, 'nav', 'pager session-pager');
+@@ -117,7 +129,7 @@ function pagerNav(section, panelClass) {
+ function drawPager(section, { label, destinations, disabled }, goTo, panelClass) {
+   const pager = pagerNav(section, panelClass);
+   add(pager, 'span', 'page-info', label);
+-  for (const [i, [className, text]] of PAGER_CONTROLS.entries()) {
++  for (const [i, [className, text]] of pagerControls().entries()) {
+     button(pager, className, text, () => goTo(destinations[i]), disabled[i]);
+   }
+ }
+@@ -128,14 +140,17 @@ function drawOrderStory(section, { ids, terms, state, base }, handlers) {
+   if (terms != null) add(story, 'span', 'order-terms', terms);
+   if (state != null) add(story, 'span', 'order-state', state);
+   if (base != null) add(story, 'span', 'order-base', base);
+-  button(story, 'show-all', 'Show all messages', () => handlers?.clear?.());
++  button(story, 'show-all', t('render.showAll'), () => handlers?.clear?.());
+ }
+ 
+-const ORDER_COLUMNS = ['Order', 'Session', 'Terms', 'State', 'Filled', 'Avg px', 'Findings'];
++function orderColumns() {
++  return [t('render.order'), t('render.orderSession'), t('render.terms'), t('render.state'),
++    t('render.filled'), t('render.avgPx'), t('render.findings')];
++}
+ 
+ function drawOrderList(section, { rows, pager, countLine }, handlers) {
+   const panel = add(section, 'div', 'order-list');
+-  const body = tableBody(panel, 'order-table', ORDER_COLUMNS);
++  const body = tableBody(panel, 'order-table', orderColumns());
+   for (const { selected, pick, caption, cells, findings, flagged } of rows) {
+     const row = add(body, 'tr');
+     row.classList.toggle('selected', selected);
+@@ -185,7 +200,10 @@ function drawTimeline(section, { rows, empty }, handlers) {
+   }
+ }
+ 
+-const FIELD_COLUMNS = ['Tag', 'Field', 'Value', 'Meaning'];
++function fieldColumns() {
++  return [t('render.tag'), t('render.field'), t('render.value'), t('render.meaning')];
++}
++
+ function drawCard(section, message, handlers) {
+   const card = message.malformed ? add(section, 'article', 'card malformed') : add(section, 'article', 'card');
+   const head = add(card, 'header', 'card-head');
+@@ -206,7 +224,7 @@ function drawCard(section, message, handlers) {
+   }
+   for (const note of message.notes) add(card, 'p', 'check-note', note);
+   if (message.also != null) add(card, 'p', 'also', message.also);
+-  const body = tableBody(card, 'fields', FIELD_COLUMNS);
++  const body = tableBody(card, 'fields', fieldColumns());
+   for (const field of message.fields) {
+     const row = field.flagged ? add(body, 'tr', 'flagged') : add(body, 'tr');
+     const tagCell = add(row, 'td');
+diff --git a/test/view-file-i18n.test.js b/test/view-file-i18n.test.js
+new file mode 100644
+index 0000000..260749f
+--- /dev/null
++++ b/test/view-file-i18n.test.js
+@@ -0,0 +1,423 @@
++// @vitest-environment jsdom
++import { test, expect, beforeEach, afterEach } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { draw, render } from '../src/render.js';
++import { analyse } from '../src/analyse.js';
++import { setLanguage } from '../src/i18n/index.js';
++import { buildMessage } from './helpers/fix.js';
++import { gzipSync } from 'node:zlib';
++import { createFileWork } from '../src/filework.js';
++import { present } from '../src/present.js';
++import { pageLabel } from '../src/paging.js';
++
++const html = readFileSync('index.html', 'utf8');
++const resetDom = () => document.body.replaceChildren(...new DOMParser().parseFromString(html, 'text/html').body.children);
++beforeEach(resetDom);
++afterEach(() => setLanguage('en'));
++
++const fix = (type, ...fields) => buildMessage([[8, 'FIX.4.4'], [35, type], [49, 'A'], [56, 'B'], ...fields]);
++const select = selector => document.querySelector(selector);
++const all = selector => [...document.querySelectorAll(selector)];
++const texts = nodes => Array.from(nodes, node => node.textContent);
++
++// A hand-built presentation model: render.js owns nothing but the page's tables and controls.
++function model() {
++  return {
++    refused: false,
++    story: { ids: 'CL-1 · ORD-1', terms: 'AAPL · buy · 100', state: 'Filled', base: 'session A' },
++    stats: [{ style: 'stat valid-stat', text: '3 valid' }],
++    trades: {
++      rows: [['AAPL', '1', '100', '10.00', '0', '0', '', '100']],
++      empty: null,
++      note: 'round trip',
++      unmatched: 'could not match 1 fill',
++      leftOut: null,
++      pager: { label: 'Page 1 of 2', destinations: ['trade-first', 'trade-prev', 'trade-next', 'trade-last'], disabled: [true, true, false, false] },
++    },
++    orderList: {
++      rows: [{ selected: true, pick: ['C1', 1], caption: 'C1', cells: ['A', 'buy', 'Filled', '100', '10.00', ''], findings: '', flagged: false }],
++      pager: { label: 'Page 1 of 3', destinations: ['order-first', 'order-prev', 'order-next', 'order-last'], disabled: [true, true, false, false] },
++      countLine: null,
++    },
++    filters: {
++      selects: [{ key: 'session', label: 'Session', values: ['A', 'B'], selectedIndex: 1, disabled: false }],
++      findings: { checked: true },
++      file: null,
++      clear: true,
++    },
++    pager: { label: 'Page 1 of 2', destinations: ['first', 'prev', 'next', 'last'], disabled: [true, true, false, false] },
++    sessions: {
++      rows: [
++        { selected: true, caption: 'Session A', beginString: 'FIX.4.4', clean: true, filter: 'A', cells: ['2', '10:00:01.000', '10:00:05.000', '0', '0', '0', '0', '0', '0'] },
++      ],
++      notes: ['2 sessions'],
++      rules: [{ text: 'Heartbeat pair 1', label: 'Switch', key: 'heartbeat', next: true }],
++      pager: { label: 'Page 1 of 2', destinations: ['session-first', 'session-prev', 'session-next', 'session-last'], disabled: [true, true, false, false] },
++    },
++    timeline: {
++      rows: [{ number: '#1', time: '10:00:01.000', badge: 'Logon', direction: 'A → B', seq: 'seq 1', detail: '', ids: [], answer: null, kind: 'session' }],
++      empty: null,
++    },
++    empty: null,
++    cards: [
++      {
++        number: '#1', title: 'Logon', direction: 'A → B', seq: 'seq 1', time: '10:00:01.000',
++        findings: [], notes: ['every field known'], fields: [{ tag: 35, name: 'MsgType', value: 'A', meaning: 'Logon' }],
++      },
++      { number: '#2', title: 'Malformed message', malformed: true, error: 'bad checksum', place: null },
++    ],
++  };
++}
++
++const hands = () => ({
++  summary: texts(all('#summary .trades table.trade-table thead th')),
++  sessions: texts(all('#summary .sessions table.session-table thead th')),
++  orders: texts(all('#summary .order-list table.order-table thead th')),
++  fields: texts(all('#decode table.fields thead th')),
++  topPager: texts(all('#summary > nav.pager button')),
++  tradePager: texts(all('.trades nav.trade-pager button')),
++  sessionPager: texts(all('.sessions nav.session-pager button')),
++  orderPager: texts(all('.order-list nav.order-pager button')),
++  filterLabels: texts(all('#summary .filters label.filter > span')),
++  allOption: texts(all('#summary .filters label.filter select option:first-child')),
++  onlyFindings: texts(all('#summary .filters label.findings-filter > span')),
++  clearFilters: select('#summary .filters button.clear-filters')?.textContent,
++  showAll: select('#summary .order-story button.show-all')?.textContent,
++  clean: texts(all('#summary .session-end')),
++});
++
++test('test_draw_language_switch_localizes_tables_and_controls', () => {
++  const calls = [];
++  const handlers = {
++    setPage: value => calls.push(['page', value]),
++    setSessionPage: value => calls.push(['session', value]),
++    setTradePage: value => calls.push(['trade', value]),
++    setOrderPage: value => calls.push(['order', value]),
++    setFilter: (key, value) => calls.push(['filter', key, value]),
++    clear: () => calls.push(['clear']),
++    pick: (...args) => calls.push(['pick', ...args]),
++  };
++
++  draw(model(), handlers);
++  const english = hands();
++  expect(english).toEqual({
++    summary: ['Symbol', 'Buy orders', 'Bought', 'Avg buy', 'Sell orders', 'Sold', 'Avg sell', 'Net'],
++    sessions: ['Session', 'Messages', 'First', 'Last', 'Gaps', 'Too low', 'Resends', 'Rejects', 'Restarts', 'Late'],
++    orders: ['Order', 'Session', 'Terms', 'State', 'Filled', 'Avg px', 'Findings'],
++    fields: ['Tag', 'Field', 'Value', 'Meaning'],
++    topPager: ['First', 'Previous', 'Next', 'Last'],
++    tradePager: ['First', 'Previous', 'Next', 'Last'],
++    sessionPager: ['First', 'Previous', 'Next', 'Last'],
++    orderPager: ['First', 'Previous', 'Next', 'Last'],
++    filterLabels: ['Session'],
++    allOption: ['All'],
++    onlyFindings: ['Only messages with findings'],
++    clearFilters: 'Clear filters',
++    showAll: 'Show all messages',
++    clean: ['clean'],
++  });
++
++  // Controls keep their class-driven wiring and values across languages.
++  all('#summary .order-list nav.order-pager button')[2].click();
++  select('#summary .filters label.filter select').selectedIndex = 2;
++  select('#summary .filters label.filter select').dispatchEvent(new Event('change'));
++  select('#summary .filters button.clear-filters').click();
++  select('#summary .order-story button.show-all').click();
++  expect(calls).toEqual([['order', 'order-next'], ['filter', 'session', 'B'], ['filter', null, null], ['clear']]);
++
++  setLanguage('es');
++  resetDom();
++  draw(model(), handlers);
++  const spanish = hands();
++  expect(spanish).toEqual({
++    summary: ['Símbolo', 'Órdenes de compra', 'Comprado', 'Precio medio de compra', 'Órdenes de venta', 'Vendido', 'Precio medio de venta', 'Neto'],
++    sessions: ['Sesión', 'Mensajes', 'Primero', 'Último', 'Saltos', 'Demasiado bajos', 'Reenvíos', 'Rechazos', 'Reinicios', 'Tardíos'],
++    orders: ['Orden', 'Sesión', 'Condiciones', 'Estado', 'Ejecutado', 'Precio medio', 'Incidencias'],
++    fields: ['Tag', 'Campo', 'Valor', 'Significado'],
++    topPager: ['Primera', 'Anterior', 'Siguiente', 'Última'],
++    tradePager: ['Primera', 'Anterior', 'Siguiente', 'Última'],
++    sessionPager: ['Primera', 'Anterior', 'Siguiente', 'Última'],
++    orderPager: ['Primera', 'Anterior', 'Siguiente', 'Última'],
++    // The chosen filter label is reader data handed in by the presentation, not render text.
++    filterLabels: ['Session'],
++    allOption: ['Todos'],
++    onlyFindings: ['Solo mensajes con incidencias'],
++    clearFilters: 'Quitar filtros',
++    showAll: 'Mostrar todos los mensajes',
++    clean: ['sin incidencias'],
++  });
++
++  // Back to English in the same module instance: no text cached at import time.
++  setLanguage('en');
++  resetDom();
++  draw(model(), handlers);
++  expect(hands()).toEqual(english);
++
++  // The same headings and controls reach the page through render(result).
++  resetDom();
++  render(analyse([fix('A', [34, 1]), fix('0', [34, 2])].join('\n')));
++  expect(texts(all('#decode article.card:first-of-type table.fields thead th'))).toEqual(['Tag', 'Field', 'Value', 'Meaning']);
++  expect(new Set(texts(all('#summary .filters label.filter select option:first-child')))).toEqual(new Set(['All']));
++
++  setLanguage('es');
++  resetDom();
++  render(analyse([fix('A', [34, 1]), fix('0', [34, 2])].join('\n')));
++  expect(texts(all('#decode article.card:first-of-type table.fields thead th'))).toEqual(['Tag', 'Campo', 'Valor', 'Significado']);
++  expect(new Set(texts(all('#summary .filters label.filter select option:first-child')))).toEqual(new Set(['Todos']));
++});
++
++
++const SOH = '\x01';
++const encode = text => Buffer.from(text);
++function frame(body, version = 'FIX.4.4') {
++  const raw = typeof body === 'string' ? encode(body.replaceAll('|', SOH) + SOH) : body;
++  const prefix = Buffer.concat([encode(`8=${version}${SOH}9=${raw.length}${SOH}`), raw]);
++  const sum = prefix.reduce((a, b) => a + b, 0) % 256;
++  return Buffer.concat([prefix, encode(`10=${String(sum).padStart(3, '0')}${SOH}`)]);
++}
++const order = (i, tags = '', sender = 'CLIENT', target = 'VENUE', id = `ID${i}`) =>
++  frame(`35=D|34=${i}|49=${sender}|56=${target}|11=${id}|55=ABC|54=1|38=10|40=2|44=5${tags}`);
++const join = records => Buffer.concat(records.flatMap(record => [record, encode('\n')]));
++function fileOf(source, name = 'orders.log') {
++  const data = typeof source === 'string' ? encode(source) : source;
++  return { name, size: data.length, slice(start, end) {
++    return { async arrayBuffer() {
++      const part = data.subarray(start, end);
++      return part.byteLength === part.buffer.byteLength ? part.buffer
++        : part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength);
++    } };
++  } };
++}
++function harness(now = () => 0) {
++  const answers = [];
++  const { handle } = createFileWork(answer => answers.push(answer), { now });
++  return { answers, handle };
++}
++const last = work => work.answers.at(-1);
++
++
++test('test_filework_spanish_open_localizes_answers_until_next_open', async () => {
++  const work = harness();
++  const capture = Buffer.concat([Buffer.from('a1b2c3d4', 'hex'), Buffer.alloc(64, 10)]);
++  const captureFile = fileOf(capture, 'cap.bin');
++  await work.handle({ type: 'open', files: [captureFile] });
++  expect(last(work)).toEqual({ type: 'refused', reason: 'cap.bin is a network capture. FIX Lens cannot read it yet.',
++    file: 'cap.bin', bytes: capture.length, messages: 0 });
++
++  await work.handle({ type: 'open', files: [captureFile], language: 'es' });
++  expect(last(work)).toEqual({ type: 'refused', reason: 'cap.bin es una captura de red. FIX Lens aún no puede leerla.',
++    file: 'cap.bin', bytes: capture.length, messages: 0 });
++
++  const notText = Buffer.concat([encode('note'), Buffer.of(0)]);
++  await work.handle({ type: 'open', files: [fileOf(notText, 'note.txt')], language: 'es' });
++  expect(last(work)).toEqual({ type: 'refused', reason: 'note.txt no es un archivo de texto.',
++    file: 'note.txt', bytes: notText.length, messages: 0 });
++
++  const zipped = gzipSync(frame('35=0|49=A|56=B|34=1'));
++  const damaged = Buffer.from(zipped);
++  damaged[10] ^= 7;
++  await work.handle({ type: 'open', files: [fileOf(damaged, 'broken.gz')], language: 'es' });
++  expect(last(work)).toEqual({ type: 'refused', reason: 'broken.gz está dañado y no se puede leer',
++    file: 'broken.gz', bytes: damaged.length, messages: 0, damaged: true, others: 0 });
++
++  const notes = fileOf('plain notes\n', 'notes.log');
++  await work.handle({ type: 'open', files: [notes], language: 'es' });
++  expect(last(work)).toMatchObject({ type: 'ready', file: 'notes.log', messages: 0, duplicates: [] });
++  await work.handle({ type: 'view', id: 1 });
++  expect(last(work).presented.empty).toBe('No se han encontrado mensajes FIX en el archivo.');
++
++  work.answers.length = 0;
++  await work.handle({ type: 'open', files: [], language: 'es' });
++  expect(last(work)).toEqual({ type: 'failed', text: 'Abra al menos un archivo.' });
++  await work.handle({ type: 'view', id: 2 });
++  expect(last(work)).toEqual({ type: 'failed', text: 'No hay ningún archivo listo.' });
++
++  const files = [fileOf(order(1), 'a.log'), fileOf(order(2), 'b.log')];
++  await work.handle({ type: 'open', files, language: 'es' });
++  expect(last(work).type).toBe('ready');
++  work.answers.length = 0;
++  await work.handle({ type: 'order', order: [0] });
++  expect(last(work)).toEqual({ type: 'failed',
++    text: 'El orden debe incluir cada índice de archivo exactamente una vez.' });
++  await work.handle({ type: 'bogus' });
++  expect(last(work)).toEqual({ type: 'failed', text: 'Tipo de mensaje desconocido: bogus' });
++
++  // A later open without language means English again.
++  work.answers.length = 0;
++  await work.handle({ type: 'open', files: [fileOf('plain notes\n', 'plain.log')] });
++  expect(last(work).type).toBe('ready');
++  await work.handle({ type: 'view', id: 3 });
++  expect(last(work).presented.empty).toBe('No FIX messages found in the file.');
++  work.answers.length = 0;
++  await work.handle({ type: 'open', files: [] });
++  expect(last(work)).toEqual({ type: 'failed', text: 'Open at least one file.' });
++  await work.handle({ type: 'bogus' });
++  expect(last(work)).toEqual({ type: 'failed', text: 'Unknown message type: bogus' });
++});
++
++const early = '8=FIX.4.4\x0135=0\x019=5\x01';
++const bodyBad = '8=FIX.4.4\x019=999\x0135=0\x0149=A\x0156=B\x0134=1\x0110=000\x01';
++
++test('test_filework_spanish_malformed_view_reports_local_byte_coordinates', async () => {
++  const bytes = Buffer.concat([order(1), encode('\n'), order(2), encode('\nXYZ'), encode(early),
++    encode('\n'), encode(bodyBad), encode('\n')]);
++  const work = harness();
++  await work.handle({ type: 'open', files: [fileOf(bytes, 'bad.log')], language: 'es' });
++  expect(last(work).type).toBe('ready');
++  const { cards } = await (async () => {
++    await work.handle({ type: 'view', id: 1 });
++    return last(work).presented;
++  })();
++  expect(cards.filter(card => card.malformed).map(card => card.error)).toEqual([
++    'Mensaje 3: orden de la cabecera incorrecto en la línea 3, columna 14',
++    'Mensaje 4: BodyLength (9) indica 999, la longitud real es 20 en la línea 4, columna 11',
++  ]);
++
++  const multi = harness();
++  const a = fileOf(Buffer.concat([order(1), encode('\n'), order(2), encode('\n')]), 'a.log');
++  const b = fileOf(Buffer.concat([order(3), encode('\nXYZ'), encode(early), encode('\n'),
++    encode(bodyBad), encode('\n'), order(5)]), 'b.log');
++  await multi.handle({ type: 'open', files: [a, b], language: 'es' });
++  expect(last(multi).type).toBe('ready');
++  await multi.handle({ type: 'view', id: 1 });
++  expect(last(multi).presented.cards.filter(card => card.malformed).map(card => card.error)).toEqual([
++    'Mensaje 4: orden de la cabecera incorrecto en b.log, línea 2, columna 14',
++    'Mensaje 5: BodyLength (9) indica 999, la longitud real es 20 en b.log, línea 3, columna 11',
++  ]);
++
++  const english = harness();
++  await english.handle({ type: 'open', files: [a, b] });
++  await english.handle({ type: 'view', id: 1 });
++  expect(last(english).presented.cards.filter(card => card.malformed).map(card => card.error)).toEqual([
++    'Message 4: header order wrong at b.log, line 2, column 14',
++    'Message 5: BodyLength (9) says 999, actual 20 at b.log, line 3, column 11',
++  ]);
++});
++
++async function progressRun(language) {
++  const work = harness();
++  await work.handle({ type: 'open', files: [fileOf(join([order(1), order(2)]), 'one.log')], language });
++  const single = work.answers.slice();
++  work.answers.length = 0;
++  await work.handle({ type: 'open', files: [fileOf(order(3), 'a.log'), fileOf(order(4), 'b.log')], language });
++  const multi = work.answers.slice();
++  const ready = multi.at(-1);
++  work.answers.length = 0;
++  await work.handle({ type: 'view', view: { search: 'ABC' }, id: 1 });
++  const search = work.answers.slice();
++  work.answers.length = 0;
++  await work.handle({ type: 'rules', sessionRules: {} });
++  const rules = work.answers.slice();
++  const steps = answers => answers.filter(({ type }) => type === 'progress').map(({ step }) => step);
++  return { steps: [...steps(single), ...steps(multi), ...steps(search), ...steps(rules)],
++    progress: [...single, ...multi, ...search, ...rules].filter(({ type }) => type === 'progress'),
++    ready };
++}
++
++test('test_filework_open_languages_keep_progress_steps', async () => {
++  const en = await progressRun('en');
++  const es = await progressRun('es');
++  expect(es.steps).toEqual(en.steps);
++  expect(es.steps).toEqual(['Reading', 'Reading', 'Sessions', 'Orders', 'Preparing the page',
++    'Reading a.log', 'Reading b.log', 'Reading b.log', 'Sessions', 'Orders', 'Preparing the page',
++    'Searching', 'Sessions', 'Orders', 'Preparing the page']);
++  expect(es.progress).toEqual(en.progress);
++  expect(en.ready.file).toBe('2 files');
++  expect(es.ready.file).toBe('2 archivos');
++  expect(es.ready.bytes).toBe(en.ready.bytes);
++  expect(es.ready.messages).toBe(en.ready.messages);
++  expect(es.ready.files).toEqual(en.ready.files);
++});
++
++
++const wire = (type, seq, fields = [], from = 'A', to = 'B') => buildMessage([
++  [8, 'FIX.4.4'], [35, type], [49, from], [56, to], [34, seq], [52, '20260101-00:00:00'], ...fields,
++], { delim: '|' });
++const newOrder = (seq, id, symbol, extra = [], from = 'A') => wire('D', seq, [
++  [11, id], [55, symbol], [54, '1'], [38, '10'], [40, '1'], [60, '20260101-00:00:00'], ...extra,
++], from);
++
++test('test_present_language_switch_localizes_view_text', () => {
++  const exec = (seq, type, extra) => wire('8', seq, [[11, 'id'], [37, 'oid'], [17, `exec${seq}`],
++    [150, type], [39, '2'], [55, 'IBM'], [54, '1'], ...extra], 'B', 'A');
++  const log = newOrder(1, 'id', 'IBM', [[50, 'DESK1']]) + wire('0', 2, [[50, 'DESK2']])
++    + exec(1, 'F', [[32, '2'], [31, '3.25']]) + exec(2, 'H', [[19, 'missing']])
++    + exec(3, 'F', [[32, 'bad'], [31, '3.25']]);
++  const result = analyse(log);
++  // Model three order book outcomes, two of which have the same displayed state.
++  const stateResult = { ...result, orders: [
++    { ...result.orders[0], ids: ['second'], numbers: [2], state: null, ended: 'filled in full' },
++    { ...result.orders[0], ids: ['first'], numbers: [1], state: null, ended: 'filled in full' },
++    { ...result.orders[0], ids: ['third'], numbers: [3], state: { shown: 'Expired' }, ended: null },
++  ] };
++  const states = () => present(stateResult, { orderSort: 'state' }).orderList.rows.map(r => [r.pick, r.cells[2]]);
++  const capture = () => {
++    const view = present(result);
++    const picked = present(result, { orderId: 'id' });
++    return { stats: view.stats.map(stat => stat.text), trades: view.trades,
++      choice: view.sessions.rules[0]?.label, story: picked.story, seq: view.cards[0].seq, states: states() };
++  };
++  const en = capture();
++  expect(en).toMatchObject({ stats: ['FIX log', '5 messages', '5 valid', '0 malformed', '0 sequence gaps', '1 order', '3 with findings'],
++    trades: { unmatched: '1 trade cancel or correction refers to an execution that is not in this log.',
++      leftOut: '1 fill was left out because its quantity or price is not a number.' },
++    choice: 'Separate by SubID and LocationID', story: { ids: 'id · oid', state: 'Filled · as of message 5' }, seq: 'seq 1',
++    states: [[['third', 3], 'Expired'], [['first', 1], 'filled in full'], [['second', 2], 'filled in full']] });
++  setLanguage('es');
++  expect(capture()).toMatchObject({ stats: ['FIX log', '5 messages', '5 válidos', '0 mal formados', '0 saltos de secuencia', '1 orden', '3 con incidencias'],
++    trades: { rows: en.trades.rows,
++      note: 'Comprado y vendido son las cantidades ejecutadas según los ExecutionReport de este log, contadas una vez por ExecID, tras aplicar las cancelaciones y correcciones de ejecución.',
++      unmatched: '1 cancelación o corrección de ejecución se refiere a una ejecución que no está en este log.',
++      leftOut: 'Se dejó fuera 1 ejecución porque su cantidad o su precio no es un número.' },
++    choice: 'Separar por SubID y LocationID', story: { ids: 'id · oid', state: 'Filled · hasta el mensaje 5' }, seq: 'sec. 1',
++    states: [[['first', 1], 'ejecutada por completo'], [['second', 2], 'ejecutada por completo'], [['third', 3], 'Expired']] });
++  expect(present(analyse(log)).filters.selects.find(s => s.key === 'account').label).toBe('Account');
++  setLanguage('en');
++  expect(capture()).toEqual(en);
++});
++
++test('test_pageLabel_spanish_preserves_reader_noun_and_number_format', () => {
++  const info = { from: 1001, to: 1200, total: 1401 };
++  const log = Array.from({ length: 202 }, (_, i) => newOrder(1, `ord-${i}`, `SYM${i}`, [], `S${i}`)).join('');
++  const result = analyse(log);
++  const args = { orderFind: 'ord-1' };
++  const read = () => {
++    const view = present(result);
++    return [view.sessions.pager.label, view.orderList.pager.label, view.trades.pager.label,
++      present(result, args).orderList.countLine];
++  };
++  const en = ['Sessions 1 to 200 of 202', 'Orders 1 to 200 of 202', 'Symbols 1 to 200 of 202', 'Orders 1 to 111 of 111 shown'];
++  expect(read()).toEqual(en);
++  expect(pageLabel(info)).toBe('Messages 1,001 to 1,200 of 1,401');
++  expect(pageLabel(info, true, 'fills')).toBe('Fills 1,001 to 1,200 of 1,401 shown');
++  setLanguage('es');
++  expect(pageLabel(info)).toBe('Mensajes 1,001 a 1,200 de 1,401');
++  expect(pageLabel(info, true, 'fills')).toBe('Fills 1,001 a 1,200 de 1,401 en pantalla');
++  expect(read()).toEqual(['Sesiones 1 a 200 de 202', 'Órdenes 1 a 200 de 202', 'Símbolos 1 a 200 de 202', 'Órdenes 1 a 111 de 111 en pantalla']);
++  const narrowed = present(result, { search: '35=D' }, log);
++  expect(narrowed.orderList.pager.label).toBe('Órdenes 1 a 200 de 202 en pantalla');
++  expect(narrowed.trades.pager.label).toBe('Símbolos 1 a 200 de 202 en pantalla');
++  const custom = { ...result, reader: { ...result.reader, noun: ['record', 'records'] } };
++  expect(present(custom).stats[1].text).toBe('202 records');
++  const empty = present(custom, { filters: { senderCompId: 'missing' } });
++  expect(empty.stats[1].text).toBe('0 de 202 records');
++  expect(empty.empty).toBe('No hay records que coincidan con los filtros actuales.');
++  setLanguage('en');
++  expect(read()).toEqual(en);
++  expect(pageLabel(info, true, 'fills')).toBe('Fills 1,001 to 1,200 of 1,401 shown');
++});
++
++test('test_present_spanish_fix_cards_keep_type_and_test_request_warning', () => {
++  setLanguage('es');
++  const log = wire('1', 1, [[112, 'unanswered']]) + wire('1', 2, [[112, 'answered']]) + wire('1', 3)
++    + wire('0', 1, [[112, 'answered']], 'B', 'A')
++    + Array.from({ length: 6 }, (_, i) => wire('0', i + 4)).join('')
++    + wire('D', 11, [[11, 'bad-side'], [54, 'Z']]) + newOrder(12, 'good-side', 'IBM');
++  const view = present(analyse(log));
++  expect(view.cards[11].title).toBe('NewOrderSingle');
++  expect(view.cards[10].fields.find(f => f.tag === 54)).toMatchObject({ value: 'Z', meaning: 'valor desconocido' });
++  expect(view.cards[11].fields.find(f => f.tag === 54)).toMatchObject({ value: '1', meaning: 'Buy' });
++  expect(view.timeline.rows.filter(r => r.badge === 'TestRequest').map(r => r.warn)).toEqual([true, false, false]);
++  draw(view, {});
++  expect(texts(all('#timeline .event.warn'))).toEqual([expect.stringContaining('sin respuesta en este log')]);
++});
+-- 
+2.43.0
+

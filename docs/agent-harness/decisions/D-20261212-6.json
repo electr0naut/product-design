@@ -1,0 +1,10 @@
+{
+  "id": "D-20261212-6",
+  "action": "load_tickets",
+  "key": "FXL-91",
+  "tickets": [
+    "FXL-91"
+  ],
+  "commit": "ff48bdb750e316f402a9f52328837ddec50e3d4b",
+  "reason": "Fifth ticket of the second fix round of the security gate (technical design section 88.5, PRD v3.3 AC-210 and AC-211), blocked by FXL-90, which is finished. Ticket and permitted test lines approved by Ubay Gonzalez on 2026-12-11, with the sentence on catalogue pins added on 2026-12-12; the landed FXL-87 to FXL-90 tests were run on the reference change of FXL-91 and pass unchanged. Loaded alone; copies refreshed from this commit by D-20261212-5. Nothing is held."
+}

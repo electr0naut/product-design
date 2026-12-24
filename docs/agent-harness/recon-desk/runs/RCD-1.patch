@@ -1,0 +1,710 @@
+From f62d0087d76633d24ad07b6bcc0833a0d0795a32 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@local>
+Date: Tue, 1 Dec 2026 15:53:22 +0100
+Subject: [PATCH 1/2] RCD-1: package skeleton, settings, migrations and the
+ health check
+
+---
+ src/recondesk/__init__.py                     |  3 +
+ src/recondesk/api/__init__.py                 |  1 +
+ src/recondesk/api/health.py                   | 33 +++++++
+ src/recondesk/app.py                          | 26 +++++
+ src/recondesk/db.py                           | 10 ++
+ src/recondesk/migrate.py                      | 96 ++++++++++++++++++
+ .../migrations/0001_schema_migrations.sql     |  4 +
+ src/recondesk/settings.py                     | 90 +++++++++++++++++
+ tests/conftest.py                             | 60 ++++++++++++
+ tests/test_health.py                          | 40 ++++++++
+ tests/test_migrate.py                         | 98 +++++++++++++++++++
+ tests/test_settings.py                        | 83 ++++++++++++++++
+ 12 files changed, 544 insertions(+)
+ create mode 100644 src/recondesk/__init__.py
+ create mode 100644 src/recondesk/api/__init__.py
+ create mode 100644 src/recondesk/api/health.py
+ create mode 100644 src/recondesk/app.py
+ create mode 100644 src/recondesk/db.py
+ create mode 100644 src/recondesk/migrate.py
+ create mode 100644 src/recondesk/migrations/0001_schema_migrations.sql
+ create mode 100644 src/recondesk/settings.py
+ create mode 100644 tests/conftest.py
+ create mode 100644 tests/test_health.py
+ create mode 100644 tests/test_migrate.py
+ create mode 100644 tests/test_settings.py
+
+diff --git a/src/recondesk/__init__.py b/src/recondesk/__init__.py
+new file mode 100644
+index 0000000..52cc9d6
+--- /dev/null
++++ b/src/recondesk/__init__.py
+@@ -0,0 +1,3 @@
++"""Recon Desk, a trade reconciliation service."""
++
++__version__ = "0.1.0"
+diff --git a/src/recondesk/api/__init__.py b/src/recondesk/api/__init__.py
+new file mode 100644
+index 0000000..d00c7c9
+--- /dev/null
++++ b/src/recondesk/api/__init__.py
+@@ -0,0 +1 @@
++"""One module per resource of the HTTP API."""
+diff --git a/src/recondesk/api/health.py b/src/recondesk/api/health.py
+new file mode 100644
+index 0000000..5868c34
+--- /dev/null
++++ b/src/recondesk/api/health.py
+@@ -0,0 +1,33 @@
++"""``GET /health`` (technical design, section 10)."""
++
++from __future__ import annotations
++
++import psycopg
++from fastapi import APIRouter, Request, Response
++
++from recondesk import db
++
++router = APIRouter()
++
++
++@router.get("/health")
++def health(request: Request, response: Response) -> dict[str, object]:
++    """Answer whether the database answers; no credentials are needed."""
++    settings = request.app.state.settings
++    database = _database_reachable(settings.database_url)
++    if not database:
++        response.status_code = 503
++    return {
++        "status": "ok" if database else "degraded",
++        "database": database,
++        "worker": True,
++    }
++
++
++def _database_reachable(database_url: str) -> bool:
++    try:
++        with db.connect(database_url) as conn:
++            conn.execute("SELECT 1")
++    except psycopg.Error:
++        return False
++    return True
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+new file mode 100644
+index 0000000..40608b6
+--- /dev/null
++++ b/src/recondesk/app.py
+@@ -0,0 +1,26 @@
++"""The FastAPI application (technical design, sections 1 and 12)."""
++
++from __future__ import annotations
++
++from collections.abc import AsyncIterator
++from contextlib import asynccontextmanager
++
++from fastapi import FastAPI
++
++from recondesk import migrate
++from recondesk.api import health
++from recondesk.settings import Settings
++
++
++def create_app(settings: Settings) -> FastAPI:
++    """Build the app. Starting it applies the pending migrations; no worker yet."""
++
++    @asynccontextmanager
++    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
++        migrate.upgrade(settings.database_url)
++        yield
++
++    app = FastAPI(title="Recon Desk", lifespan=lifespan)
++    app.state.settings = settings
++    app.include_router(health.router)
++    return app
+diff --git a/src/recondesk/db.py b/src/recondesk/db.py
+new file mode 100644
+index 0000000..359aaa5
+--- /dev/null
++++ b/src/recondesk/db.py
+@@ -0,0 +1,10 @@
++"""Database connections (technical design, section 1)."""
++
++from __future__ import annotations
++
++import psycopg
++
++
++def connect(database_url: str) -> psycopg.Connection:
++    """Open a connection on ``database_url`` with autocommit off."""
++    return psycopg.connect(database_url, autocommit=False)
+diff --git a/src/recondesk/migrate.py b/src/recondesk/migrate.py
+new file mode 100644
+index 0000000..43a6472
+--- /dev/null
++++ b/src/recondesk/migrate.py
+@@ -0,0 +1,96 @@
++"""Applying ``migrations/*.sql`` (technical design, section 5)."""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++
++import psycopg
++
++from recondesk import db
++
++#: The migrations that ship with the package.
++DEFAULT_MIGRATIONS_DIR = Path(__file__).with_name("migrations")
++
++#: One lock for the whole schema, so two starting processes do not both migrate.
++ADVISORY_LOCK_KEY = 7_316_540_221
++
++SCHEMA_MIGRATIONS_SQL = (
++    "CREATE TABLE IF NOT EXISTS schema_migrations ("
++    "version INTEGER PRIMARY KEY, "
++    "applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
++)
++
++MIGRATION_NAME = re.compile(r"^(\d{4})_[A-Za-z0-9_-]+\.sql$")
++
++
++def upgrade(database_url: str, migrations_dir: str | Path | None = None) -> list[int]:
++    """Apply the pending migrations and return the versions applied, in order.
++
++    Each file runs in its own transaction together with its row in
++    ``schema_migrations``; the whole run is under a PostgreSQL advisory lock.
++    """
++    migrations = _discover(migrations_dir)
++    applied: list[int] = []
++    with db.connect(database_url) as conn:
++        conn.autocommit = True
++        conn.execute("SELECT pg_advisory_lock(%s)", (ADVISORY_LOCK_KEY,))
++        try:
++            known = set(_applied_versions(conn))
++            for version, path in migrations:
++                if version in known:
++                    continue
++                statement = path.read_text(encoding="utf-8")
++                with conn.transaction():
++                    conn.execute(statement)
++                    conn.execute(SCHEMA_MIGRATIONS_SQL)
++                    conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
++                applied.append(version)
++        finally:
++            try:
++                conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK_KEY,))
++            except psycopg.Error:
++                pass
++    return applied
++
++
++def current(database_url: str) -> int:
++    """Return the highest applied version, or 0 when nothing has been applied."""
++    with db.connect(database_url) as conn:
++        conn.autocommit = True
++        try:
++            row = conn.execute("SELECT max(version) FROM schema_migrations").fetchone()
++        except psycopg.errors.UndefinedTable:
++            return 0
++    if row is None or row[0] is None:
++        return 0
++    return int(row[0])
++
++
++def _applied_versions(conn: psycopg.Connection) -> list[int]:
++    try:
++        rows = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
++    except psycopg.errors.UndefinedTable:
++        return []
++    return [int(row[0]) for row in rows]
++
++
++def _discover(migrations_dir: str | Path | None) -> list[tuple[int, Path]]:
++    directory = DEFAULT_MIGRATIONS_DIR if migrations_dir is None else Path(migrations_dir)
++    if not directory.is_dir():
++        raise FileNotFoundError(f"no migrations directory at {directory}")
++    migrations: list[tuple[int, Path]] = []
++    for path in directory.iterdir():
++        if not path.is_file() or path.suffix != ".sql":
++            continue
++        match = MIGRATION_NAME.match(path.name)
++        if match is None:
++            raise ValueError(f"migration file name is not NNNN_name.sql: {path.name}")
++        migrations.append((int(match.group(1)), path))
++    migrations.sort(key=lambda item: (item[0], item[1].name))
++    versions = [version for version, _ in migrations]
++    duplicates = sorted({version for version in versions if versions.count(version) > 1})
++    if duplicates:
++        found = ", ".join(str(version) for version in duplicates)
++        raise ValueError(f"more than one migration for version {found}")
++    return migrations
+diff --git a/src/recondesk/migrations/0001_schema_migrations.sql b/src/recondesk/migrations/0001_schema_migrations.sql
+new file mode 100644
+index 0000000..4d0a9f8
+--- /dev/null
++++ b/src/recondesk/migrations/0001_schema_migrations.sql
+@@ -0,0 +1,4 @@
++CREATE TABLE IF NOT EXISTS schema_migrations (
++    version INTEGER PRIMARY KEY,
++    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
+diff --git a/src/recondesk/settings.py b/src/recondesk/settings.py
+new file mode 100644
+index 0000000..e9110dd
+--- /dev/null
++++ b/src/recondesk/settings.py
+@@ -0,0 +1,90 @@
++"""Service settings, read from the environment (technical design, section 2)."""
++
++from __future__ import annotations
++
++import os
++from collections.abc import Mapping
++from dataclasses import dataclass
++
++DATABASE_URL_VAR = "RECONDESK_DATABASE_URL"
++OPERATOR_PASSWORD_VAR = "RECONDESK_OPERATOR_PASSWORD"
++VIEWER_PASSWORD_VAR = "RECONDESK_VIEWER_PASSWORD"
++WORKER_POLL_MS_VAR = "RECONDESK_WORKER_POLL_MS"
++
++DEFAULT_WORKER_POLL_MS = 200
++MIN_WORKER_POLL_MS = 10
++MAX_WORKER_POLL_MS = 60_000
++
++#: The variables a start cannot do without, in the order of the design table.
++REQUIRED_VARS = (DATABASE_URL_VAR, OPERATOR_PASSWORD_VAR, VIEWER_PASSWORD_VAR)
++
++
++class SettingsError(ValueError):
++    """The environment cannot be turned into settings.
++
++    The message names the variables at fault, in the order of the design table,
++    and never carries a value from the environment.
++    """
++
++
++@dataclass(frozen=True, repr=False)
++class Settings:
++    """The service's configuration."""
++
++    database_url: str
++    operator_password: str
++    viewer_password: str
++    worker_enabled: bool = True
++    worker_poll_ms: int = DEFAULT_WORKER_POLL_MS
++
++    @classmethod
++    def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
++        """Build the settings from ``environ`` (``os.environ`` by default)."""
++        env = os.environ if environ is None else environ
++        values: dict[str, str] = {}
++        faults: list[str] = []
++        for name in REQUIRED_VARS:
++            value = env.get(name)
++            if value is None or value == "":
++                faults.append(name)
++            else:
++                values[name] = value
++        worker_poll_ms = DEFAULT_WORKER_POLL_MS
++        raw_poll_ms = env.get(WORKER_POLL_MS_VAR)
++        if raw_poll_ms is not None:
++            parsed = _parse_poll_ms(raw_poll_ms)
++            if parsed is None:
++                faults.append(WORKER_POLL_MS_VAR)
++            else:
++                worker_poll_ms = parsed
++        if faults:
++            raise SettingsError("invalid environment: " + ", ".join(faults))
++        return cls(
++            database_url=values[DATABASE_URL_VAR],
++            operator_password=values[OPERATOR_PASSWORD_VAR],
++            viewer_password=values[VIEWER_PASSWORD_VAR],
++            worker_poll_ms=worker_poll_ms,
++        )
++
++    def __repr__(self) -> str:
++        return (
++            "Settings("
++            f"database_url={self.database_url!r}, "
++            "operator_password='***', "
++            "viewer_password='***', "
++            f"worker_enabled={self.worker_enabled!r}, "
++            f"worker_poll_ms={self.worker_poll_ms!r})"
++        )
++
++    __str__ = __repr__
++
++
++def _parse_poll_ms(raw: str) -> int | None:
++    """Return ``raw`` as a poll interval in range, or ``None`` when it is not one."""
++    try:
++        value = int(raw)
++    except (TypeError, ValueError):
++        return None
++    if not MIN_WORKER_POLL_MS <= value <= MAX_WORKER_POLL_MS:
++        return None
++    return value
+diff --git a/tests/conftest.py b/tests/conftest.py
+new file mode 100644
+index 0000000..17e54d2
+--- /dev/null
++++ b/tests/conftest.py
+@@ -0,0 +1,60 @@
++"""pytest fixtures: one PostgreSQL per session, one empty database per test."""
++
++from __future__ import annotations
++
++import uuid
++from collections.abc import Iterator
++
++import psycopg
++import pytest
++from fastapi.testclient import TestClient
++from pixeltable_pgserver import PostgresServer, get_server
++from psycopg import sql
++
++from recondesk.app import create_app
++from recondesk.settings import Settings
++
++
++@pytest.fixture(scope="session")
++def pg_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PostgresServer]:
++    """One PostgreSQL for the whole session, deleted when the session ends."""
++    pgdata = tmp_path_factory.mktemp("pgdata")
++    server = get_server(pgdata, cleanup_mode="delete")
++    try:
++        yield server
++    finally:
++        server.cleanup()
++
++
++@pytest.fixture
++def database_url(pg_server: PostgresServer) -> Iterator[str]:
++    """A new, empty database for one test."""
++    name = "recondesk_" + uuid.uuid4().hex[:16]
++    admin_url = pg_server.get_uri(database="postgres")
++    with psycopg.connect(admin_url, autocommit=True) as conn:
++        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
++    try:
++        yield pg_server.get_uri(database=name)
++    finally:
++        with psycopg.connect(admin_url, autocommit=True) as conn:
++            conn.execute(
++                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s",
++                (name,),
++            )
++            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
++
++
++@pytest.fixture
++def settings(database_url: str) -> Settings:
++    return Settings(
++        database_url=database_url,
++        operator_password="op-secret",
++        viewer_password="view-secret",
++        worker_enabled=False,
++    )
++
++
++@pytest.fixture
++def client(settings: Settings) -> Iterator[TestClient]:
++    with TestClient(create_app(settings)) as test_client:
++        yield test_client
+diff --git a/tests/test_health.py b/tests/test_health.py
+new file mode 100644
+index 0000000..7ec2282
+--- /dev/null
++++ b/tests/test_health.py
+@@ -0,0 +1,40 @@
++"""AC7 and AC8: ``GET /health``."""
++
++from __future__ import annotations
++
++from dataclasses import replace
++
++import psycopg
++from fastapi.testclient import TestClient
++
++from recondesk.settings import Settings
++
++
++def _table_exists(database_url: str, name: str) -> bool:
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        return conn.execute("SELECT to_regclass(%s)", (name,)).fetchone()[0] is not None
++
++
++def test_health_returns_200_ok_with_migrated_db(client: TestClient, database_url: str):
++    response = client.get("/health")
++    assert response.status_code == 200
++    assert response.json() == {"status": "ok", "database": True, "worker": True}
++    assert _table_exists(database_url, "schema_migrations")
++
++
++def test_health_returns_503_degraded_when_db_unreachable(client: TestClient, settings: Settings):
++    unreachable = replace(
++        settings,
++        database_url="postgresql://nobody:nothing@127.0.0.1:1/recondesk_missing",
++    )
++    client.app.state.settings = unreachable
++    response = client.get("/health")
++    assert response.status_code == 503
++    assert response.json() == {"status": "degraded", "database": False, "worker": True}
++    body = response.text
++    assert "postgresql" not in body
++    assert "127.0.0.1" not in body
++    assert "nobody" not in body
++    assert "recondesk_missing" not in body
++    assert "connection" not in body.lower()
++    assert "error" not in body.lower()
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+new file mode 100644
+index 0000000..a0af676
+--- /dev/null
++++ b/tests/test_migrate.py
+@@ -0,0 +1,98 @@
++"""AC4 to AC6: ``migrate.upgrade`` and ``migrate.current``."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import psycopg
++import pytest
++
++from recondesk import migrate
++
++
++def _versions(database_url: str) -> list[int]:
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        rows = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
++    return [row[0] for row in rows]
++
++
++def _table_exists(database_url: str, name: str) -> bool:
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        return conn.execute("SELECT to_regclass(%s)", (name,)).fetchone()[0] is not None
++
++
++def _write_migrations(directory: Path, files: dict[str, str]) -> Path:
++    for name, statement in files.items():
++        (directory / name).write_text(statement, encoding="utf-8")
++    return directory
++
++
++def test_current_on_empty_database_is_zero(database_url: str):
++    assert migrate.current(database_url) == 0
++
++
++def test_upgrade_applies_version_one(database_url: str):
++    assert migrate.upgrade(database_url) == [1]
++    assert _versions(database_url) == [1]
++    assert migrate.current(database_url) == 1
++
++
++def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
++    assert migrate.upgrade(database_url) == [1]
++    assert migrate.upgrade(database_url) == []
++    assert _versions(database_url) == [1]
++
++
++def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
++    _write_migrations(
++        tmp_path,
++        {
++            "0001_first.sql": "CREATE TABLE first_table (id INTEGER);",
++            "0002_fails.sql": (
++                "CREATE TABLE second_table (id INTEGER);\n"
++                "INSERT INTO missing_table (id) VALUES (1);"
++            ),
++            "0003_last.sql": "CREATE TABLE third_table (id INTEGER);",
++        },
++    )
++    with pytest.raises(psycopg.Error):
++        migrate.upgrade(database_url, tmp_path)
++    assert _table_exists(database_url, "first_table")
++    assert not _table_exists(database_url, "second_table")
++    assert not _table_exists(database_url, "third_table")
++    assert _versions(database_url) == [1]
++    assert migrate.current(database_url) == 1
++
++
++def test_migrations_applied_in_number_order(tmp_path: Path, database_url: str):
++    _write_migrations(
++        tmp_path,
++        {
++            "0003_c.sql": "INSERT INTO order_log (name) VALUES ('c');",
++            "0001_a.sql": (
++                "CREATE TABLE order_log (seq BIGSERIAL PRIMARY KEY, name TEXT);\n"
++                "INSERT INTO order_log (name) VALUES ('a');"
++            ),
++            "0002_b.sql": "INSERT INTO order_log (name) VALUES ('b');",
++        },
++    )
++    assert migrate.upgrade(database_url, tmp_path) == [1, 2, 3]
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        rows = conn.execute("SELECT name FROM order_log ORDER BY seq").fetchall()
++    assert [row[0] for row in rows] == ["a", "b", "c"]
++    assert _versions(database_url) == [1, 2, 3]
++
++
++def test_invalid_filename_raises_before_any_apply(tmp_path: Path, database_url: str):
++    _write_migrations(
++        tmp_path,
++        {
++            "0001_ok.sql": "CREATE TABLE should_not_exist (id INTEGER);",
++            "not_a_migration.sql": "CREATE TABLE also_not_created (id INTEGER);",
++        },
++    )
++    with pytest.raises(ValueError):
++        migrate.upgrade(database_url, tmp_path)
++    assert not _table_exists(database_url, "should_not_exist")
++    assert not _table_exists(database_url, "also_not_created")
++    assert migrate.current(database_url) == 0
+diff --git a/tests/test_settings.py b/tests/test_settings.py
+new file mode 100644
+index 0000000..c0ac41a
+--- /dev/null
++++ b/tests/test_settings.py
+@@ -0,0 +1,83 @@
++"""AC1 to AC3: ``Settings`` and ``SettingsError``."""
++
++from __future__ import annotations
++
++import pytest
++
++from recondesk.settings import Settings, SettingsError
++
++ENV = {
++    "RECONDESK_DATABASE_URL": "postgresql://recondesk:db-secret@db.example:5432/recondesk",
++    "RECONDESK_OPERATOR_PASSWORD": "op-secret",
++    "RECONDESK_VIEWER_PASSWORD": "view-secret",
++}
++
++
++def test_from_env_defaults():
++    settings = Settings.from_env(dict(ENV))
++    assert settings.database_url == ENV["RECONDESK_DATABASE_URL"]
++    assert settings.operator_password == "op-secret"
++    assert settings.viewer_password == "view-secret"
++    assert settings.worker_enabled is True
++    assert settings.worker_poll_ms == 200
++
++
++def test_from_env_poll_ms_override():
++    env = dict(ENV, RECONDESK_WORKER_POLL_MS="50")
++    assert Settings.from_env(env).worker_poll_ms == 50
++
++
++def test_from_env_missing_one_raises_naming_it():
++    for broken in (None, ""):
++        env = dict(ENV)
++        if broken is None:
++            del env["RECONDESK_OPERATOR_PASSWORD"]
++        else:
++            env["RECONDESK_OPERATOR_PASSWORD"] = broken
++        with pytest.raises(SettingsError) as excinfo:
++            Settings.from_env(env)
++        message = str(excinfo.value)
++        assert "RECONDESK_OPERATOR_PASSWORD" in message
++        assert "RECONDESK_DATABASE_URL" not in message
++        assert "RECONDESK_VIEWER_PASSWORD" not in message
++
++
++def test_from_env_missing_two_names_both_not_given():
++    env = dict(ENV)
++    del env["RECONDESK_DATABASE_URL"]
++    del env["RECONDESK_VIEWER_PASSWORD"]
++    with pytest.raises(SettingsError) as excinfo:
++        Settings.from_env(env)
++    message = str(excinfo.value)
++    assert "RECONDESK_DATABASE_URL" in message
++    assert "RECONDESK_VIEWER_PASSWORD" in message
++    assert "RECONDESK_OPERATOR_PASSWORD" not in message
++    assert message.index("RECONDESK_DATABASE_URL") < message.index("RECONDESK_VIEWER_PASSWORD")
++
++
++def test_from_env_poll_ms_invalid_values():
++    for value in ("9", "60001", "abc", "1.5"):
++        env = dict(ENV, RECONDESK_WORKER_POLL_MS=value)
++        with pytest.raises(SettingsError) as excinfo:
++            Settings.from_env(env)
++        assert "RECONDESK_WORKER_POLL_MS" in str(excinfo.value)
++
++
++def test_repr_and_str_redact_passwords():
++    settings = Settings.from_env(dict(ENV))
++    text = repr(settings) + str(settings)
++    assert "op-secret" not in text
++    assert "view-secret" not in text
++
++
++def test_settings_error_message_redacts_values():
++    env = dict(ENV)
++    env["RECONDESK_OPERATOR_PASSWORD"] = "operator-value-that-must-not-leak"
++    del env["RECONDESK_VIEWER_PASSWORD"]
++    with pytest.raises(SettingsError) as excinfo:
++        Settings.from_env(env)
++    message = str(excinfo.value)
++    assert "RECONDESK_VIEWER_PASSWORD" in message
++    assert "operator-value-that-must-not-leak" not in message
++    assert ENV["RECONDESK_DATABASE_URL"] not in message
++    assert "db-secret" not in message
+-- 
+2.43.0
+
+
+From 5f08c7847f5b734503cb9154f2ef0e0c937c985d Mon Sep 17 00:00:00 2001
+From: Implementer <implementer@example.invalid>
+Date: Tue, 1 Dec 2026 16:05:13 +0100
+Subject: [PATCH 2/2] RCD-1: keep the database URL out of Settings' text form
+
+The connection string can carry a password of its own, so repr (and str,
+which is the same function) no longer prints database_url; only its
+masked form is shown, as the design requires for the text form and for
+anything a log line may carry.
+---
+ src/recondesk/settings.py |  4 +++-
+ tests/test_settings.py    | 12 ++++++++++++
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/src/recondesk/settings.py b/src/recondesk/settings.py
+index e9110dd..2d7da63 100644
+--- a/src/recondesk/settings.py
++++ b/src/recondesk/settings.py
+@@ -67,9 +67,11 @@ class Settings:
+         )
+ 
+     def __repr__(self) -> str:
++        # The connection string may carry a password of its own, so the whole URL
++        # stays out of the text form: neither a password nor the URL is ever shown.
+         return (
+             "Settings("
+-            f"database_url={self.database_url!r}, "
++            "database_url='***', "
+             "operator_password='***', "
+             "viewer_password='***', "
+             f"worker_enabled={self.worker_enabled!r}, "
+diff --git a/tests/test_settings.py b/tests/test_settings.py
+index c0ac41a..ee45ce9 100644
+--- a/tests/test_settings.py
++++ b/tests/test_settings.py
+@@ -70,6 +70,18 @@ def test_repr_and_str_redact_passwords():
+     assert "view-secret" not in text
+ 
+ 
++def test_repr_and_str_hide_database_url_password():
++    for db_password in ("db-secret", "op-secret"):
++        settings = Settings(
++            f"postgresql://recondesk:{db_password}@db.example:5432/recondesk",
++            "op-secret",
++            "view-secret",
++        )
++        for text in (repr(settings), str(settings)):
++            assert db_password not in text
++            assert settings.database_url not in text
++
++
+ def test_settings_error_message_redacts_values():
+     env = dict(ENV)
+     env["RECONDESK_OPERATOR_PASSWORD"] = "operator-value-that-must-not-leak"
+-- 
+2.43.0
+

@@ -1,0 +1,10 @@
+{
+  "id": "D-20261205-2",
+  "action": "retire_hidden",
+  "repo": "recon-desk",
+  "key": "RCD-11",
+  "tests": [
+    "tests/test_acc_file.py::test_corrections_and_cancellations_are_not_supported_yet"
+  ],
+  "reason": "It expected CORRECT and CANCEL records to be rejected NOT_SUPPORTED_YET; design section 16 removes that code (Ubay Gonzalez approved the design in advance on 2026-12-05 (\"preapproved, I dont want it stopped\")). Replaced by tests/test_acc_versions.py::test_corrections_and_cancellations_are_checked, which keeps its checks of ref_exec_id, trade_date and the column order. Removed from the hidden files in the commit refreshed by D-20261205-1, so it is filed with that refresh."
+}

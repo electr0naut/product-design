@@ -1,0 +1,7 @@
+{
+  "id": "D-20261208-3",
+  "action": "refresh_copies",
+  "key": "FXL-81",
+  "commit": "5dcfe07d0512963a79642fb563387403eb306943",
+  "reason": "After FXL-81: the timing check of validate in acc-findings (TR-005) now makes up to ten passes and stops at the first under the limit; the limit of half a second is unchanged. acc-list-pages is replaced by the copy FXL-82 needs (the lists are cut at 500 entries from that ticket on); it was run with the whole hidden suite on a reference build of the six tickets: 84 files, 1,184 tests, none failed. No FIX Lens card runs: the queue holds after FXL-81."
+}

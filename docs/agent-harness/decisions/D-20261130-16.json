@@ -1,0 +1,7 @@
+{
+  "id": "D-20261130-16",
+  "action": "refresh_copies",
+  "key": "FXL-53",
+  "commit": "faff02018620dc9e26aaec644ab56903ab2fa2a3",
+  "reason": "Design sections 43 to 51 (orders, theme D) were approved by Ubay Gonzalez on 2026-11-30 ('the recommmended is fine') and are in the technical design at this commit. One hidden test file is new, acc-decimal.test.js, for ticket FXL-53; its seven tests fail until FXL-53 lands and have never passed, so they are no regression. Checked in a throwaway container: the reference build passes 717 of 717 in 51 files, and without the new module the other 710 pass. The queue is empty, so no card reads the copies while they change."
+}

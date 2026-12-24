@@ -1,0 +1,7 @@
+{
+  "id": "D-20261211-3",
+  "action": "refresh_copies",
+  "key": "FXL-88",
+  "commit": "2b3afc0fc2e9cc02785b77cd9fbf596bba4d75ab",
+  "reason": "After FXL-87, which landed with no regression (1,195 of 1,195 hidden tests on the runner, no fix pass, no blocking finding; the reviewer applied its patch to FXL-86 and found its test-line edits identical to the 13 permitted lines): acc-filepage, acc-filespage, acc-keep and acc-worker-life are replaced by the copies FXL-88 needs, and acc-close-work and acc-close-page are new (87 files). Checked with the whole hidden suite on the reference change; only the edited tests change result. No FIX Lens card runs: FXL-87 completed."
+}

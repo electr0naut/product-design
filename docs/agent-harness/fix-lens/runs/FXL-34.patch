@@ -1,0 +1,92 @@
+From d69c1fb63f6f846456b30c1c082c23e4927d5870 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 04:04:59 +0100
+Subject: [PATCH] FXL-34 Remember left-out corrections of cancelled fills
+
+---
+ src/summary.js       |  6 ++++-
+ test/summary.test.js | 54 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 59 insertions(+), 1 deletion(-)
+
+diff --git a/src/summary.js b/src/summary.js
+index c9e8c91..e0f3625 100644
+--- a/src/summary.js
++++ b/src/summary.js
+@@ -74,7 +74,11 @@ function replayExecutions(decoded) {
+         const refId = tag(message, 19);
+         const execution = refId ? reports?.get(refId) : undefined;
+         if (execution) {
+-          if (leftOut) continue;
++          if (leftOut) {
++            // Keep the correction's ExecID without reviving the cancelled fill.
++            if (!execution.active) remember(execution);
++            continue;
++          }
+           if (kind === 'TradeCancel') {
+             if (execution.active) {
+               execution.active = false;
+diff --git a/test/summary.test.js b/test/summary.test.js
+index cadda5b..08ac37a 100644
+--- a/test/summary.test.js
++++ b/test/summary.test.js
+@@ -570,3 +570,57 @@ test('test_tradeSummary_ten_thousand_mixed_reports_finish_under_one_second', ()
+   expect(summary).toEqual({ rows: [row('ABC', metrics(0, 0, 2000, 200000, 2000000, 200000))], unmatched: 0 });
+   expect(leftOut).toBe(4000);
+ });
++
++const aliasOrder = '35=D 11=C1 55=ACME 54=1 38=100';
++const aliasReport = '35=8 37=O1 11=C1 55=ACME 54=1';
++const aliasFill = `${aliasReport} 17=E1 150=F 32=100 31=10`;
++const aliasCancelFill = `${aliasReport} 17=E2 19=E1 150=H`;
++const aliasCancelCorrection = `${aliasReport} 17=E4 19=E3 150=H`;
++const aliasBadCorrection = (qty, price) => `${aliasReport} 17=E3 19=E1 150=G 32=${qty} 31=${price}`;
++const aliasUnfilled = { rows: [row('ACME', metrics(1, 100))], unmatched: 0 };
++
++function expectCancelledCorrectionAlias(qty, price) {
++  const decoded = decodeLog([aliasOrder, aliasFill, aliasCancelFill, aliasBadCorrection(qty, price), aliasCancelCorrection]);
++  expect(leftOutFills(decoded)).toBe(1);
++  expect(tradeSummary(decoded)).toEqual(aliasUnfilled);
++}
++
++test('test_tradeSummary_cancel_after_bad_price_correction_matches_cancelled_fill_alias', () => {
++  const active = decodeLog([aliasOrder, aliasFill, aliasBadCorrection('80', 'abc'), aliasCancelCorrection]);
++  expect(leftOutFills(active)).toBe(1);
++  expect(tradeSummary(active)).toEqual({ rows: [row('ACME', metrics(1, 100, 1, 100, 1000, 100))], unmatched: 1 });
++
++  expectCancelledCorrectionAlias('80', 'abc');
++});
++
++test('test_tradeSummary_cancel_after_bad_qty_correction_matches_cancelled_fill_alias', () => {
++  expectCancelledCorrectionAlias('1e2', '10');
++});
++
++test('test_tradeSummary_cancel_after_bad_qty_and_price_correction_matches_cancelled_fill_alias', () => {
++  expectCancelledCorrectionAlias('1e2', 'abc');
++});
++
++test('test_tradeSummary_fix44_correction_of_left_out_cancelled_fill_alias_creates_no_fill', () => {
++  const badCorrection = aliasBadCorrection('80', 'abc');
++  const cancelled = [aliasOrder, aliasFill, aliasCancelFill, badCorrection];
++  const resent = decodeLog([...cancelled, badCorrection]);
++  expect(leftOutFills(resent)).toBe(2);
++  expect(tradeSummary(resent).unmatched).toBe(0);
++
++  const decoded = decodeLog([...cancelled, `${aliasReport} 17=E4 19=E3 150=G 32=70 31=9`]);
++  expect(leftOutFills(decoded)).toBe(1);
++  expect(tradeSummary(decoded)).toEqual(aliasUnfilled);
++});
++
++test('test_tradeSummary_fix42_correction_of_left_out_cancelled_fill_alias_creates_no_fill', () => {
++  const decoded = decodeLog([
++    aliasOrder,
++    `${aliasReport} 17=E1 20=0 150=2 32=100 31=10`,
++    `${aliasReport} 17=E2 19=E1 20=1 150=2`,
++    `${aliasReport} 17=E3 19=E1 20=2 150=2 32=80 31=abc`,
++    `${aliasReport} 17=E4 19=E3 20=2 150=2 32=70 31=9`,
++  ], 'FIX.4.2');
++  expect(leftOutFills(decoded)).toBe(1);
++  expect(tradeSummary(decoded)).toEqual(aliasUnfilled);
++});
+-- 
+2.43.0
+

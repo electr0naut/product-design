@@ -1,0 +1,444 @@
+From 13b8c1a8c556877b1b63360cc4c930dfb8243e5f Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Thu, 3 Dec 2026 14:18:24 +0100
+Subject: [PATCH] FXL-66 Reuse presentation data and retain the file worker
+
+---
+ src/main.js           | 59 ++++++++++++++++++++++---------
+ src/present.js        | 66 ++++++++++++++++++++++++-----------
+ test/filepage.test.js | 81 +++++++++++++++++++++++++++++++++++++++++++
+ test/filework.test.js | 67 +++++++++++++++++++++++++++++++++++
+ 4 files changed, 236 insertions(+), 37 deletions(-)
+
+diff --git a/src/main.js b/src/main.js
+index 4198c28..1f8b8be 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -38,9 +38,10 @@ let worker;
+ let phase = 'empty';
+ let sequence = 0;
+ let latest;
+-// Even superseded views are still queued in the worker. Do not reuse a worker
+-// across files while one is outstanding: a failure reply has no request ID.
+-const outstanding = new Set();
++let generation = 0;
++// File work runs in post order. Keep retired requests until their replies arrive
++// so an untagged failure can still be attributed to the right file.
++const pending = [];
+ const isBusy = () => phase === 'reading' || phase === 'rules';
+ const handlers = {
+   pick(id, number = null) {
+@@ -78,7 +79,7 @@ const handlers = {
+       latest = undefined;
+       phase = 'rules';
+       showProgress();
+-      worker.postMessage({ type: 'rules', sessionRules });
++      send({ type: 'rules', sessionRules });
+       return;
+     }
+     result = reanalyse(result, sessionRules);
+@@ -102,8 +103,7 @@ function renderCurrent(scroll = false) {
+   if (phase === 'ready') {
+     const id = ++sequence;
+     latest = { id, scroll };
+-    outstanding.add(id);
+-    worker.postMessage({ type: 'view', view: { ...view, filters: { ...view.filters } }, id });
++    send({ type: 'view', view: { ...view, filters: { ...view.filters } }, id });
+   } else {
+     render(result, view, handlers);
+     if (scroll) scrollResults();
+@@ -141,6 +141,7 @@ function note(text) {
+   fileNote.hidden = false;
+ }
+ function emptyPage() {
++  generation++;
+   phase = 'empty';
+   latest = undefined;
+   result = undefined;
+@@ -165,16 +166,46 @@ function emptyPage() {
+ function endWorker() {
+   const previous = worker;
+   worker = undefined;
+-  outstanding.clear();
++  pending.length = 0;
+   previous?.terminate();
+ }
++function send(message) {
++  const request = { type: message.type, id: message.id, generation };
++  pending.push(request);
++  try {
++    worker.postMessage(message);
++  } catch (error) {
++    pending.pop();
++    emptyPage();
++    note(error.message);
++  }
++}
+ function onAnswer(answer) {
++  // Only presented replies carry IDs. Match them explicitly, even if a newer
++  // page has already been requested. Other replies belong to the queue head.
++  const index = answer.type === 'presented'
++    ? pending.findIndex(request => request.type === 'view' && request.id === answer.id) : 0;
++  const request = pending[index];
++  if (!request) return;
++  const reading = request.type === 'open' || request.type === 'rules';
+   switch (answer.type) {
+     case 'progress':
+-      if (isBusy()) showProgress(answer);
++      if (reading && request.generation === generation) showProgress(answer);
++      return;
++    case 'ready':
++    case 'refused':
++      if (!reading) return;
+       break;
++    case 'presented':
++    case 'failed':
++      break;
++    default:
++      return;
++  }
++  pending.splice(index, 1);
++  if (request.generation !== generation) return;
++  switch (answer.type) {
+     case 'ready':
+-      if (!isBusy()) break;
+       phase = 'ready';
+       fileLabel.textContent = `${answer.file}, ${sizeText(answer.bytes)}, ${messageText(answer.messages)}`;
+       closeButton.hidden = false;
+@@ -182,7 +213,6 @@ function onAnswer(answer) {
+       renderCurrent();
+       break;
+     case 'presented':
+-      outstanding.delete(answer.id);
+       if (phase !== 'ready' || latest?.id !== answer.id) break;
+       {
+         const scroll = latest.scroll;
+@@ -192,13 +222,10 @@ function onAnswer(answer) {
+       }
+       break;
+     case 'refused':
+-      if (!isBusy()) break;
+       emptyPage();
+       note(answer.reason);
+       break;
+     case 'failed':
+-      if (phase === 'empty') break;
+-      if (outstanding.size) endWorker();
+       emptyPage();
+       note(answer.text);
+       break;
+@@ -224,7 +251,7 @@ function openFiles(files) {
+     return;
+   }
+   const file = files[0];
+-  if (isBusy() || outstanding.size) endWorker();
++  if (isBusy()) endWorker();
+   emptyPage();
+   phase = 'reading';
+   input.disabled = true;
+@@ -234,9 +261,8 @@ function openFiles(files) {
+   showProgress();
+   try {
+     worker ??= startWorker();
+-    worker.postMessage({ type: 'open', files: [file] });
++    send({ type: 'open', files: [file] });
+   } catch (error) {
+-    endWorker();
+     emptyPage();
+     note(error.message);
+   }
+@@ -251,7 +277,6 @@ document.querySelector('#cancel-button').addEventListener('click', () => {
+ });
+ closeButton.addEventListener('click', () => {
+   if (closeButton.hidden) return;
+-  endWorker();
+   emptyPage();
+ });
+ 
+diff --git a/src/present.js b/src/present.js
+index 419285e..f1c1bb9 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -73,12 +73,11 @@ function selectedFilters(filters, has, chosen) {
+   return Object.fromEntries(entries);
+ }
+ 
+-function filtersOf({ decoded, filters, has }, chosen, isFiltered) {
+-  const options = filterOptions(decoded);
++function filtersOf({ filters, has }, options, chosen, isFiltered) {
+   return {
+     selects: filters.map(({ key, label }) => {
+       const values = Object.hasOwn(options, key) ? options[key] : [];
+-      return { key, label, values, selectedIndex: values.indexOf(chosen[key]) + 1, disabled: values.length === 0 };
++      return { key, label, values: [...values], selectedIndex: values.indexOf(chosen[key]) + 1, disabled: values.length === 0 };
+     }),
+     findings: has.findings ? { checked: chosen.findings === true } : null,
+     clear: isFiltered,
+@@ -179,9 +178,10 @@ function orderTermsOf(entry, byNumber) {
+   return record?.order ? orderTerms([record.order]) : '';
+ }
+ 
+-function orderListOf(orders, byNumber, passing, orderPage, picked, isFiltered) {
+-  const listed = orders.filter(entry => entry.numbers.some(number => passing.has(number)));
+-  const info = pageOf(listed, orderPage);
++const matchingOrders = (orders, passing) => orders.filter(entry => entry.numbers.some(number => passing.has(number)));
++
++function orderListOf(orders, byNumber, orderPage, picked, isFiltered) {
++  const info = pageOf(orders, orderPage);
+   return {
+     rows: info.items.map(entry => ({
+       selected: entry.numbers[0] === picked,
+@@ -291,14 +291,28 @@ function messageEntries(decoded, errors) {
+     ...errors.map(error => ({ number: error.number, error }))].sort((a, b) => a.number - b.number);
+ }
+ 
++// Analysis produces a fresh result for each file, paste, or session-rule change.
++const dataByResult = new WeakMap();
++function sharedData(result) {
++  let data = dataByResult.get(result);
++  if (!data) {
++    data = {
++      groups: orderGroups(result.decoded),
++      byNumber: new Map(result.decoded.map(record => [record.number, record])),
++    };
++    dataByResult.set(result, data);
++  }
++  return data;
++}
++
+ /** Select a view before reading any details for its visible cards. */
+ export function prepareView(result, view) {
+   if (!result.ok) return { records: [], present: () => ({ refused: true, warning: result.limit.warning }) };
+-  const groups = orderGroups(result.decoded);
++  const shared = sharedData(result);
++  const { groups, byNumber } = shared;
+   const group = view?.orderId == null ? null : findOrder(groups, view.orderId, view.orderMessage);
+   const orders = result.orders ?? [];
+   const entry = group ? orders.find(order => order.numbers[0] === group.numbers[0]) ?? null : null;
+-  const byNumber = new Map(result.decoded.map(record => [record.number, record]));
+   const { reader, has, filters } = result;
+   const chosen = selectedFilters(filters, has, view?.filters ?? {});
+   const isFiltered = Object.keys(chosen).length > 0;
+@@ -308,7 +322,9 @@ export function prepareView(result, view) {
+   let decoded = passing;
+   let errors = result.errors;
+   let events = result.timeline;
+-  let shown = new Set(passing.map(message => message.number));
++  const passingNumbers = isFiltered ? new Set(passing.map(message => message.number))
++    : (shared.shown ??= new Set(byNumber.keys()));
++  let shown = passingNumbers;
+   let story = null;
+   if (group) {
+     const numbers = new Set(group.numbers);
+@@ -325,23 +341,33 @@ export function prepareView(result, view) {
+   }
+ 
+   const tradeScope = narrowed ? shown : undefined;
+-  const info = pageOf(messageEntries(decoded, errors), view?.page);
++  const entries = narrowed ? messageEntries(decoded, errors) : (shared.entries ??= messageEntries(decoded, errors));
++  const info = pageOf(entries, view?.page);
+   const records = info.items.flatMap(({ message }) => message ? [message] : []);
+   const ordersByNumber = new Map(records.map(({ number, order }) => [number, order]));
+   const nouns = reader.noun[1];
+-  const project = details => ({
+-    story,
++  const summaries = () => ({
+     stats: statsOf({ reader, has, decoded, errors, events, groups, shown, total, narrowed }),
+     trades: tradesOf(tradeSummary(result.decoded, tradeScope), leftOutFills(result.decoded, tradeScope)),
+-    orderList: orders.length ? orderListOf(orders, byNumber, new Set(passing.map(message => message.number)),
+-      view?.orderPage, group?.numbers[0], isFiltered) : null,
+-    filters: filtersOf(result, chosen, isFiltered),
+-    pager: pagerOf(info, narrowed, nouns),
+-    timeline: timelineOf(events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, byNumber),
+-    cards: info.items.map(item => cardOf(item, has.groups, byNumber, details?.get(item.number))),
+-    empty: info.items.length ? null : total === 0 ? reader.empty : `No ${nouns} match the current filters.`,
+-    sessions: has.sessions && result.sessions?.length ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session) : null,
+   });
++  const project = details => {
++    const { stats, trades } = narrowed ? summaries() : (shared.summaries ??= summaries());
++    const listed = isFiltered ? matchingOrders(orders, passingNumbers)
++      : (shared.listed ??= matchingOrders(orders, passingNumbers));
++    const options = (shared.options ??= filterOptions(result.decoded));
++    return {
++      story,
++      stats: narrowed ? stats : stats.map(stat => ({ ...stat })),
++      trades: narrowed ? trades : { ...trades, rows: trades.rows.map(row => [...row]) },
++      orderList: orders.length ? orderListOf(listed, byNumber, view?.orderPage, group?.numbers[0], isFiltered) : null,
++      filters: filtersOf(result, options, chosen, isFiltered),
++      pager: pagerOf(info, narrowed, nouns),
++      timeline: timelineOf(events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, byNumber),
++      cards: info.items.map(item => cardOf(item, has.groups, byNumber, details?.get(item.number))),
++      empty: info.items.length ? null : total === 0 ? reader.empty : `No ${nouns} match the current filters.`,
++      sessions: has.sessions && result.sessions?.length ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session) : null,
++    };
++  };
+   return { records, present: project };
+ }
+ 
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index cdf8393..b6bcd45 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -500,3 +500,84 @@ test('test_filepage_file_drag_toggles_dashed_frame_without_intercepting_text', a
+   expect(document.body.classList.contains('dragging')).toBe(false);
+   expect(workers[0].posts[0].files[0]).toBe(original);
+ });
++
++
++test('test_filepage_close_with_pending_page_keeps_worker_for_reopen', async () => {
++  await start();
++  const log = many();
++  const worker = choose(file());
++  answer(worker, ready(worker), log);
++  press('#decode .page-next');
++  const pending = worker.posts.at(-1);
++  press('#close-button');
++  emptyPage();
++  expect(worker.terminate).not.toHaveBeenCalled();
++  const next = file('second.log');
++  expect(choose(next)).toBe(worker);
++  expect(worker.posts.at(-1)).toEqual({ type: 'open', files: [next] });
++  answer(worker, pending, log);
++  busy();
++  emptyResults();
++  expect(scroll).not.toHaveBeenCalled();
++  answer(worker, ready(worker), heartbeat('AFTER CLOSE'));
++  expect(get('#decode .card').textContent).toContain('AFTER CLOSE');
++});
++
++test('test_filepage_replacement_with_pending_page_keeps_worker_and_ignores_old_reply', async () => {
++  await start();
++  const replacement = heartbeat('REPLACEMENT');
++  paste(replacement);
++  const expected = results();
++  const log = many();
++  const worker = choose(file());
++  answer(worker, ready(worker), log);
++  press('#decode .page-next');
++  const pending = worker.posts.at(-1);
++  press('#decode .page-last');
++  const next = file('second.log', replacement);
++  expect(choose(next)).toBe(worker);
++  expect(worker.posts.at(-1)).toEqual({ type: 'open', files: [next] });
++  expect(worker.terminate).not.toHaveBeenCalled();
++  answer(worker, pending, log);
++  worker.emit({ type: 'failed', text: 'Late failure from the old file' });
++  busy();
++  emptyResults();
++  expect(get('#file-note').hidden).toBe(true);
++  expect(scroll).not.toHaveBeenCalled();
++  answer(worker, ready(worker), replacement);
++  expect(results()).toEqual(expected);
++
++  // Keep the worker when replacing a displayed file, but not when replacing that read.
++  expect(choose(file('third.log'))).toBe(worker);
++  const fresh = choose(file('fourth.log'));
++  expect(fresh).not.toBe(worker);
++  expect(worker.terminate).toHaveBeenCalledOnce();
++  worker.emit({ type: 'ready', file: 'third.log', bytes: 1, messages: 1 });
++  busy();
++  expect(fresh.posts.map(post => post.type)).toEqual(['open']);
++  answer(fresh, ready(fresh), heartbeat('FRESH WORKER'));
++  expect(get('#decode .card').textContent).toContain('FRESH WORKER');
++});
++
++test('test_filepage_failed_pending_page_shows_note_and_keeps_worker', async () => {
++  await start();
++  const log = many();
++  const worker = choose(file());
++  answer(worker, ready(worker), log);
++  press('#decode .page-next');
++  press('#decode .page-last');
++  const pending = worker.posts.at(-1);
++  const text = '<mark>page read failed</mark>';
++  worker.emit({ type: 'failed', text });
++  emptyPage();
++  expect(get('#file-note').hidden).toBe(false);
++  expect(get('#file-note').textContent).toBe(text);
++  expect(get('#file-note').children).toHaveLength(0);
++  expect(worker.terminate).not.toHaveBeenCalled();
++  answer(worker, pending, log);
++  emptyPage();
++  expect(scroll).not.toHaveBeenCalled();
++  const next = file('second.log');
++  expect(choose(next)).toBe(worker);
++  expect(worker.posts.at(-1)).toEqual({ type: 'open', files: [next] });
++});
+diff --git a/test/filework.test.js b/test/filework.test.js
+index 453340c..704d0db 100644
+--- a/test/filework.test.js
++++ b/test/filework.test.js
+@@ -421,3 +421,70 @@ test('test_open_twenty_thousand_messages_meets_open_and_view_budgets', async ()
+   expect(view.cards).toHaveLength(200);
+   expect(view.cards[0].number).toBe('#7601');
+ }, 30_000);
++
++
++test('test_filework_later_pages_under_one_sixtieth_of_open_time', async () => {
++  const file = fileOf(join(Array.from({ length: 60_000 }, (_, i) => order(i + 1))));
++  const work = harness();
++  const start = performance.now();
++  await work.open(file);
++  const openMs = performance.now() - start;
++  expect(work.answers.at(-1)).toEqual(ready(file, 60_000));
++  await work.view({ page: 1 });
++
++  const times = [];
++  for (const page of [2, 20, 200]) {
++    const id = page;
++    const start = performance.now();
++    await work.handle({ type: 'view', view: { page }, id });
++    times.push(performance.now() - start);
++    const answer = work.answers.at(-1);
++    expect(answer).toMatchObject({ type: 'presented', id });
++    expect(answer.presented.cards.map(card => card.number))
++      .toEqual(Array.from({ length: 200 }, (_, i) => `#${(page - 1) * 200 + i + 1}`));
++  }
++  expect(Math.min(...times), `open: ${openMs.toFixed(1)} ms; pages: ${times.map(ms => ms.toFixed(1)).join(', ')} ms`)
++    .toBeLessThan(openMs / 60);
++}, 30_000);
++
++test('test_filework_second_file_has_its_own_page_data', async () => {
++  const log = (prefix, sender, count, qty, price) => join([
++    ...Array.from({ length: count }, (_, i) => order(i + 1, `|1=${prefix}`, sender, 'VENUE', `${prefix}${i + 1}`)),
++    frame(`35=8|34=1|49=VENUE|56=${sender}|11=${prefix}1|37=${prefix}-ORDER|17=${prefix}-EXEC|150=F|39=1|55=ABC|54=1|14=${qty}|151=8|31=${price}|32=${qty}|6=${price}`),
++  ]);
++  const first = log('OLD', 'FIRST', 210, 2, 5);
++  const second = log('NEW', 'SECOND', 203, 3, 7);
++  const work = harness();
++  await work.open(fileOf(first, 'first.log'));
++  expect((await work.view()).trades.rows[0]).toEqual(['ABC', 210, '2', '5', 0, '0', '–', '+2']);
++  await work.view({ filters: { account: 'OLD' } });
++  await work.view({ orderId: 'OLD1' });
++
++  const secondFile = fileOf(second, 'second.log');
++  await work.open(secondFile);
++  expect(work.answers.at(-1)).toEqual(ready(secondFile, 204));
++  const pasted = analyse(second.toString());
++  const check = async view => {
++    const actual = await work.view(view);
++    expect(snapshot(() => draw(actual))).toEqual(snapshot(() => render(pasted, view)));
++    return actual;
++  };
++  const initial = await check({});
++  expect(initial.stats.map(stat => stat.text)).toEqual(expect.arrayContaining(['204 messages', '204 valid', '203 orders']));
++  expect(initial.cards[0].fields).toContainEqual(expect.objectContaining({ tag: 11, value: 'NEW1' }));
++  expect(initial.filters.selects.find(select => select.key === 'account').values).toEqual(['NEW']);
++  expect(initial.trades.rows[0]).toEqual(['ABC', 203, '3', '7', 0, '0', '–', '+3']);
++  const later = await check({ page: 2, orderPage: 2 });
++  expect(later.cards.map(card => card.number)).toEqual(['#201', '#202', '#203', '#204']);
++  expect(later.orderList.rows.map(row => row.caption)).toEqual(['NEW201', 'NEW202', 'NEW203']);
++  expect((await check({ filters: { account: 'OLD' } })).cards).toEqual([]);
++  expect((await check({ page: 2, filters: { account: 'NEW' } })).cards).toEqual(later.cards);
++  const picked = await check({ orderId: 'NEW1', orderMessage: 204 });
++  expect(picked.story.ids).toBe('NEW1 · NEW-ORDER');
++  expect(picked.cards.map(card => card.number)).toEqual(['#1', '#204']);
++  // Consumers can change their detached projection without changing a later view.
++  initial.stats[0].text = 'changed';
++  initial.filters.selects.find(select => select.key === 'account').values.push('changed');
++  initial.trades.rows[0][0] = 'changed';
++  expect(await check({ page: 2, orderPage: 2 })).toEqual(later);
++}, 30_000);
+-- 
+2.43.0
+

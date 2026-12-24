@@ -1,0 +1,8 @@
+{
+  "id": "D-20261201-18",
+  "action": "refresh_copies",
+  "repo": "recon-desk",
+  "key": "RCD-1",
+  "commit": "df2321ea061b643970532019c46028d0597df07a",
+  "reason": "First copies for the second pilot, Recon Desk (chosen by Ubay Gonzalez on 2026-12-01, 'go'; PRD v1.0 and technical design v1.0 phase 1 approved by him on 2026-12-01, 'yes'; design decision 11, Python 3.14, approved the same day, 'yes'). The design and ten hidden test files (185 tests) come from this commit. Checked in a throwaway container: all 185 pass, twice, against a phase 1 build that a second agent made from the design and tickets alone. The kit that knows this repository (959405a) was deployed by Ubay on 2026-12-01 ('deployed'). No Recon Desk card exists yet and the FIX Lens queue is empty, so no card reads the copies while they change."
+}

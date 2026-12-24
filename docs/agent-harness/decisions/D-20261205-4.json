@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-4",
+  "action": "refresh_copies",
+  "key": "FXL-71",
+  "commit": "84f3594ed95f58ae270419655ca4e1aa45f3e89a",
+  "reason": "FIX Lens phase 3 step 3 (US-022, search and paged lists): technical design sections 68 to 73 (Ubay Gonzalez approved the design in advance on 2026-12-05 (\"preapproved, I dont want it stopped\")), tickets FXL-71 to FXL-74 and 37 new hidden tests in four files. One older hidden test, acc-pick 'a thousand averages', now walks the trading summary's pages (section 70); it passes on the landed FXL-70 code and on the reference build. Checked in a throwaway container: on the landed FXL-70 code the 37 new tests fail; on a reference build of FXL-71 to FXL-74 made by a second agent from the design and tickets alone, all 979 hidden tests pass, and its product tests show only the 8 failures this container already had before it. No card runs, so no card reads the copies while they change."
+}

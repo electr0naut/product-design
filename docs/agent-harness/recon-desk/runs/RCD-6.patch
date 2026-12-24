@@ -1,0 +1,958 @@
+From 96b47db765c1bbdd68780060520984ed01248002 Mon Sep 17 00:00:00 2001
+From: harness implementer <implementer@harness.local>
+Date: Tue, 1 Dec 2026 21:12:06 +0100
+Subject: [PATCH] RCD-6: read loads, rejections and executions, a page at a
+ time
+
+GET /api/v1/loads (newest id first, source filter), GET /api/v1/loads/{id},
+GET /api/v1/loads/{id}/rejections (line order) and GET /api/v1/executions
+(trade date, broker, exec id, source; source/broker/trade_date filters), all
+paged by page/page_size through the new api/paging.py helpers.
+---
+ src/recondesk/api/executions.py | 140 ++++++++++++++++++
+ src/recondesk/api/loads.py      | 167 ++++++++++++++++++++-
+ src/recondesk/api/paging.py     |  67 +++++++++
+ src/recondesk/app.py            |   3 +-
+ tests/test_executions.py        | 233 +++++++++++++++++++++++++++++
+ tests/test_loads_read.py        | 252 ++++++++++++++++++++++++++++++++
+ 6 files changed, 857 insertions(+), 5 deletions(-)
+ create mode 100644 src/recondesk/api/executions.py
+ create mode 100644 src/recondesk/api/paging.py
+ create mode 100644 tests/test_executions.py
+ create mode 100644 tests/test_loads_read.py
+
+diff --git a/src/recondesk/api/executions.py b/src/recondesk/api/executions.py
+new file mode 100644
+index 0000000..cf78d92
+--- /dev/null
++++ b/src/recondesk/api/executions.py
+@@ -0,0 +1,140 @@
++"""``GET /api/v1/executions`` (technical design, section 10)."""
++
++from __future__ import annotations
++
++import re
++from datetime import date
++from typing import Any
++
++from fastapi import APIRouter, Depends, Request
++
++from recondesk import db, values
++from recondesk.api import paging
++from recondesk.auth import authenticate
++from recondesk.errors import PARAMETER_INVALID, ApiError
++
++router = APIRouter()
++
++#: The sources an execution may come from (section 6).
++SOURCES = frozenset({"broker", "internal"})
++
++#: A broker name, as the file format's rule states it (section 4).
++BROKER = re.compile(r"[A-Z0-9]{1,16}")
++
++#: The columns read from ``executions``, in the order of the answer's fields.
++COLUMNS = (
++    "id, source, broker, trade_date, exec_id, order_id, side, symbol,"
++    " quantity, price, currency, executed_at, load_id"
++)
++
++#: The order the design states: trade date, broker, exec id, then source.
++ORDER = " ORDER BY trade_date, broker, exec_id, source LIMIT %s OFFSET %s"
++
++
++@router.get("/api/v1/executions")
++def list_executions(
++    request: Request,
++    source: str | None = None,
++    broker: str | None = None,
++    trade_date: str | None = None,
++    page: str | None = None,
++    page_size: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Executions by trade date, broker, exec id and source; filtered and paged."""
++    source_value = _source(source)
++    broker_value = _broker(broker)
++    date_value = _trade_date(trade_date)
++    page_number = paging.parse_page(page)
++    size = paging.parse_page_size(page_size)
++    offset, limit = paging.slice_for(page_number, size)
++    return _read(
++        request.app.state.settings.database_url,
++        source_value,
++        broker_value,
++        date_value,
++        page_number,
++        size,
++        offset,
++        limit,
++    )
++
++
++def _source(raw: str | None) -> str | None:
++    """The source filter, or the 422 naming it when it is outside the two."""
++    if raw is not None and raw not in SOURCES:
++        raise _invalid("source", "source must be 'broker' or 'internal'.")
++    return raw
++
++
++def _broker(raw: str | None) -> str | None:
++    """The broker filter, or the 422 naming it when it breaks the format's rule."""
++    if raw is not None and BROKER.fullmatch(raw) is None:
++        raise _invalid("broker", "broker must be 1 to 16 uppercase letters or digits.")
++    return raw
++
++
++def _trade_date(raw: str | None) -> date | None:
++    """The trade date filter as a date, or the 422 naming it when it is not one."""
++    if raw is None:
++        return None
++    parsed = values.parse_date(raw)
++    if parsed is None:
++        raise _invalid("trade_date", "trade_date must be a date, YYYY-MM-DD.")
++    return parsed
++
++
++def _invalid(parameter: str, message: str) -> ApiError:
++    """The 422 a filter value outside its set answers with."""
++    return ApiError(422, PARAMETER_INVALID, message, details={"parameter": parameter})
++
++
++def _read(
++    database_url: str,
++    source: str | None,
++    broker: str | None,
++    trade_date: date | None,
++    page: int,
++    page_size: int,
++    offset: int,
++    limit: int,
++) -> dict[str, Any]:
++    """One page of the matching executions, on a connection of this request's own."""
++    clauses: list[str] = []
++    params: list[Any] = []
++    if source is not None:
++        clauses.append("source = %s")
++        params.append(source)
++    if broker is not None:
++        clauses.append("broker = %s")
++        params.append(broker)
++    if trade_date is not None:
++        clauses.append("trade_date = %s")
++        params.append(trade_date)
++    # Only whole, fixed fragments are joined here; every value travels as a parameter.
++    where = "" if not clauses else " WHERE " + " AND ".join(clauses)
++    count_statement = f"SELECT count(*) FROM executions{where}"
++    statement = f"SELECT {COLUMNS} FROM executions{where}{ORDER}"
++    with db.connect(database_url) as conn:
++        total = conn.execute(count_statement, tuple(params)).fetchone()[0]
++        rows = conn.execute(statement, (*params, limit, offset)).fetchall()
++    return paging.answer([_item(row) for row in rows], int(total), page, page_size)
++
++
++def _item(row: tuple[Any, ...]) -> dict[str, Any]:
++    """One execution, with decimals, the date and the time written as section 3 says."""
++    return {
++        "id": row[0],
++        "source": row[1],
++        "broker": row[2],
++        "trade_date": values.write_date(row[3]),
++        "exec_id": row[4],
++        "order_id": row[5],
++        "side": row[6],
++        "symbol": row[7],
++        "quantity": values.write_decimal(row[8]),
++        "price": values.write_decimal(row[9]),
++        "currency": row[10],
++        "executed_at": values.write_time(row[11]),
++        "load_id": row[12],
++    }
+\ No newline at end of file
+diff --git a/src/recondesk/api/loads.py b/src/recondesk/api/loads.py
+index f0b7866..2f613b4 100644
+--- a/src/recondesk/api/loads.py
++++ b/src/recondesk/api/loads.py
+@@ -1,16 +1,18 @@
+-"""``POST /api/v1/loads``: loading a file (technical design, section 6)."""
++"""The load routes: loading a file and reading loads (technical design, sections 6 and 10)."""
+ 
+ from __future__ import annotations
+ 
++import re
+ from typing import Any
+ 
+ from fastapi import APIRouter, Depends, Request
+ from starlette.concurrency import run_in_threadpool
+ 
+-from recondesk import csvfile, db, ingest
++from recondesk import csvfile, db, ingest, values
++from recondesk.api import paging
+ from recondesk.auth import authenticate
+ from recondesk.csvfile import FileResult
+-from recondesk.errors import ApiError
++from recondesk.errors import NOT_FOUND, PARAMETER_INVALID, ApiError
+ 
+ router = APIRouter()
+ 
+@@ -72,4 +74,161 @@ def _store(
+ ) -> dict[str, Any]:
+     """Store one load in one transaction on a connection of this request's own."""
+     with db.connect(database_url) as conn:
+-        return ingest.store(conn, source, filename, account, result)
+\ No newline at end of file
++        return ingest.store(conn, source, filename, account, result)
++
++
++#: The columns read for a load, in the order of the answer's fields.
++LOAD_COLUMNS = "id, source, filename, loaded_by, loaded_at, accepted, repeats, rejected"
++
++#: A whole number, as a path segment writes it: ASCII digits only.
++_WHOLE = re.compile(r"[0-9]+")
++
++
++@router.get("/api/v1/loads")
++def list_loads(
++    request: Request,
++    source: str | None = None,
++    page: str | None = None,
++    page_size: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Loads, newest id first; the optional ``source`` filter and paging apply."""
++    if source is not None and source not in SOURCES:
++        raise ApiError(
++            422,
++            PARAMETER_INVALID,
++            "source must be 'broker' or 'internal'.",
++            details={"parameter": "source"},
++        )
++    page_number = paging.parse_page(page)
++    size = paging.parse_page_size(page_size)
++    offset, limit = paging.slice_for(page_number, size)
++    return _read_loads(
++        request.app.state.settings.database_url, source, page_number, size, offset, limit
++    )
++
++
++@router.get("/api/v1/loads/{load_id}")
++def get_load(
++    request: Request, load_id: str, account: str = Depends(authenticate)
++) -> dict[str, Any]:
++    """One load, or 404 ``NOT_FOUND``."""
++    load = _read_load(request.app.state.settings.database_url, _identifier(load_id))
++    if load is None:
++        raise _not_found()
++    return load
++
++
++@router.get("/api/v1/loads/{load_id}/rejections")
++def list_rejections(
++    request: Request,
++    load_id: str,
++    page: str | None = None,
++    page_size: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """The load's rejections in line order; 404 when the load does not exist."""
++    identifier = _identifier(load_id)
++    page_number = paging.parse_page(page)
++    size = paging.parse_page_size(page_size)
++    offset, limit = paging.slice_for(page_number, size)
++    answer = _read_rejections(
++        request.app.state.settings.database_url, identifier, page_number, size, offset, limit
++    )
++    if answer is None:
++        raise _not_found()
++    return answer
++
++
++def _identifier(raw: str) -> int:
++    """The load id a path segment writes, or the 422 naming ``id``."""
++    if _WHOLE.fullmatch(raw) is None:
++        raise ApiError(
++            422, PARAMETER_INVALID, "id must be a whole number.", details={"parameter": "id"}
++        )
++    return int(raw)
++
++
++def _not_found() -> ApiError:
++    """The 404 a missing load answers with."""
++    return ApiError(404, NOT_FOUND, "Not found.")
++
++
++def _load_item(row: tuple[Any, ...]) -> dict[str, Any]:
++    """One load, with its stored time written as section 3 says."""
++    return {
++        "id": row[0],
++        "source": row[1],
++        "filename": row[2],
++        "loaded_by": row[3],
++        "loaded_at": values.write_time(row[4]),
++        "accepted": row[5],
++        "repeats": row[6],
++        "rejected": row[7],
++    }
++
++
++def _read_loads(
++    database_url: str,
++    source: str | None,
++    page: int,
++    page_size: int,
++    offset: int,
++    limit: int,
++) -> dict[str, Any]:
++    """One page of the loads, newest id first, on a connection of this request's own."""
++    with db.connect(database_url) as conn:
++        if source is None:
++            total = conn.execute("SELECT count(*) FROM loads").fetchone()[0]
++            rows = conn.execute(
++                "SELECT " + LOAD_COLUMNS + " FROM loads ORDER BY id DESC LIMIT %s OFFSET %s",
++                (limit, offset),
++            ).fetchall()
++        else:
++            total = conn.execute(
++                "SELECT count(*) FROM loads WHERE source = %s", (source,)
++            ).fetchone()[0]
++            rows = conn.execute(
++                "SELECT " + LOAD_COLUMNS + " FROM loads WHERE source = %s"
++                " ORDER BY id DESC LIMIT %s OFFSET %s",
++                (source, limit, offset),
++            ).fetchall()
++    return paging.answer([_load_item(row) for row in rows], int(total), page, page_size)
++
++
++def _read_load(database_url: str, load_id: int) -> dict[str, Any] | None:
++    """The load with this id, or None."""
++    with db.connect(database_url) as conn:
++        row = conn.execute(
++            "SELECT " + LOAD_COLUMNS + " FROM loads WHERE id = %s", (load_id,)
++        ).fetchone()
++    return None if row is None else _load_item(row)
++
++
++def _rejection_item(row: tuple[Any, ...]) -> dict[str, Any]:
++    """One rejection, as the API words it."""
++    return {"line": row[0], "column": row[1], "code": row[2], "message": row[3]}
++
++
++def _read_rejections(
++    database_url: str,
++    load_id: int,
++    page: int,
++    page_size: int,
++    offset: int,
++    limit: int,
++) -> dict[str, Any] | None:
++    """One page of the load's rejections in line order, or None when it does not exist."""
++    with db.connect(database_url) as conn:
++        exists = conn.execute("SELECT 1 FROM loads WHERE id = %s", (load_id,)).fetchone()
++        if exists is None:
++            return None
++        total = conn.execute(
++            "SELECT count(*) FROM load_rejections WHERE load_id = %s", (load_id,)
++        ).fetchone()[0]
++        rows = conn.execute(
++            "SELECT line, column_name, code, message FROM load_rejections"
++            " WHERE load_id = %s ORDER BY line, id LIMIT %s OFFSET %s",
++            (load_id, limit, offset),
++        ).fetchall()
++    return paging.answer([_rejection_item(row) for row in rows], int(total), page, page_size)
+\ No newline at end of file
+diff --git a/src/recondesk/api/paging.py b/src/recondesk/api/paging.py
+new file mode 100644
+index 0000000..1f045ba
+--- /dev/null
++++ b/src/recondesk/api/paging.py
+@@ -0,0 +1,67 @@
++"""Paging for the list routes (technical design, section 10).
++
++Every list takes ``page`` (from 1, default 1) and ``page_size`` (1 to 500,
++default 50) and answers ``{"items", "total", "page", "page_size"}``. A page past
++the end has an empty ``items`` and the right ``total``.
++"""
++
++from __future__ import annotations
++
++import re
++from typing import Any
++
++from recondesk.errors import PARAMETER_INVALID, ApiError
++
++#: The page a list answers when none is asked for.
++PAGE_DEFAULT = 1
++
++#: The number of items a list answers when no size is asked for.
++PAGE_SIZE_DEFAULT = 50
++
++#: The largest page size a list accepts.
++PAGE_SIZE_MAX = 500
++
++#: A whole number, as a query string writes it: ASCII digits only.
++_WHOLE = re.compile(r"[0-9]+")
++
++
++def _invalid(parameter: str, message: str) -> ApiError:
++    """The 422 a paging value outside its set answers with."""
++    return ApiError(422, PARAMETER_INVALID, message, details={"parameter": parameter})
++
++
++def _whole(raw: str, parameter: str) -> int:
++    """The whole number ``raw`` holds, or the 422 naming ``parameter``."""
++    if _WHOLE.fullmatch(raw) is None:
++        raise _invalid(parameter, f"{parameter} must be a whole number.")
++    return int(raw)
++
++
++def parse_page(raw: str | None) -> int:
++    """The page number a request asks for, from 1; the default when absent."""
++    if raw is None:
++        return PAGE_DEFAULT
++    page = _whole(raw, "page")
++    if page < 1:
++        raise _invalid("page", "page must be 1 or more.")
++    return page
++
++
++def parse_page_size(raw: str | None) -> int:
++    """The page size a request asks for, 1 to 500; the default when absent."""
++    if raw is None:
++        return PAGE_SIZE_DEFAULT
++    page_size = _whole(raw, "page_size")
++    if not 1 <= page_size <= PAGE_SIZE_MAX:
++        raise _invalid("page_size", f"page_size must be between 1 and {PAGE_SIZE_MAX}.")
++    return page_size
++
++
++def slice_for(page: int, page_size: int) -> tuple[int, int]:
++    """The ``(offset, limit)`` a list query takes for that page."""
++    return (page - 1) * page_size, page_size
++
++
++def answer(items: list[dict[str, Any]], total: int, page: int, page_size: int) -> dict[str, Any]:
++    """One page of a list, as every list route answers it."""
++    return {"items": items, "total": total, "page": page, "page_size": page_size}
+\ No newline at end of file
+diff --git a/src/recondesk/app.py b/src/recondesk/app.py
+index 9df910c..41e3aeb 100644
+--- a/src/recondesk/app.py
++++ b/src/recondesk/app.py
+@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.types import ASGIApp, Receive, Scope, Send
+ 
+ from recondesk import migrate
+-from recondesk.api import health, loads, whoami
++from recondesk.api import executions, health, loads, whoami
+ from recondesk.auth import CHALLENGE, VIEWER, authenticate
+ from recondesk.errors import (
+     FORBIDDEN,
+@@ -142,6 +142,7 @@ def create_app(settings: Settings) -> FastAPI:
+     app.include_router(health.router)
+     app.include_router(whoami.router)
+     app.include_router(loads.router)
++    app.include_router(executions.router)
+     # Every registered path but the health check takes an account, the framework's own
+     # documentation routes included, so none of them answers an anonymous request.
+     app.state.account_paths = frozenset(
+diff --git a/tests/test_executions.py b/tests/test_executions.py
+new file mode 100644
+index 0000000..7c76058
+--- /dev/null
++++ b/tests/test_executions.py
+@@ -0,0 +1,233 @@
++"""Tests for ``GET /api/v1/executions`` (ticket RCD-6)."""
++
++from __future__ import annotations
++
++import csv
++import io
++
++from fastapi.testclient import TestClient
++
++EXECUTIONS_URL = "/api/v1/executions"
++LOADS_URL = "/api/v1/loads"
++
++OPERATOR = ("operator", "op-secret")
++VIEWER = ("viewer", "view-secret")
++
++COLUMNS = [
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++]
++
++EXECUTION_FIELDS = {
++    "id",
++    "source",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "load_id",
++}
++
++#: (trade_date, broker, exec_id, source), the order the design states (section 10).
++EXPECTED = [
++    ("2026-12-01", "BRK1", "E-1", "broker"),
++    ("2026-12-01", "BRK1", "E-1", "internal"),
++    ("2026-12-01", "BRK1", "E-2", "broker"),
++    ("2026-12-01", "BRK2", "E-1", "broker"),
++    ("2026-12-02", "BRK1", "E-1", "broker"),
++    ("2026-12-02", "BRK2", "E-1", "internal"),
++]
++
++
++def _row(**changes: str) -> dict[str, str]:
++    row = {
++        "record_type": "NEW",
++        "broker": "BRK1",
++        "trade_date": "2026-12-01",
++        "exec_id": "E-1",
++        "order_id": "O-1",
++        "side": "BUY",
++        "symbol": "AAPL",
++        "quantity": "100",
++        "price": "72.5",
++        "currency": "USD",
++        "executed_at": "2026-12-01T14:30:00Z",
++        "ref_exec_id": "",
++    }
++    row.update(changes)
++    return row
++
++
++def _text(rows: list[dict[str, str]]) -> bytes:
++    buffer = io.StringIO()
++    writer = csv.writer(buffer, lineterminator="\n")
++    writer.writerow(COLUMNS)
++    for row in rows:
++        writer.writerow([row[column] for column in COLUMNS])
++    return buffer.getvalue().encode("utf-8")
++
++
++def _post(
++    client: TestClient,
++    rows: list[dict[str, str]],
++    source: str = "broker",
++    auth: tuple[str, str] = OPERATOR,
++):
++    return client.post(
++        LOADS_URL, params={"source": source, "filename": "broker.csv"}, content=_text(rows), auth=auth
++    )
++
++
++def _seed(client: TestClient) -> None:
++    """Two trade dates, two brokers and both sources, so every order key matters."""
++    broker_rows = [
++        _row(broker="BRK1", trade_date="2026-12-01", exec_id="E-2", order_id="O-2"),
++        _row(broker="BRK1", trade_date="2026-12-01", exec_id="E-1", order_id="O-1"),
++        _row(broker="BRK2", trade_date="2026-12-01", exec_id="E-1", order_id="O-3"),
++        _row(broker="BRK1", trade_date="2026-12-02", exec_id="E-1", order_id="O-1"),
++    ]
++    internal_rows = [
++        _row(broker="BRK1", trade_date="2026-12-01", exec_id="E-1", order_id="O-1"),
++        _row(broker="BRK2", trade_date="2026-12-02", exec_id="E-1", order_id="O-3"),
++    ]
++    assert _post(client, broker_rows, source="broker").status_code == 201
++    assert _post(client, internal_rows, source="internal").status_code == 201
++
++
++def _keys(items: list[dict[str, object]]) -> list[tuple[str, str, str, str]]:
++    return [
++        (str(item["trade_date"]), str(item["broker"]), str(item["exec_id"]), str(item["source"]))
++        for item in items
++    ]
++
++
++def test_executions_order_across_two_days_two_brokers_both_sources(client: TestClient):
++    _seed(client)
++    answer = client.get(EXECUTIONS_URL, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 6
++    assert body["page"] == 1
++    assert body["page_size"] == 50
++    assert _keys(body["items"]) == EXPECTED
++    assert all(set(item) == EXECUTION_FIELDS for item in body["items"])
++
++
++def test_executions_filter_source_alone(client: TestClient):
++    _seed(client)
++    answer = client.get(EXECUTIONS_URL, params={"source": "internal"}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 2
++    assert _keys(body["items"]) == [EXPECTED[1], EXPECTED[5]]
++
++
++def test_executions_filter_broker_alone(client: TestClient):
++    _seed(client)
++    answer = client.get(EXECUTIONS_URL, params={"broker": "BRK1"}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 4
++    assert _keys(body["items"]) == [EXPECTED[0], EXPECTED[1], EXPECTED[2], EXPECTED[4]]
++
++
++def test_executions_filter_trade_date_alone(client: TestClient):
++    _seed(client)
++    answer = client.get(EXECUTIONS_URL, params={"trade_date": "2026-12-01"}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 4
++    assert _keys(body["items"]) == EXPECTED[0:4]
++
++
++def test_executions_filter_all_three_together(client: TestClient):
++    _seed(client)
++    answer = client.get(
++        EXECUTIONS_URL,
++        params={"source": "internal", "broker": "BRK1", "trade_date": "2026-12-01"},
++        auth=OPERATOR,
++    )
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 1
++    assert _keys(body["items"]) == [EXPECTED[1]]
++
++
++def test_execution_format_quantity_price_executed_at(client: TestClient):
++    row = _row(
++        trade_date="2026-12-01",
++        quantity="100.00",
++        price="72.50",
++        executed_at="2026-12-01T09:30:00.500Z",
++    )
++    assert _post(client, [row]).status_code == 201
++    answer = client.get(EXECUTIONS_URL, auth=OPERATOR)
++    assert answer.status_code == 200
++    item = answer.json()["items"][0]
++    assert item["quantity"] == "100"
++    assert isinstance(item["quantity"], str)
++    assert item["price"] == "72.5"
++    assert isinstance(item["price"], str)
++    assert item["executed_at"] == "2026-12-01T09:30:00.5Z"
++    assert isinstance(item["executed_at"], str)
++    assert item["trade_date"] == "2026-12-01"
++    assert isinstance(item["trade_date"], str)
++
++
++def test_executions_invalid_source_returns_422(client: TestClient):
++    for source in ("other", "Broker", ""):
++        answer = client.get(EXECUTIONS_URL, params={"source": source}, auth=OPERATOR)
++        assert answer.status_code == 422, source
++        error = answer.json()["error"]
++        assert error["code"] == "PARAMETER_INVALID", source
++        assert error["details"]["parameter"] == "source", source
++
++
++def test_executions_invalid_broker_returns_422(client: TestClient):
++    for broker in ("bad!", "brk1", "ABCDEFGHIJKLMNOPQ"):
++        answer = client.get(EXECUTIONS_URL, params={"broker": broker}, auth=OPERATOR)
++        assert answer.status_code == 422, broker
++        error = answer.json()["error"]
++        assert error["code"] == "PARAMETER_INVALID", broker
++        assert error["details"]["parameter"] == "broker", broker
++
++
++def test_executions_invalid_trade_date_returns_422(client: TestClient):
++    for trade_date in ("not-a-date", "2026-02-30", "2026-12-1"):
++        answer = client.get(EXECUTIONS_URL, params={"trade_date": trade_date}, auth=OPERATOR)
++        assert answer.status_code == 422, trade_date
++        error = answer.json()["error"]
++        assert error["code"] == "PARAMETER_INVALID", trade_date
++        assert error["details"]["parameter"] == "trade_date", trade_date
++
++
++def test_executions_valid_filter_matches_nothing_returns_empty(client: TestClient):
++    assert _post(client, [_row()], source="broker").status_code == 201
++    answer = client.get(EXECUTIONS_URL, params={"source": "internal"}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["items"] == []
++    assert body["total"] == 0
++
++
++def test_executions_viewer_can_read(client: TestClient):
++    _seed(client)
++    answer = client.get(EXECUTIONS_URL, auth=VIEWER)
++    assert answer.status_code == 200
++    assert answer.json()["total"] == 6
+\ No newline at end of file
+diff --git a/tests/test_loads_read.py b/tests/test_loads_read.py
+new file mode 100644
+index 0000000..6044654
+--- /dev/null
++++ b/tests/test_loads_read.py
+@@ -0,0 +1,252 @@
++"""Tests for the load read routes (ticket RCD-6)."""
++
++from __future__ import annotations
++
++import csv
++import io
++
++from fastapi.testclient import TestClient
++
++LOADS_URL = "/api/v1/loads"
++
++OPERATOR = ("operator", "op-secret")
++VIEWER = ("viewer", "view-secret")
++
++COLUMNS = [
++    "record_type",
++    "broker",
++    "trade_date",
++    "exec_id",
++    "order_id",
++    "side",
++    "symbol",
++    "quantity",
++    "price",
++    "currency",
++    "executed_at",
++    "ref_exec_id",
++]
++
++LOAD_FIELDS = {
++    "id",
++    "source",
++    "filename",
++    "loaded_by",
++    "loaded_at",
++    "accepted",
++    "repeats",
++    "rejected",
++}
++
++REJECTION_FIELDS = {"line", "column", "code", "message"}
++
++
++def _row(**changes: str) -> dict[str, str]:
++    row = {
++        "record_type": "NEW",
++        "broker": "BRK1",
++        "trade_date": "2026-12-01",
++        "exec_id": "E-1",
++        "order_id": "O-1",
++        "side": "BUY",
++        "symbol": "AAPL",
++        "quantity": "100",
++        "price": "72.5",
++        "currency": "USD",
++        "executed_at": "2026-12-01T14:30:00Z",
++        "ref_exec_id": "",
++    }
++    row.update(changes)
++    return row
++
++
++def _text(rows: list[dict[str, str]]) -> bytes:
++    buffer = io.StringIO()
++    writer = csv.writer(buffer, lineterminator="\n")
++    writer.writerow(COLUMNS)
++    for row in rows:
++        writer.writerow([row[column] for column in COLUMNS])
++    return buffer.getvalue().encode("utf-8")
++
++
++def _post(
++    client: TestClient,
++    rows: list[dict[str, str]],
++    source: str = "broker",
++    filename: str = "broker.csv",
++    auth: tuple[str, str] = OPERATOR,
++):
++    return client.post(
++        LOADS_URL, params={"source": source, "filename": filename}, content=_text(rows), auth=auth
++    )
++
++
++def _three_rejection_rows() -> list[dict[str, str]]:
++    """Three records, each rejected for a different reason, on lines 2, 3 and 4."""
++    return [
++        _row(side="Buy"),
++        _row(currency="usd"),
++        _row(quantity=""),
++    ]
++
++
++def test_loads_get_three_loads_newest_first_with_total_3(client: TestClient):
++    answers = [
++        _post(client, [_row(exec_id="E-1", order_id="O-1")]).json(),
++        _post(client, [_row(exec_id="E-2", order_id="O-2")], source="internal").json(),
++        _post(client, [_row(exec_id="E-3", order_id="O-3")]).json(),
++    ]
++    answer = client.get(LOADS_URL, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 3
++    assert body["page"] == 1
++    assert body["page_size"] == 50
++    assert [item["id"] for item in body["items"]] == [
++        answers[2]["id"],
++        answers[1]["id"],
++        answers[0]["id"],
++    ]
++    assert body["items"] == [answers[2], answers[1], answers[0]]
++    assert all(set(item) == LOAD_FIELDS for item in body["items"])
++
++
++def test_loads_get_source_filter_internal_lists_only_internal(client: TestClient):
++    _post(client, [_row(exec_id="E-1")], source="broker")
++    first = _post(client, [_row(exec_id="E-1")], source="internal").json()
++    second = _post(client, [_row(exec_id="E-2", order_id="O-2")], source="internal").json()
++    answer = client.get(LOADS_URL, params={"source": "internal"}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 2
++    assert body["items"] == [second, first]
++    assert [item["source"] for item in body["items"]] == ["internal", "internal"]
++
++
++def test_load_get_by_id_equals_post_answer(client: TestClient):
++    created = _post(client, [_row()]).json()
++    answer = client.get(f"{LOADS_URL}/{created['id']}", auth=OPERATOR)
++    assert answer.status_code == 200
++    assert answer.json() == created
++
++
++def test_load_get_unknown_id_returns_404_not_found(client: TestClient):
++    created = _post(client, [_row()]).json()
++    known = client.get(f"{LOADS_URL}/{created['id']}", auth=OPERATOR)
++    assert known.status_code == 200
++    answer = client.get(f"{LOADS_URL}/{created['id'] + 1000}", auth=OPERATOR)
++    assert answer.status_code == 404
++    error = answer.json()["error"]
++    assert error["code"] == "NOT_FOUND"
++
++
++def test_load_get_id_abc_returns_422_parameter_invalid(client: TestClient):
++    answer = client.get(f"{LOADS_URL}/abc", auth=OPERATOR)
++    assert answer.status_code == 422
++    error = answer.json()["error"]
++    assert error["code"] == "PARAMETER_INVALID"
++    assert error["details"]["parameter"] == "id"
++
++
++def test_rejections_three_in_line_order_with_total_3(client: TestClient):
++    created = _post(client, _three_rejection_rows()).json()
++    assert (created["accepted"], created["rejected"]) == (0, 3)
++    answer = client.get(f"{LOADS_URL}/{created['id']}/rejections", auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 3
++    assert body["page"] == 1
++    assert body["page_size"] == 50
++    assert [item["line"] for item in body["items"]] == [2, 3, 4]
++    assert [item["column"] for item in body["items"]] == ["side", "currency", "quantity"]
++    assert [item["code"] for item in body["items"]] == [
++        "INVALID_VALUE",
++        "INVALID_VALUE",
++        "REQUIRED",
++    ]
++    assert all(set(item) == REJECTION_FIELDS for item in body["items"])
++    assert all(item["message"] for item in body["items"])
++
++
++def test_rejections_page_size_2_page_2_gives_third_alone(client: TestClient):
++    created = _post(client, _three_rejection_rows()).json()
++    url = f"{LOADS_URL}/{created['id']}/rejections"
++    full = client.get(url, auth=OPERATOR).json()
++    answer = client.get(url, params={"page_size": 2, "page": 2}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 3
++    assert body["page"] == 2
++    assert body["page_size"] == 2
++    assert body["items"] == [full["items"][2]]
++    assert body["items"][0]["line"] == 4
++
++
++def test_rejections_load_with_none_gives_empty_list(client: TestClient):
++    created = _post(client, [_row()]).json()
++    assert created["rejected"] == 0
++    answer = client.get(f"{LOADS_URL}/{created['id']}/rejections", auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["items"] == []
++    assert body["total"] == 0
++
++
++def test_rejections_unknown_load_returns_404(client: TestClient):
++    created = _post(client, [_row()]).json()
++    known = client.get(f"{LOADS_URL}/{created['id']}/rejections", auth=OPERATOR)
++    assert known.status_code == 200
++    answer = client.get(f"{LOADS_URL}/{created['id'] + 1000}/rejections", auth=OPERATOR)
++    assert answer.status_code == 404
++    assert answer.json()["error"]["code"] == "NOT_FOUND"
++
++
++def test_loads_get_invalid_source_returns_422(client: TestClient):
++    for source in ("other", "Broker", ""):
++        answer = client.get(LOADS_URL, params={"source": source}, auth=OPERATOR)
++        assert answer.status_code == 422, source
++        error = answer.json()["error"]
++        assert error["code"] == "PARAMETER_INVALID", source
++        assert error["details"]["parameter"] == "source", source
++
++
++def test_loads_get_invalid_page_returns_422(client: TestClient):
++    for page in ("0", "abc", "-1", "1.5"):
++        answer = client.get(LOADS_URL, params={"page": page}, auth=OPERATOR)
++        assert answer.status_code == 422, page
++        error = answer.json()["error"]
++        assert error["code"] == "PARAMETER_INVALID", page
++        assert error["details"]["parameter"] == "page", page
++
++
++def test_loads_get_invalid_page_size_returns_422(client: TestClient):
++    for page_size in ("0", "501", "abc", "-2"):
++        answer = client.get(LOADS_URL, params={"page_size": page_size}, auth=OPERATOR)
++        assert answer.status_code == 422, page_size
++        error = answer.json()["error"]
++        assert error["code"] == "PARAMETER_INVALID", page_size
++        assert error["details"]["parameter"] == "page_size", page_size
++
++
++def test_loads_get_page_past_end_returns_empty_with_total(client: TestClient):
++    for number in range(5):
++        assert (
++            _post(client, [_row(exec_id=f"E-{number}", order_id=f"O-{number}")]).status_code == 201
++        )
++    answer = client.get(LOADS_URL, params={"page": 3, "page_size": 50}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["items"] == []
++    assert body["total"] == 5
++    assert body["page"] == 3
++    assert body["page_size"] == 50
++
++
++def test_loads_get_viewer_can_read(client: TestClient):
++    created = _post(client, _three_rejection_rows()).json()
++    for path in (LOADS_URL, f"{LOADS_URL}/{created['id']}", f"{LOADS_URL}/{created['id']}/rejections"):
++        answer = client.get(path, auth=VIEWER)
++        assert answer.status_code == 200, path
++    missing = client.get(f"{LOADS_URL}/999999", auth=VIEWER)
++    assert missing.status_code == 404
++    assert missing.json()["error"]["code"] == "NOT_FOUND"
+\ No newline at end of file
+-- 
+2.43.0
+

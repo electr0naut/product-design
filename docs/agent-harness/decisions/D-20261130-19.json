@@ -1,0 +1,8 @@
+{
+  "id": "D-20261130-19",
+  "action": "load_tickets",
+  "key": "FXL-55",
+  "tickets": ["FXL-55"],
+  "commit": "6f3203f6035898bbdaa1816e3c54b2996d8623e1",
+  "reason": "Theme D, order keys scoped to the session (PRD v2.0 AC-088; design section 45, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'). Loaded before FXL-54, which waits on a decision by Ubay about PRD AC-045; the design's ticket table gives FXL-55 no prerequisite. FXL-53 is finished and nothing is held. The copies are refreshed from this commit by D-20261130-18. FXL-55 is not yet in the kit's expected-hidden table (kit d831dcc); the reviewer checks acc-order-sessions.test.js by hand from the run evidence."
+}

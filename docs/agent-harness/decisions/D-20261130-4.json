@@ -1,0 +1,7 @@
+{
+  "id": "D-20261130-4",
+  "action": "unblock_once",
+  "key": "FXL-47",
+  "card": "t_e190f924",
+  "reason": "FXL-47's gates passed, but the gatekeeper could not complete the card: the gate report, 203,281 bytes, was passed as one argument and Linux allows 131,072 (reports/FXL-47-gate-report-too-large.md). Ubay blocked the card by hand on 2026-11-30 so that the fix could be deployed, and deployed it (09c4c3f37b0c, D29: a report too large for one argument is cut before it goes on the card; proof 917 passed, 3 skipped; Ubay: 'deployed', 2026-11-30, in answer to the request to block the card and deploy that commit). Let the gatekeeper card run once on it."
+}

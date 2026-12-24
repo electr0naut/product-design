@@ -1,0 +1,14 @@
+{
+  "id": "D-20261207-2",
+  "action": "load_tickets",
+  "key": "FXL-76",
+  "tickets": [
+    "FXL-76",
+    "FXL-77",
+    "FXL-78",
+    "FXL-79",
+    "FXL-80"
+  ],
+  "commit": "5022389f354052e502ec0bbe73eefb58a247154c",
+  "reason": "The public page, the five tickets of technical design section 78 (PRD v3.1, US-030 and US-031; plan agreed by Ubay Gonzalez on 2026-12-06, the two test edits of FXL-76 permitted by him on 2026-12-07), each blocked by the one before it, FXL-76 by FXL-74, which is finished. They build the two languages and the release folder; nothing is put online by them. The Spanish text was checked by another laboratory (validation/spanish-check-2026-12-07.md). Copies refreshed from this commit by D-20261207-1. Nothing is held."
+}

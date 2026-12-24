@@ -1,0 +1,7 @@
+{
+  "id": "D-20261206-9",
+  "action": "refresh_copies",
+  "key": "FXL-74",
+  "commit": "fa284ad7101d906fe3b6fcb1fd33011d4dfc1b87",
+  "reason": "Removes acc-source-checks.test.js from the hidden files after FXL-75's withdrawal (see D-20261206-8). No other hidden file changes; the design is unchanged. No FIX Lens card runs: FXL-75's cards are archived and nothing else is loaded."
+}

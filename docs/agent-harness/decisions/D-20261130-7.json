@@ -1,0 +1,6 @@
+{
+  "id": "D-20261130-7",
+  "action": "release",
+  "key": "FXL-47",
+  "reason": "FXL-47 landed with 624 of 625; gates passed, one fix pass, no regression. The hold was for one expected hidden test, 'detect: 0.9 when the header has symbol, side and an order identifier, otherwise 0' in acc-delimited.test.js (18 of 19): it expected 0 for a first line longer than 4,096 characters, a case on which the ticket and the design disagreed. Ubay Gonzalez settled it on 2026-11-30 ('A'): the window limits where the header starts. That is what landed; the design and the test are corrected in 1ad578534270 and the host copies are refreshed by D-20261130-6. With the corrected test the landed build passes 625 of 625. Let the queue go on."
+}

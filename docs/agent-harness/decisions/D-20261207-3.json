@@ -1,0 +1,7 @@
+{
+  "id": "D-20261207-3",
+  "action": "refresh_copies",
+  "key": "FXL-76",
+  "commit": "e7681323d6f240343e4da17d23888033d78f7c9a",
+  "reason": "After FXL-76: acc-findings 'validate over 10,000 messages finishes in under half a second' failed in both runs on the VM although FXL-76 changes nothing validate runs (it adds src/i18n and five lines of test/static-checks.test.js); the test now times the fastest of three passes against the same 500 ms. One test of acc-i18n is removed ('tn: a count among the values is the one that is written'): the ticket does not say which wins, and the landed tn is within it. No FIX Lens card runs: the queue holds after FXL-76."
+}

@@ -1,0 +1,688 @@
+From e3905d9f7bf651c9323263af9f09d096c572dec6 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Sat, 5 Dec 2026 18:00:00 +0100
+Subject: [PATCH] RCD-12 Hold and release unresolved execution changes
+
+---
+ src/recondesk/api/days.py              |  40 +++++-
+ src/recondesk/api/loads.py             |   3 +-
+ src/recondesk/ingest.py                | 139 +++++++++++++++----
+ src/recondesk/migrations/0006_held.sql |  33 +++++
+ tests/test_held.py                     | 183 +++++++++++++++++++++++++
+ tests/test_loads_post.py               |  29 ++--
+ tests/test_loads_read.py               |   1 +
+ tests/test_migrate.py                  |  48 +++++--
+ tests/test_openapi.py                  |   1 +
+ 9 files changed, 425 insertions(+), 52 deletions(-)
+ create mode 100644 src/recondesk/migrations/0006_held.sql
+ create mode 100644 tests/test_held.py
+
+diff --git a/src/recondesk/api/days.py b/src/recondesk/api/days.py
+index 5443a77..c1a9c75 100644
+--- a/src/recondesk/api/days.py
++++ b/src/recondesk/api/days.py
+@@ -1,4 +1,4 @@
+-"""``GET /api/v1/days`` and ``GET /api/v1/days/{broker}/{trade_date}`` (sections 8, 10)."""
++"""Read days, their counts and pending records (sections 8, 10 and 21)."""
+ 
+ from __future__ import annotations
+ 
+@@ -64,6 +64,44 @@ def get_day(
+     return day
+ 
+ 
++@router.get("/api/v1/days/{broker}/{trade_date}/held")
++def list_held(
++    request: Request,
++    broker: str,
++    trade_date: str,
++    source: str | None = None,
++    page: str | None = None,
++    page_size: str | None = None,
++    account: str = Depends(authenticate),
++) -> dict[str, Any]:
++    """Pending records for this scope, even when no matching day exists."""
++    broker_value, date_value = _broker(broker), _trade_date(trade_date)
++    if source is not None and source not in {"broker", "internal"}:
++        raise _invalid("source", "source must be 'broker' or 'internal'.")
++    params = (broker_value, date_value, source, source)
++    page_number = paging.parse_page(page)
++    size = paging.parse_page_size(page_size)
++    offset, limit = paging.slice_for(page_number, size)
++    fields = ("id", "source", "record_type", "exec_id", "ref_exec_id", "load_id", "line")
++    with db.connect(request.app.state.settings.database_url) as conn:
++        # Releases can remove pending rows between reads; count and page the same snapshot.
++        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
++        total = conn.execute(
++            "SELECT count(*) FROM held_records"
++            " WHERE broker = %s AND trade_date = %s AND outcome IS NULL"
++            " AND (%s::text IS NULL OR source = %s)",
++            params,
++        ).fetchone()[0]
++        rows = conn.execute(
++            "SELECT id, source, record_type, exec_id, ref_exec_id, load_id, line FROM held_records"
++            " WHERE broker = %s AND trade_date = %s AND outcome IS NULL"
++            " AND (%s::text IS NULL OR source = %s) ORDER BY load_id, line LIMIT %s OFFSET %s",
++            (*params, limit, offset),
++        ).fetchall()
++    items = [dict(zip(fields, row, strict=True)) for row in rows]
++    return paging.answer(items, total, page_number, size)
++
++
+ def _broker(raw: str) -> str:
+     """The broker a path segment or filter writes, or the 422 naming ``broker``."""
+     if BROKER.fullmatch(raw) is None:
+diff --git a/src/recondesk/api/loads.py b/src/recondesk/api/loads.py
+index 937a286..5432e62 100644
+--- a/src/recondesk/api/loads.py
++++ b/src/recondesk/api/loads.py
+@@ -84,7 +84,7 @@ def _store(
+ 
+ 
+ #: The columns read for a load, in the order of the answer's fields.
+-LOAD_COLUMNS = "id, source, filename, loaded_by, loaded_at, accepted, repeats, rejected"
++LOAD_COLUMNS = "id, source, filename, loaded_by, loaded_at, accepted, repeats, rejected, held"
+ 
+ #: The statements the reads run, whole, so no statement is joined at a call.
+ LOADS_ORDERED = "SELECT " + LOAD_COLUMNS + " FROM loads ORDER BY id DESC LIMIT %s OFFSET %s"
+@@ -179,6 +179,7 @@ def _load_item(row: tuple[Any, ...]) -> dict[str, Any]:
+         "accepted": row[5],
+         "repeats": row[6],
+         "rejected": row[7],
++        "held": row[8],
+     }
+ 
+ 
+diff --git a/src/recondesk/ingest.py b/src/recondesk/ingest.py
+index a4ca31c..4a6de5d 100644
+--- a/src/recondesk/ingest.py
++++ b/src/recondesk/ingest.py
+@@ -6,9 +6,11 @@ of it does. It only ever sees records ``csvfile`` accepted and rejections it mad
+ 
+ from __future__ import annotations
+ 
++from collections.abc import Iterator
+ from datetime import date, datetime
+ from hashlib import blake2b
+-from typing import Any
++from itertools import chain
++from typing import Any, Literal
+ 
+ import psycopg
+ 
+@@ -21,6 +23,8 @@ CONFLICT = "CONFLICT"
+ #: The message of a conflict. No column is at fault, so it names none.
+ CONFLICT_MESSAGE = "an execution with the same key is stored with other values."
+ 
++RecordOutcome = Literal["APPLIED", "REPEAT", "HELD"] | Rejection
++
+ 
+ def store(
+     conn: psycopg.Connection,
+@@ -37,27 +41,31 @@ def store(
+     days: set[tuple[str, date]] = set()
+     _lock_load_days(conn, result.records)
+     for record in result.records:
+-        stored = _stored_record(conn, source, record)
+-        if stored is not None:
+-            if stored == (record.record_type, record.ref_exec_id, *_payload(record)):
+-                repeats += 1
+-            else:
+-                rejections.append(_conflict(record))
++        outcome = _process_record(conn, load_id, source, record)
++        if outcome == "HELD":
++            _hold(conn, load_id, source, record)
+             continue
+-        if record.record_type == "NEW":
+-            _insert_execution(conn, load_id, source, record)
++        if outcome == "APPLIED":
++            days.add((record.broker, record.trade_date))
++            # Releases are in the same scope as this newly applied record.
++            outcomes = _release_held(conn, load_id, source, record.broker, record.trade_date)
+         else:
+-            rejection = _apply_change(conn, load_id, source, record)
+-            if rejection is not None:
+-                rejections.append(rejection)
+-                continue
+-        accepted += 1
+-        days.add((record.broker, record.trade_date))
++            outcomes = iter(())
++        for item in chain((outcome,), outcomes):
++            if item == "APPLIED":
++                accepted += 1
++            elif item == "REPEAT":
++                repeats += 1
++            else:
++                rejections.append(item)
+     rejections.extend(result.rejections)
+     _insert_rejections(conn, load_id, rejections)
+     for broker, trade_date in sorted(days):
+         _bump_day(conn, broker, trade_date)
+-    _set_counts(conn, load_id, accepted, repeats, len(rejections))
++    held = conn.execute(
++        "SELECT count(*) FROM held_records WHERE load_id = %s AND outcome IS NULL", (load_id,)
++    ).fetchone()[0]
++    _set_counts(conn, load_id, accepted, repeats, len(rejections), held)
+     return {
+         "id": load_id,
+         "source": source,
+@@ -67,11 +75,12 @@ def store(
+         "accepted": accepted,
+         "repeats": repeats,
+         "rejected": len(rejections),
++        "held": held,
+     }
+ 
+ 
+ def _lock_load_days(conn: psycopg.Connection, records: list[Record]) -> None:
+-    """Serialize competing loads for a day without creating rows for rejected records."""
++    """Serialize competing loads for a day without creating days for rejected or held records."""
+     days = {(record.broker, record.trade_date) for record in records}
+     # Lock in one order regardless of CSV order (or hash collisions). Matching takes
+     # the days row lock, not these locks, and cannot see changes until the load commits.
+@@ -117,6 +126,83 @@ def _insert_load(
+     return int(row[0]), row[1]
+ 
+ 
++def _process_record(
++    conn: psycopg.Connection,
++    load_id: int,
++    source: str,
++    record: Record,
++    *,
++    held_id: int | None = None,
++) -> RecordOutcome:
++    """Classify an uploaded or released record by its own id, then its reference."""
++    stored = _stored_record(conn, source, record)
++    if stored is None:
++        stored = conn.execute(
++            "SELECT record_type, ref_exec_id, order_id, side, symbol, quantity,"
++            " price, currency, executed_at FROM held_records"
++            " WHERE source = %s AND broker = %s AND trade_date = %s AND exec_id = %s"
++            " AND outcome IS NULL AND id IS DISTINCT FROM %s",
++            (source, record.broker, record.trade_date, record.exec_id, held_id),
++        ).fetchone()
++    if stored is not None:
++        if stored == (record.record_type, record.ref_exec_id, *_payload(record)):
++            return "REPEAT"
++        return _conflict(record)
++    if record.record_type == "NEW":
++        _insert_execution(conn, load_id, source, record)
++        return "APPLIED"
++    return _apply_change(conn, load_id, source, record)
++
++
++def _hold(conn: psycopg.Connection, load_id: int, source: str, record: Record) -> None:
++    conn.execute(
++        "INSERT INTO held_records (source, broker, trade_date, record_type, exec_id, ref_exec_id,"
++        " order_id, side, symbol, quantity, price, currency, executed_at, load_id, line)"
++        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
++        (
++            source, record.broker, record.trade_date, record.record_type, record.exec_id,
++            record.ref_exec_id, *_payload(record), load_id, record.line,
++        ),
++    )
++
++
++def _release_held(
++    conn: psycopg.Connection, load_id: int, source: str, broker: str, trade_date: date
++) -> Iterator[Literal["APPLIED", "REPEAT"] | Rejection]:
++    """Drain eligible rows, yielding outcomes only for records of the current file."""
++    while True:
++        row = conn.execute(
++            "SELECT h.id, h.load_id, h.line, h.record_type, h.exec_id, h.ref_exec_id,"
++            " h.order_id, h.side, h.symbol, h.quantity, h.price, h.currency, h.executed_at"
++            " FROM held_records AS h JOIN execution_ids AS a"
++            " ON (a.source, a.broker, a.trade_date, a.exec_id)"
++            " = (h.source, h.broker, h.trade_date, h.ref_exec_id)"
++            " WHERE h.source = %s AND h.broker = %s AND h.trade_date = %s AND h.outcome IS NULL"
++            " ORDER BY h.load_id, h.line LIMIT 1",
++            (source, broker, trade_date),
++        ).fetchone()
++        if row is None:
++            return
++        held_id, origin, line, kind, exec_id, ref_exec_id, *payload = row
++        record = Record(line, kind, broker, trade_date, exec_id, ref_exec_id, *payload)
++        result = _process_record(conn, origin, source, record, held_id=held_id)
++        if result == "HELD":
++            raise RuntimeError("reference disappeared while releasing a held record")
++        if isinstance(result, Rejection):
++            outcome, code = "REJECTED", result.code
++        else:
++            outcome, code = result, None
++        conn.execute(
++            "UPDATE held_records SET released_by_load = %s, outcome = %s, outcome_code = %s"
++            " WHERE id = %s",
++            (load_id, outcome, code, held_id),
++        )
++        if origin == load_id:
++            yield result
++        # An application can make an older, previously ineligible row eligible.
++        # Select again rather than processing a snapshot of the queue.
++
++
+ def _stored_record(conn: psycopg.Connection, source: str, record: Record) -> tuple[Any, ...] | None:
+     """The immutable record that claimed this scoped id, if any."""
+     return conn.execute(
+@@ -142,7 +228,7 @@ def _insert_execution(conn: psycopg.Connection, load_id: int, source: str, recor
+ 
+ def _apply_change(
+     conn: psycopg.Connection, load_id: int, source: str, record: Record
+-) -> Rejection | None:
++) -> RecordOutcome:
+     """Follow any accepted id in this scope and apply the record if still live."""
+     target = conn.execute(
+         "SELECT e.id, e.state, e.version FROM execution_ids AS a"
+@@ -151,12 +237,7 @@ def _apply_change(
+         (source, record.broker, record.trade_date, record.ref_exec_id),
+     ).fetchone()
+     if target is None:
+-        return Rejection(
+-            record.line,
+-            "ref_exec_id",
+-            "REFERENCE_NOT_FOUND",
+-            "the referenced execution was not found.",
+-        )
++        return "HELD"
+     execution_id, state, previous_version = target
+     if state == "CANCELLED":
+         return Rejection(
+@@ -179,7 +260,7 @@ def _apply_change(
+             (*_payload(record), version, load_id, execution_id),
+         )
+     _append_version(conn, load_id, source, record, execution_id, version)
+-    return None
++    return "APPLIED"
+ 
+ 
+ def _append_version(
+@@ -240,10 +321,10 @@ def _bump_day(conn: psycopg.Connection, broker: str, trade_date: date) -> None:
+ 
+ 
+ def _set_counts(
+-    conn: psycopg.Connection, load_id: int, accepted: int, repeats: int, rejected: int
++    conn: psycopg.Connection, load_id: int, accepted: int, repeats: int, rejected: int, held: int
+ ) -> None:
+-    """Write the three counts of the load."""
++    """Freeze the four counts of the load."""
+     conn.execute(
+-        "UPDATE loads SET accepted = %s, repeats = %s, rejected = %s WHERE id = %s",
+-        (accepted, repeats, rejected, load_id),
++        "UPDATE loads SET accepted = %s, repeats = %s, rejected = %s, held = %s WHERE id = %s",
++        (accepted, repeats, rejected, held, load_id),
+     )
+diff --git a/src/recondesk/migrations/0006_held.sql b/src/recondesk/migrations/0006_held.sql
+new file mode 100644
+index 0000000..06766db
+--- /dev/null
++++ b/src/recondesk/migrations/0006_held.sql
+@@ -0,0 +1,33 @@
++ALTER TABLE loads ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held >= 0);
++
++CREATE TABLE held_records (
++    id BIGSERIAL PRIMARY KEY,
++    source TEXT NOT NULL CHECK (source IN ('broker', 'internal')),
++    broker TEXT NOT NULL,
++    trade_date DATE NOT NULL,
++    record_type TEXT NOT NULL CHECK (record_type IN ('CORRECT', 'CANCEL')),
++    exec_id TEXT NOT NULL,
++    ref_exec_id TEXT NOT NULL,
++    order_id TEXT,
++    side TEXT CHECK (side IN ('BUY', 'SELL', 'SELL_SHORT')),
++    symbol TEXT,
++    quantity NUMERIC(26,8),
++    price NUMERIC(26,8),
++    currency TEXT,
++    executed_at TIMESTAMPTZ,
++    load_id BIGINT NOT NULL REFERENCES loads (id),
++    line INTEGER NOT NULL CHECK (line > 0),
++    released_by_load BIGINT REFERENCES loads (id),
++    outcome TEXT CHECK (outcome IN ('APPLIED', 'REPEAT', 'REJECTED')),
++    outcome_code TEXT CHECK (outcome_code IN ('CONFLICT', 'ALREADY_CANCELLED')),
++    CHECK ((outcome IS NULL) = (released_by_load IS NULL)),
++    CHECK ((outcome IS NOT DISTINCT FROM 'REJECTED') = (outcome_code IS NOT NULL))
++);
++
++CREATE UNIQUE INDEX held_pending_id ON held_records (source, broker, trade_date, exec_id)
++    WHERE outcome IS NULL;
++CREATE INDEX held_pending_day ON held_records (broker, trade_date, load_id, line)
++    WHERE outcome IS NULL;
++CREATE INDEX held_pending_reference ON held_records (source, broker, trade_date, ref_exec_id)
++    WHERE outcome IS NULL;
++CREATE INDEX held_pending_load ON held_records (load_id) WHERE outcome IS NULL;
+diff --git a/tests/test_held.py b/tests/test_held.py
+new file mode 100644
+index 0000000..a0407dd
+--- /dev/null
++++ b/tests/test_held.py
+@@ -0,0 +1,183 @@
++"""Holding and releasing corrections and cancellations (RCD-12)."""
++
++from recondesk.matching import run_pending
++from test_loads_post import (
++    OPERATOR,
++    VIEWER,
++    _assert_rejections,
++    _change,
++    _current_executions,
++    _post,
++    _row,
++    _rows,
++    _text,
++    _version_history,
++)
++
++HELD_URL = "/api/v1/days/BRK1/2026-02-03/held"
++
++
++def _load(client, *rows, counts=(0, 0, 0, 1), source="broker"):
++    response = _post(client, _text(list(rows)), source=source)
++    assert response.status_code == 201, response.text
++    load = response.json()
++    assert tuple(load.get(key) for key in ("accepted", "repeats", "rejected", "held")) == counts
++    return load["id"]
++
++
++def _held(client, url=HELD_URL, **params):
++    response = client.get(url, params=params, auth=VIEWER)
++    assert response.status_code == 200, response.text
++    return response.json()
++
++
++def _audit(database_url):
++    return _rows(
++        database_url,
++        "SELECT exec_id, outcome, outcome_code, released_by_load FROM held_records"
++        " ORDER BY load_id, line",
++    )
++
++
++def test_held_route_with_source_and_page_lists_oldest_first(client):
++    _load(client, _change("Z"), _change("M"), counts=(0, 0, 0, 2))
++    _load(client, _change("I"), source="internal")
++    _load(client, _change("A"), _change("OTHER", broker="BRK2"),
++          _change("Y", trade_date="2026-02-04"), counts=(0, 0, 0, 3))
++    assert [r["exec_id"] for r in _held(client)["items"]] == ["Z", "M", "I", "A"]
++    page = _held(client, source="broker", page=2, page_size=2)
++    assert (page["total"], page["page"], page["page_size"]) == (3, 2, 2)
++    assert [r["exec_id"] for r in page["items"]] == ["A"]
++    internal = _held(client, source="internal")
++    assert internal["total"] == 1
++    assert [r["exec_id"] for r in internal["items"]] == ["I"]
++
++
++def test_held_route_with_invalid_parameters_returns_422(client):
++    for path, parameter in [
++        ("/api/v1/days/brk1/2026-02-03/held", "broker"),
++        ("/api/v1/days/BRK1/2026-02-30/held", "trade_date"),
++        (HELD_URL + "?source=Broker", "source"),
++    ]:
++        response = client.get(path, auth=VIEWER)
++        assert response.status_code == 422, response.text
++        error = response.json()["error"]
++        assert error["code"] == "PARAMETER_INVALID"
++        assert error["details"]["parameter"] == parameter
++
++
++def test_held_correct_after_new_applies_with_origin_provenance(client, database_url):
++    earlier = _load(client, _change(price="85"))
++    assert _current_executions(client) == []
++    (pending,) = _held(client)["items"]
++    assert (pending["exec_id"], pending["load_id"], pending["line"]) == ("C-1", earlier, 2)
++    trigger = _load(client, _row(), counts=(1, 0, 0, 0))
++    (current,) = _current_executions(client)
++    assert (current["version"], current["price"], current["load_id"]) == (2, "85", earlier)
++    original, corrected = _version_history(client, current["id"])
++    assert original["load_id"] == trigger
++    assert (corrected["load_id"], corrected["line"]) == (earlier, 2)
++    assert _held(client)["total"] == 0
++    assert _audit(database_url) == [("C-1", "APPLIED", None, trigger)]
++    detail = client.get(f"/api/v1/loads/{earlier}", auth=OPERATOR).json()
++    assert (detail["accepted"], detail["repeats"], detail["rejected"], detail["held"]) == (0, 0, 0, 1)
++    assert client.get("/api/v1/loads", auth=OPERATOR).json()["items"][1] == detail
++
++
++def test_held_correct_before_new_in_same_load_counts_as_accepted(client):
++    origin = _load(client, _change(price="85"), _row(), counts=(2, 0, 0, 0))
++    (current,) = _current_executions(client)
++    assert (current["version"], current["price"]) == (2, "85")
++    _, corrected = _version_history(client, current["id"])
++    assert (corrected["load_id"], corrected["line"]) == (origin, 2)
++    assert _held(client)["items"] == []
++
++
++def test_held_chain_in_reverse_dependency_order_reaches_version_three(client, database_url):
++    final_values = {
++        "order_id": "O-9", "side": "SELL_SHORT", "symbol": "XYZ", "quantity": "2.50",
++        "price": "45.60", "currency": "EUR", "executed_at": "2026-02-03T14:31:00.500Z",
++    }
++    _load(client, _change("C-2", "C-1", **final_values))
++    _load(client, _change(price="88"))
++    trigger = _load(client, _row(), counts=(1, 0, 0, 0))
++    (current,) = _current_executions(client)
++    assert (current["exec_id"], current["version"]) == ("E-1", 3)
++    assert {key: current[key] for key in final_values} == dict(
++        final_values, quantity="2.5", price="45.6", executed_at="2026-02-03T14:31:00.5Z"
++    )
++    assert [r["exec_id"] for r in _version_history(client, current["id"])] == ["E-1", "C-1", "C-2"]
++    assert _audit(database_url) == [(key, "APPLIED", None, trigger) for key in ("C-2", "C-1")]
++    assert _held(client)["items"] == []
++
++
++def test_held_siblings_when_reference_arrives_apply_oldest_first(client):
++    _load(client, _change("Z"), _change("M"), counts=(0, 0, 0, 2))
++    _load(client, _change("A"))
++    _load(client, _row(), counts=(1, 0, 0, 0))
++    (current,) = _current_executions(client)
++    assert [r["exec_id"] for r in _version_history(client, current["id"])] == ["E-1", "Z", "M", "A"]
++
++
++def test_held_reference_from_other_scope_stays_pending(client):
++    _load(client, _change())
++    pending = _held(client)
++    _load(client, _row(), source="internal", counts=(1, 0, 0, 0))
++    _load(client, _row(broker="BRK2"), counts=(1, 0, 0, 0))
++    _load(client, _row(trade_date="2026-02-04"), counts=(1, 0, 0, 0))
++    assert _held(client) == pending
++    _load(client, _row(), counts=(1, 0, 0, 0))
++    assert _held(client)["total"] == 0
++
++
++def test_held_cancel_after_reference_cancelled_is_rejected(client, database_url):
++    second = _load(client, _change("X-2", "X-1", "CANCEL"))
++    first = _load(client, _change("X-1", record_type="CANCEL"))
++    trigger = _load(client, _row(), counts=(1, 0, 0, 0))
++    assert _audit(database_url) == [
++        ("X-2", "REJECTED", "ALREADY_CANCELLED", trigger), ("X-1", "APPLIED", None, trigger)
++    ]
++    (current,) = _current_executions(client)
++    assert (current["state"], current["version"], current["price"], current["load_id"]) == (
++        "CANCELLED", 2, "72.5", first
++    )
++    assert [r["exec_id"] for r in _version_history(client, current["id"])] == ["E-1", "X-1"]
++    assert _rows(database_url, "SELECT exec_id FROM execution_ids ORDER BY exec_id") == [
++        ("E-1",), ("X-1",)
++    ]
++    assert _rows(database_url, "SELECT id, rejected FROM loads ORDER BY id") == [
++        (second, 0), (first, 0), (trigger, 0)
++    ]
++    _assert_rejections(database_url, second, [])
++    _assert_rejections(database_url, trigger, [])
++    assert _held(client)["total"] == 0
++
++
++def test_held_correct_with_equivalent_payload_counts_as_repeat(client):
++    _load(client, _change(price="81.000", executed_at="2026-02-03T14:30:00.500Z"))
++    pending = _held(client)
++    assert pending["total"] == 1
++    _load(client, _change(price="81", executed_at="2026-02-03T14:30:00.5Z"), counts=(0, 1, 0, 0))
++    assert _held(client) == pending
++
++
++def test_held_id_with_different_payload_returns_conflict(client, database_url):
++    _load(client, _change(price="81"))
++    pending = _held(client)
++    conflict = _load(client, _change(price="82"), counts=(0, 0, 1, 0))
++    _assert_rejections(database_url, conflict, [(2, None, "CONFLICT")])
++    assert _held(client) == pending
++    _load(client, _row(), counts=(1, 0, 0, 0))
++    assert _current_executions(client)[0]["price"] == "81"
++
++
++def test_held_only_load_leaves_match_requests_unchanged(client, database_url):
++    _load(client, _change(broker="BRK2"))
++    query = "SELECT broker, requested_seq, matched_seq FROM days ORDER BY broker"
++    assert _rows(database_url, query) == []
++    _load(client, _row(), counts=(1, 0, 0, 0))
++    assert run_pending(database_url) == 1
++    _load(client, _change(ref="MISSING"))
++    assert _rows(database_url, query) == [("BRK1", 1, 1)]
++    assert _held(client)["total"] == 1
++    assert _held(client, "/api/v1/days/BRK2/2026-02-03/held")["total"] == 1
+diff --git a/tests/test_loads_post.py b/tests/test_loads_post.py
+index 26ff639..913069e 100644
+--- a/tests/test_loads_post.py
++++ b/tests/test_loads_post.py
+@@ -586,17 +586,22 @@ def test_load_new_reusing_correction_id_conflicts(client, database_url):
+     assert _current_executions(client) == before
+ 
+ 
+-def test_load_changes_with_unknown_reference_reject_without_creating_execution(
+-    client, database_url
+-):
+-    load_id = _upload(client, _change(), _change("X-1", record_type="CANCEL"), counts=(0, 0, 2))
+-    _assert_rejections(
+-        database_url,
+-        load_id,
+-        [
+-            (2, "ref_exec_id", "REFERENCE_NOT_FOUND"),
+-            (3, "ref_exec_id", "REFERENCE_NOT_FOUND"),
+-        ],
+-    )
++def test_load_changes_with_unknown_reference_are_held(client, database_url):
++    response = _post(client, _text([_change(), _change("X-1", record_type="CANCEL")]))
++    assert response.status_code == 201
++    load = response.json()
++    assert (load["accepted"], load["repeats"], load["rejected"], load.get("held")) == (0, 0, 0, 2)
++    _assert_rejections(database_url, load["id"], [])
+     assert _current_executions(client) == []
+     assert _count(database_url, "days") == 0
++    held = client.get("/api/v1/days/BRK1/2026-02-03/held", auth=OPERATOR)
++    assert held.status_code == 200
++    assert held.json()["total"] == 2
++    for item, kind, exec_id, line in zip(
++        held.json()["items"], ("CORRECT", "CANCEL"), ("C-1", "X-1"), (2, 3), strict=True
++    ):
++        assert isinstance(item["id"], int)
++        assert item == {
++            "id": item["id"], "source": "broker", "record_type": kind, "exec_id": exec_id,
++            "ref_exec_id": "E-1", "load_id": load["id"], "line": line,
++        }
+diff --git a/tests/test_loads_read.py b/tests/test_loads_read.py
+index 6044654..317114e 100644
+--- a/tests/test_loads_read.py
++++ b/tests/test_loads_read.py
+@@ -36,6 +36,7 @@ LOAD_FIELDS = {
+     "accepted",
+     "repeats",
+     "rejected",
++    "held",
+ }
+ 
+ REJECTION_FIELDS = {"line", "column", "code", "message"}
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index e6be3e5..5b61609 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -47,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5]
+-    assert _versions(database_url) == [1, 2, 3, 4, 5]
+-    assert migrate.current(database_url) == 5
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6]
++    assert migrate.current(database_url) == 6
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5]
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4, 5, 6]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2, 3, 4, 5]
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -122,9 +122,9 @@ def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
+     assert migrate.upgrade(database_url, tmp_path) == [1, 2]
+ 
+     _insert_execution(database_url, "SELL")
+-    assert migrate.upgrade(database_url) == [3, 4, 5]
+-    assert migrate.current(database_url) == 5
+-    assert _versions(database_url) == [1, 2, 3, 4, 5]
++    assert migrate.upgrade(database_url) == [3, 4, 5, 6]
++    assert migrate.current(database_url) == 6
++    assert _versions(database_url) == [1, 2, 3, 4, 5, 6]
+     with psycopg.connect(database_url, autocommit=True) as conn:
+         kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
+     assert [tuple(row) for row in kept] == [("E-1", "SELL")]
+@@ -153,7 +153,7 @@ def test_upgrade_v4_with_stored_executions_backfills_version_one(tmp_path, setti
+     _insert_execution(database_url, "SELL_SHORT")
+     with psycopg.connect(database_url) as conn:
+         execution_id, load_id = conn.execute("SELECT id, load_id FROM executions").fetchone()
+-    assert migrate.upgrade(database_url) == [5]
++    assert migrate.upgrade(database_url) == [5, 6]
+     uri = f"/api/v1/executions/{execution_id}"
+     auth = ("operator", settings.operator_password)
+     with TestClient(create_app(settings)) as client:
+@@ -195,3 +195,33 @@ def test_upgrade_v4_with_stored_executions_backfills_version_one(tmp_path, setti
+         history = client.get(uri + "/versions", auth=auth).json()
+         assert history[0] == first
+         assert len(history) == 2
++
++
++def test_upgrade_v5_with_existing_load_defaults_held_to_zero(tmp_path, settings, database_url):
++    from fastapi.testclient import TestClient
++
++    from recondesk.app import create_app
++
++    real = migrate.DEFAULT_MIGRATIONS_DIR
++    for version in range(1, 6):
++        (migration,) = real.glob(f"{version:04d}_*.sql")
++        (tmp_path / migration.name).write_bytes(migration.read_bytes())
++    assert migrate.upgrade(database_url, tmp_path) == [1, 2, 3, 4, 5]
++    with psycopg.connect(database_url) as conn:
++        (load_id,) = conn.execute(
++            "INSERT INTO loads (source, filename, loaded_by, loaded_at, accepted, repeats, rejected)"
++            " VALUES ('internal', 'old.csv', 'tester', '2026-02-03T14:30:00Z', 2, 1, 3) RETURNING id"
++        ).fetchone()
++    assert migrate.upgrade(database_url) == [6]
++    auth = ("viewer", settings.viewer_password)
++    with TestClient(create_app(settings)) as client:
++        load = client.get(f"/api/v1/loads/{load_id}", auth=auth)
++        assert load.status_code == 200
++        assert load.json() == {
++            "id": load_id, "source": "internal", "filename": "old.csv", "loaded_by": "tester",
++            "loaded_at": "2026-02-03T14:30:00Z", "accepted": 2, "repeats": 1,
++            "rejected": 3, "held": 0,
++        }
++        held = client.get("/api/v1/days/BRK1/2026-02-03/held", auth=auth)
++        assert held.status_code == 200
++        assert held.json() == {"items": [], "total": 0, "page": 1, "page_size": 50}
+diff --git a/tests/test_openapi.py b/tests/test_openapi.py
+index 4b1be79..7515a57 100644
+--- a/tests/test_openapi.py
++++ b/tests/test_openapi.py
+@@ -23,6 +23,7 @@ EXPECTED_PATHS = {
+     "/api/v1/loads/{id}/rejections": {"get"},
+     "/api/v1/days": {"get"},
+     "/api/v1/days/{broker}/{trade_date}": {"get"},
++    "/api/v1/days/{broker}/{trade_date}/held": {"get"},
+     "/api/v1/executions": {"get"},
+     "/api/v1/executions/{id}": {"get"},
+     "/api/v1/executions/{id}/versions": {"get"},
+-- 
+2.43.0
+

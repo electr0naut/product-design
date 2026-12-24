@@ -1,0 +1,7 @@
+{
+  "id": "D-20261130-21",
+  "action": "unblock_once",
+  "key": "FXL-55",
+  "card": "t_7cdcbcd2",
+  "reason": "FXL-55-block-t_7cdcbcd2-1: the test edit at head 7574ce5 is approved by D-20261130-20; let the gatekeeper card go on once. If it blocks again, report and stop."
+}

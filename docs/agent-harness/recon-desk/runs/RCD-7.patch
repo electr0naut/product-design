@@ -1,0 +1,738 @@
+From 38d8ca7ef3e3e9e9907c2c54be1d23fe31416ec2 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@localhost>
+Date: Wed, 2 Dec 2026 00:39:39 +0100
+Subject: [PATCH] RCD-7: match a day and keep its breaks
+
+---
+ src/recondesk/matching.py                | 249 +++++++++++++++
+ src/recondesk/migrations/0004_breaks.sql |  25 ++
+ tests/test_matching.py                   | 390 +++++++++++++++++++++++
+ tests/test_migrate.py                    |  16 +-
+ 4 files changed, 672 insertions(+), 8 deletions(-)
+ create mode 100644 src/recondesk/matching.py
+ create mode 100644 src/recondesk/migrations/0004_breaks.sql
+ create mode 100644 tests/test_matching.py
+
+diff --git a/src/recondesk/matching.py b/src/recondesk/matching.py
+new file mode 100644
+index 0000000..b7b8c76
+--- /dev/null
++++ b/src/recondesk/matching.py
+@@ -0,0 +1,249 @@
++"""Matching a day's executions and keeping its breaks (design sections 5 and 7)."""
++
++from __future__ import annotations
++
++import logging
++from collections.abc import Mapping
++from datetime import date
++from decimal import Decimal
++from typing import Any
++
++import psycopg
++from psycopg.types.json import Jsonb
++
++from recondesk import db
++from recondesk.values import write_decimal
++
++logger = logging.getLogger(__name__)
++
++#: The compared fields, in the order the design gives (section 7).
++FIELDS = ("order_id", "side", "symbol", "quantity", "price", "currency")
++
++#: The compared fields held as decimals; the others are compared as text.
++DECIMAL_FIELDS = frozenset({"quantity", "price"})
++
++AGREE = "AGREE"
++MISSING_INTERNAL = "MISSING_INTERNAL"
++MISSING_BROKER = "MISSING_BROKER"
++MISMATCH = "MISMATCH"
++
++OPEN = "OPEN"
++CLOSED = "CLOSED"
++RESOLVED_BY_DATA = "RESOLVED_BY_DATA"
++
++#: The actor every event written by matching carries.
++ACTOR = "service"
++
++_EXECUTION_COLUMNS = "exec_id, order_id, side, symbol, quantity, price, currency"
++
++
++def compare(broker_execution: Any, internal_execution: Any) -> list[dict[str, str]]:
++    """The fields that differ, in the design's order, as the two values in text.
++
++    Decimals are compared by value and written as section 3 writes them; text is
++    compared exactly, case included. ``executed_at`` and ``id`` are not compared.
++    """
++    differences: list[dict[str, str]] = []
++    for field in FIELDS:
++        broker_value = _read(broker_execution, field)
++        internal_value = _read(internal_execution, field)
++        if field in DECIMAL_FIELDS:
++            broker_decimal = _as_decimal(broker_value)
++            internal_decimal = _as_decimal(internal_value)
++            if broker_decimal == internal_decimal:
++                continue
++            differences.append(
++                {
++                    "field": field,
++                    "broker": write_decimal(broker_decimal),
++                    "internal": write_decimal(internal_decimal),
++                }
++            )
++        elif broker_value != internal_value:
++            differences.append(
++                {"field": field, "broker": str(broker_value), "internal": str(internal_value)}
++            )
++    return differences
++
++
++def match_day(conn: psycopg.Connection, broker: str, trade_date: date) -> None:
++    """Bring the day's breaks to the outcome of its executions, in the caller's transaction."""
++    requested_seq = _lock_day(conn, broker, trade_date)
++    broker_executions = _executions(conn, "broker", broker, trade_date)
++    internal_executions = _executions(conn, "internal", broker, trade_date)
++    for exec_id in sorted(set(broker_executions) | set(internal_executions)):
++        outcome, fields = _outcome(
++            broker_executions.get(exec_id), internal_executions.get(exec_id)
++        )
++        _apply(conn, broker, trade_date, exec_id, outcome, fields)
++    conn.execute(
++        "UPDATE days SET matched_seq = %s, last_matched_at = now()"
++        " WHERE broker = %s AND trade_date = %s",
++        (requested_seq, broker, trade_date),
++    )
++
++
++def run_pending(database_url: str) -> int:
++    """Match every waiting day, one transaction per day, and answer how many were matched.
++
++    A day whose match fails is rolled back and left waiting; the other days are
++    still matched and no exception escapes.
++    """
++    matched = 0
++    failed: list[tuple[str, date]] = []
++    while True:
++        with db.connect(database_url) as conn:
++            row = _next_waiting(conn, failed)
++            if row is None:
++                break
++            broker, trade_date = row
++            try:
++                match_day(conn, broker, trade_date)
++                conn.commit()
++            except Exception:
++                conn.rollback()
++                logger.exception("matching failed for %s %s", broker, trade_date)
++                failed.append((broker, trade_date))
++            else:
++                matched += 1
++    return matched
++
++
++def _read(execution: Any, field: str) -> Any:
++    """One field of an execution held as a mapping, a row or an object."""
++    if isinstance(execution, Mapping):
++        return execution[field]
++    if hasattr(execution, field):
++        return getattr(execution, field)
++    return execution[field]
++
++
++def _as_decimal(value: Any) -> Decimal:
++    if isinstance(value, Decimal):
++        return value
++    if isinstance(value, int):
++        return Decimal(value)
++    return Decimal(str(value))
++
++
++def _lock_day(conn: psycopg.Connection, broker: str, trade_date: date) -> int:
++    """Lock the day's row and answer the ``requested_seq`` read under the lock."""
++    row = conn.execute(
++        "SELECT requested_seq FROM days WHERE broker = %s AND trade_date = %s FOR UPDATE",
++        (broker, trade_date),
++    ).fetchone()
++    if row is not None:
++        return int(row[0])
++    conn.execute(
++        "INSERT INTO days (broker, trade_date, requested_seq, matched_seq) VALUES (%s, %s, 0, 0)"
++        " ON CONFLICT (broker, trade_date) DO NOTHING",
++        (broker, trade_date),
++    )
++    row = conn.execute(
++        "SELECT requested_seq FROM days WHERE broker = %s AND trade_date = %s FOR UPDATE",
++        (broker, trade_date),
++    ).fetchone()
++    return 0 if row is None else int(row[0])
++
++
++def _executions(
++    conn: psycopg.Connection, source: str, broker: str, trade_date: date
++) -> dict[str, dict[str, Any]]:
++    """The day's executions of one source, keyed by ``exec_id``."""
++    rows = conn.execute(
++        f"SELECT {_EXECUTION_COLUMNS} FROM executions"
++        " WHERE source = %s AND broker = %s AND trade_date = %s",
++        (source, broker, trade_date),
++    ).fetchall()
++    names = _EXECUTION_COLUMNS.split(", ")
++    return {row[0]: dict(zip(names, row, strict=True)) for row in rows}
++
++
++def _outcome(
++    broker_execution: dict[str, Any] | None, internal_execution: dict[str, Any] | None
++) -> tuple[str, list[dict[str, str]]]:
++    """The outcome for one key and the fields that differ, if any."""
++    if broker_execution is None:
++        return MISSING_BROKER, []
++    if internal_execution is None:
++        return MISSING_INTERNAL, []
++    fields = compare(broker_execution, internal_execution)
++    if fields:
++        return MISMATCH, fields
++    return AGREE, []
++
++
++def _apply(
++    conn: psycopg.Connection,
++    broker: str,
++    trade_date: date,
++    exec_id: str,
++    outcome: str,
++    fields: list[dict[str, str]],
++) -> None:
++    """Bring the key's break to the outcome, never deleting a row (section 7, step 4)."""
++    row = conn.execute(
++        "SELECT id, type, state, fields FROM breaks"
++        " WHERE broker = %s AND trade_date = %s AND exec_id = %s FOR UPDATE",
++        (broker, trade_date, exec_id),
++    ).fetchone()
++    if row is None:
++        if outcome == AGREE:
++            return
++        break_id = conn.execute(
++            "INSERT INTO breaks (broker, trade_date, exec_id, type, state, fields)"
++            " VALUES (%s, %s, %s, %s, 'OPEN', %s) RETURNING id",
++            (broker, trade_date, exec_id, outcome, Jsonb(fields)),
++        ).fetchone()[0]
++        _event(conn, break_id, "OPENED", {"type": outcome})
++        return
++    break_id, stored_type, state, stored_fields = row
++    if state == CLOSED:
++        if outcome == AGREE:
++            return
++        conn.execute(
++            "UPDATE breaks SET type = %s, state = 'OPEN', close_reason = NULL,"
++            " closed_at = NULL, fields = %s WHERE id = %s",
++            (outcome, Jsonb(fields), break_id),
++        )
++        _event(conn, break_id, "REOPENED", {"type": outcome})
++        return
++    if outcome == AGREE:
++        conn.execute(
++            "UPDATE breaks SET state = 'CLOSED', close_reason = %s, closed_at = now()"
++            " WHERE id = %s",
++            (RESOLVED_BY_DATA, break_id),
++        )
++        _event(conn, break_id, "CLOSED", {"reason": RESOLVED_BY_DATA})
++        return
++    if stored_type == outcome and stored_fields == fields:
++        return
++    conn.execute(
++        "UPDATE breaks SET type = %s, fields = %s WHERE id = %s",
++        (outcome, Jsonb(fields), break_id),
++    )
++    _event(conn, break_id, "CHANGED", {"from": stored_type, "to": outcome})
++
++
++def _event(
++    conn: psycopg.Connection, break_id: int, event: str, detail: dict[str, str]
++) -> None:
++    """Append one event to a break's log."""
++    conn.execute(
++        "INSERT INTO break_events (break_id, actor, event, detail) VALUES (%s, %s, %s, %s)",
++        (break_id, ACTOR, event, Jsonb(detail)),
++    )
++
++
++def _next_waiting(
++    conn: psycopg.Connection, failed: list[tuple[str, date]]
++) -> tuple[str, date] | None:
++    """Lock and answer one waiting day that has not already failed in this call."""
++    query = "SELECT broker, trade_date FROM days WHERE requested_seq > matched_seq"
++    params: list[Any] = []
++    for broker, trade_date in failed:
++        query += " AND NOT (broker = %s AND trade_date = %s)"
++        params.extend((broker, trade_date))
++    query += " ORDER BY broker, trade_date LIMIT 1 FOR UPDATE SKIP LOCKED"
++    row = conn.execute(query, params).fetchone()
++    return None if row is None else (row[0], row[1])
+diff --git a/src/recondesk/migrations/0004_breaks.sql b/src/recondesk/migrations/0004_breaks.sql
+new file mode 100644
+index 0000000..e7cf293
+--- /dev/null
++++ b/src/recondesk/migrations/0004_breaks.sql
+@@ -0,0 +1,25 @@
++-- Breaks and their event log (technical design, section 5).
++CREATE TABLE breaks (
++    id BIGSERIAL PRIMARY KEY,
++    broker TEXT NOT NULL,
++    trade_date DATE NOT NULL,
++    exec_id TEXT NOT NULL,
++    type TEXT NOT NULL CHECK (type IN ('MISSING_INTERNAL', 'MISSING_BROKER', 'MISMATCH')),
++    state TEXT NOT NULL CHECK (state IN ('OPEN', 'CLOSED')),
++    close_reason TEXT CHECK (close_reason IS NULL OR close_reason = 'RESOLVED_BY_DATA'),
++    fields JSONB NOT NULL,
++    opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    closed_at TIMESTAMPTZ,
++    UNIQUE (broker, trade_date, exec_id)
++);
++
++CREATE TABLE break_events (
++    id BIGSERIAL PRIMARY KEY,
++    break_id BIGINT NOT NULL REFERENCES breaks (id),
++    at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    actor TEXT NOT NULL DEFAULT 'service',
++    event TEXT NOT NULL CHECK (event IN ('OPENED', 'CHANGED', 'CLOSED', 'REOPENED')),
++    detail JSONB NOT NULL DEFAULT '{}'
++);
++
++CREATE INDEX break_events_break_id ON break_events (break_id);
+diff --git a/tests/test_matching.py b/tests/test_matching.py
+new file mode 100644
+index 0000000..661a89e
+--- /dev/null
++++ b/tests/test_matching.py
+@@ -0,0 +1,390 @@
++"""Tests for matching a day and keeping its breaks (ticket RCD-7)."""
++
++from __future__ import annotations
++
++import threading
++from datetime import date
++
++import psycopg
++from psycopg.rows import dict_row
++
++from recondesk import db, matching, migrate
++
++BROKER = "BRK1"
++DAY = date(2026, 2, 3)
++DAY_TEXT = "2026-02-03"
++
++
++def _execution(**changes: object) -> dict[str, object]:
++    """One execution, as the columns hold it, with the design's defaults."""
++    values: dict[str, object] = {
++        "source": "broker",
++        "broker": BROKER,
++        "trade_date": DAY_TEXT,
++        "exec_id": "E-1",
++        "order_id": "O-1",
++        "side": "BUY",
++        "symbol": "AAPL",
++        "quantity": "100",
++        "price": "72.5",
++        "currency": "USD",
++        "executed_at": "2026-02-03T14:30:00Z",
++    }
++    values.update(changes)
++    return values
++
++
++def _store(database_url: str, *executions: dict[str, object]) -> None:
++    """Store executions, each with a load, and mark their days as ingest does."""
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        days: set[tuple[object, object]] = set()
++        for execution in executions:
++            load_id = conn.execute(
++                "INSERT INTO loads (source, loaded_by) VALUES (%s, 'tester') RETURNING id",
++                (execution["source"],),
++            ).fetchone()[0]
++            conn.execute(
++                "INSERT INTO executions (source, broker, trade_date, exec_id, order_id, side,"
++                " symbol, quantity, price, currency, executed_at, load_id)"
++                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
++                (
++                    execution["source"],
++                    execution["broker"],
++                    execution["trade_date"],
++                    execution["exec_id"],
++                    execution["order_id"],
++                    execution["side"],
++                    execution["symbol"],
++                    execution["quantity"],
++                    execution["price"],
++                    execution["currency"],
++                    execution["executed_at"],
++                    load_id,
++                ),
++            )
++            days.add((execution["broker"], execution["trade_date"]))
++        for broker, trade_date in sorted(days):
++            conn.execute(
++                "INSERT INTO days (broker, trade_date, requested_seq, matched_seq)"
++                " VALUES (%s, %s, 1, 0)"
++                " ON CONFLICT (broker, trade_date)"
++                " DO UPDATE SET requested_seq = days.requested_seq + 1",
++                (broker, trade_date),
++            )
++
++
++def _match(database_url: str, broker: str = BROKER, day: date = DAY) -> None:
++    with db.connect(database_url) as conn:
++        matching.match_day(conn, broker, day)
++
++
++def _breaks(database_url: str, broker: str = BROKER, day: date = DAY) -> list[dict]:
++    with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
++        return conn.execute(
++            "SELECT id, broker, trade_date, exec_id, type, state, close_reason, fields,"
++            " closed_at FROM breaks WHERE broker = %s AND trade_date = %s ORDER BY exec_id",
++            (broker, day),
++        ).fetchall()
++
++
++def _events(database_url: str, break_id: int) -> list[dict]:
++    with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
++        return conn.execute(
++            "SELECT event, actor, detail FROM break_events WHERE break_id = %s ORDER BY id",
++            (break_id,),
++        ).fetchall()
++
++
++def _day(database_url: str, broker: str = BROKER, day: date = DAY) -> dict:
++    with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
++        return conn.execute(
++            "SELECT requested_seq, matched_seq, last_matched_at FROM days"
++            " WHERE broker = %s AND trade_date = %s",
++            (broker, day),
++        ).fetchone()
++
++
++def test_compare_same_values_different_executed_at_and_id_returns_empty():
++    broker = _execution(id=1, quantity="100", executed_at="2026-02-03T14:30:00Z")
++    internal = _execution(id=2, quantity="100.00", executed_at="2026-02-03T15:00:00Z")
++    assert matching.compare(broker, internal) == []
++
++
++def test_compare_differing_fields_in_order():
++    broker = _execution(order_id="O-1", quantity="100", currency="USD")
++    internal = _execution(order_id="O-2", quantity="150.5", currency="EUR")
++    assert matching.compare(broker, internal) == [
++        {"field": "order_id", "broker": "O-1", "internal": "O-2"},
++        {"field": "quantity", "broker": "100", "internal": "150.5"},
++        {"field": "currency", "broker": "USD", "internal": "EUR"},
++    ]
++
++
++def test_compare_symbol_case_sensitive():
++    broker = _execution(symbol="VOD.L")
++    internal = _execution(symbol="vod.l")
++    assert matching.compare(broker, internal) == [
++        {"field": "symbol", "broker": "VOD.L", "internal": "vod.l"}
++    ]
++
++
++def test_match_day_broker_only_creates_missing_internal_break(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution())
++    _match(database_url)
++    breaks = _breaks(database_url)
++    assert len(breaks) == 1
++    assert (
++        breaks[0]["type"],
++        breaks[0]["state"],
++        breaks[0]["fields"],
++        breaks[0]["close_reason"],
++        breaks[0]["closed_at"],
++    ) == ("MISSING_INTERNAL", "OPEN", [], None, None)
++    assert _events(database_url, breaks[0]["id"]) == [
++        {"event": "OPENED", "actor": "service", "detail": {"type": "MISSING_INTERNAL"}}
++    ]
++
++
++def test_match_day_internal_only_creates_missing_broker_break(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution(source="internal"))
++    _match(database_url)
++    breaks = _breaks(database_url)
++    assert len(breaks) == 1
++    assert (
++        breaks[0]["type"],
++        breaks[0]["state"],
++        breaks[0]["fields"],
++    ) == ("MISSING_BROKER", "OPEN", [])
++    assert _events(database_url, breaks[0]["id"]) == [
++        {"event": "OPENED", "actor": "service", "detail": {"type": "MISSING_BROKER"}}
++    ]
++
++
++def test_match_day_matching_pair_no_break(database_url: str):
++    migrate.upgrade(database_url)
++    _store(
++        database_url,
++        _execution(source="broker", quantity="100", executed_at="2026-02-03T14:30:00Z"),
++        _execution(source="internal", quantity="100.00", executed_at="2026-02-03T16:00:00Z"),
++    )
++    _match(database_url)
++    assert _breaks(database_url) == []
++
++
++def test_match_day_price_mismatch_creates_mismatch_break(database_url: str):
++    migrate.upgrade(database_url)
++    _store(
++        database_url,
++        _execution(source="broker", price="72.5"),
++        _execution(source="internal", price="72.6"),
++    )
++    _match(database_url)
++    breaks = _breaks(database_url)
++    assert len(breaks) == 1
++    assert breaks[0]["type"] == "MISMATCH"
++    assert breaks[0]["state"] == "OPEN"
++    assert breaks[0]["fields"] == [{"field": "price", "broker": "72.5", "internal": "72.6"}]
++
++
++def test_match_day_twice_same_rows_no_new_events(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution())
++    _match(database_url)
++    first = _breaks(database_url)
++    first_events = _events(database_url, first[0]["id"])
++    _match(database_url)
++    assert _breaks(database_url) == first
++    assert _events(database_url, first[0]["id"]) == first_events
++
++
++def test_match_day_missing_internal_then_internal_loaded_resolved(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution(source="broker"))
++    _match(database_url)
++    opened = _breaks(database_url)
++    assert len(opened) == 1
++    assert opened[0]["type"] == "MISSING_INTERNAL"
++    _store(
++        database_url,
++        _execution(source="internal", quantity="100.00", executed_at="2026-02-03T15:00:00Z"),
++    )
++    _match(database_url)
++    closed = _breaks(database_url)
++    assert len(closed) == 1
++    assert closed[0]["id"] == opened[0]["id"]
++    assert (closed[0]["state"], closed[0]["close_reason"]) == ("CLOSED", "RESOLVED_BY_DATA")
++    assert closed[0]["closed_at"] is not None
++    assert _events(database_url, closed[0]["id"]) == [
++        {"event": "OPENED", "actor": "service", "detail": {"type": "MISSING_INTERNAL"}},
++        {"event": "CLOSED", "actor": "service", "detail": {"reason": "RESOLVED_BY_DATA"}},
++    ]
++
++
++def test_match_day_missing_internal_then_internal_differs_changed(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution(source="broker", quantity="100"))
++    _match(database_url)
++    opened = _breaks(database_url)
++    assert opened[0]["type"] == "MISSING_INTERNAL"
++    _store(database_url, _execution(source="internal", quantity="150.5"))
++    _match(database_url)
++    changed = _breaks(database_url)
++    assert len(changed) == 1
++    assert changed[0]["id"] == opened[0]["id"]
++    assert changed[0]["type"] == "MISMATCH"
++    assert changed[0]["state"] == "OPEN"
++    assert changed[0]["fields"] == [
++        {"field": "quantity", "broker": "100", "internal": "150.5"}
++    ]
++    assert _events(database_url, changed[0]["id"]) == [
++        {"event": "OPENED", "actor": "service", "detail": {"type": "MISSING_INTERNAL"}},
++        {
++            "event": "CHANGED",
++            "actor": "service",
++            "detail": {"from": "MISSING_INTERNAL", "to": "MISMATCH"},
++        },
++    ]
++
++
++def test_match_day_closed_break_reopens_when_data_disagrees(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution(source="broker"))
++    _match(database_url)
++    assert _breaks(database_url)[0]["state"] == "OPEN"
++    _store(database_url, _execution(source="internal"))
++    _match(database_url)
++    closed = _breaks(database_url)
++    assert closed[0]["state"] == "CLOSED"
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        conn.execute(
++            "UPDATE executions SET quantity = 150 WHERE source = 'internal' AND exec_id = 'E-1'"
++        )
++    _match(database_url)
++    reopened = _breaks(database_url)
++    assert len(reopened) == 1
++    assert reopened[0]["id"] == closed[0]["id"]
++    assert (reopened[0]["state"], reopened[0]["type"]) == ("OPEN", "MISMATCH")
++    assert reopened[0]["close_reason"] is None
++    assert reopened[0]["closed_at"] is None
++    assert reopened[0]["fields"] == [
++        {"field": "quantity", "broker": "100", "internal": "150"}
++    ]
++    events = _events(database_url, reopened[0]["id"])
++    assert [event["event"] for event in events] == ["OPENED", "CLOSED", "REOPENED"]
++    assert events[-1]["detail"] == {"type": "MISMATCH"}
++
++
++def test_match_day_same_exec_id_different_broker_or_date_separate_breaks(database_url: str):
++    migrate.upgrade(database_url)
++    _store(
++        database_url,
++        _execution(source="broker", broker="BRK1", trade_date="2026-02-03"),
++        _execution(source="broker", broker="BRK1", trade_date="2026-02-04"),
++        _execution(source="broker", broker="BRK2", trade_date="2026-02-03"),
++        _execution(source="internal", broker="BRK1", trade_date="2026-02-04"),
++    )
++    _match(database_url, "BRK1", date(2026, 2, 3))
++    _match(database_url, "BRK1", date(2026, 2, 4))
++    _match(database_url, "BRK2", date(2026, 2, 3))
++    with psycopg.connect(database_url, autocommit=True, row_factory=dict_row) as conn:
++        rows = conn.execute(
++            "SELECT broker, trade_date, exec_id, type FROM breaks"
++            " ORDER BY broker, trade_date, exec_id"
++        ).fetchall()
++    assert [
++        (row["broker"], row["trade_date"].isoformat(), row["exec_id"], row["type"])
++        for row in rows
++    ] == [
++        ("BRK1", "2026-02-03", "E-1", "MISSING_INTERNAL"),
++        ("BRK2", "2026-02-03", "E-1", "MISSING_INTERNAL"),
++    ]
++    assert _breaks(database_url, "BRK1", date(2026, 2, 4)) == []
++
++
++def test_match_day_updates_days_matched_seq_and_last_matched_at(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution())
++    before = _day(database_url)
++    assert before["requested_seq"] == 1
++    _match(database_url)
++    after = _day(database_url)
++    assert after["requested_seq"] == before["requested_seq"]
++    assert after["matched_seq"] == before["requested_seq"]
++    assert after["last_matched_at"] is not None
++
++
++def test_run_pending_two_days_returns_two_then_zero(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution(broker="BRK1", trade_date="2026-02-03"))
++    _store(database_url, _execution(broker="BRK2", trade_date="2026-02-04"))
++    assert matching.run_pending(database_url) == 2
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        waiting = conn.execute(
++            "SELECT count(*) FROM days WHERE requested_seq > matched_seq"
++        ).fetchone()[0]
++    assert waiting == 0
++    assert matching.run_pending(database_url) == 0
++
++
++def test_run_pending_failure_rolls_back_day(database_url: str):
++    migrate.upgrade(database_url)
++    _store(
++        database_url,
++        _execution(broker="BRK1", trade_date="2026-02-03", exec_id="E-1"),
++        _execution(broker="BRK1", trade_date="2026-02-03", exec_id="E-2"),
++    )
++    _store(database_url, _execution(broker="BRK2", trade_date="2026-02-04", exec_id="E-1"))
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        conn.execute(
++            "CREATE FUNCTION rcd7_refuse_second_break() RETURNS trigger AS $$"
++            " BEGIN IF NEW.exec_id = 'E-2' THEN"
++            " RAISE EXCEPTION 'second break insert refused'; END IF; RETURN NEW; END;"
++            " $$ LANGUAGE plpgsql"
++        )
++        conn.execute(
++            "CREATE TRIGGER rcd7_refuse_second_break BEFORE INSERT ON breaks"
++            " FOR EACH ROW EXECUTE FUNCTION rcd7_refuse_second_break()"
++        )
++    assert matching.run_pending(database_url) == 1
++    assert _breaks(database_url, "BRK1", date(2026, 2, 3)) == []
++    failed = _day(database_url, "BRK1", date(2026, 2, 3))
++    assert (failed["requested_seq"], failed["matched_seq"]) == (1, 0)
++    assert failed["last_matched_at"] is None
++    matched = _day(database_url, "BRK2", date(2026, 2, 4))
++    assert (matched["requested_seq"], matched["matched_seq"]) == (1, 1)
++
++
++def test_run_pending_concurrent_load_not_lost(database_url: str):
++    migrate.upgrade(database_url)
++    _store(database_url, _execution())
++    started = threading.Event()
++    finished = threading.Event()
++
++    def load() -> None:
++        started.set()
++        with db.connect(database_url) as conn:
++            conn.execute(
++                "UPDATE days SET requested_seq = requested_seq + 1"
++                " WHERE broker = %s AND trade_date = %s",
++                (BROKER, DAY),
++            )
++        finished.set()
++
++    thread = threading.Thread(target=load)
++    with db.connect(database_url) as conn:
++        requested = conn.execute(
++            "SELECT requested_seq FROM days WHERE broker = %s AND trade_date = %s FOR UPDATE",
++            (BROKER, DAY),
++        ).fetchone()[0]
++        matching.match_day(conn, BROKER, DAY)
++        thread.start()
++        assert started.wait(timeout=5)
++    thread.join(timeout=5)
++    assert not thread.is_alive()
++    assert finished.is_set()
++    day = _day(database_url)
++    assert day["matched_seq"] == requested
++    assert day["requested_seq"] == requested + 1
++    assert day["requested_seq"] > day["matched_seq"]
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index 8239cb6..97fbdda 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -47,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3]
+-    assert _versions(database_url) == [1, 2, 3]
+-    assert migrate.current(database_url) == 3
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4]
++    assert _versions(database_url) == [1, 2, 3, 4]
++    assert migrate.current(database_url) == 4
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2, 3]
++    assert migrate.upgrade(database_url) == [1, 2, 3, 4]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2, 3]
++    assert _versions(database_url) == [1, 2, 3, 4]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -122,9 +122,9 @@ def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
+     assert migrate.upgrade(database_url, tmp_path) == [1, 2]
+ 
+     _insert_execution(database_url, "SELL")
+-    assert migrate.upgrade(database_url) == [3]
+-    assert migrate.current(database_url) == 3
+-    assert _versions(database_url) == [1, 2, 3]
++    assert migrate.upgrade(database_url) == [3, 4]
++    assert migrate.current(database_url) == 4
++    assert _versions(database_url) == [1, 2, 3, 4]
+     with psycopg.connect(database_url, autocommit=True) as conn:
+         kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
+     assert [tuple(row) for row in kept] == [("E-1", "SELL")]
+-- 
+2.43.0
+

@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-33",
+  "action": "hold",
+  "repo": "recon-desk",
+  "key": "RCD-7",
+  "reason": "RCD-6 landed with the hidden suite short of what RCD-6 should bring (test_acc_file.py 67 of 70, test_acc_read.py 19 of 20), and the runner holds the queue. Three of the four failures are faults of the product against the PRD's file format and design section 4; they are fixed by a new ticket, RCD-6A, which must run before RCD-7. This hold makes sure RCD-7 does not start when the runner's hold after RCD-6 is released, whatever place the loader gives RCD-6A. It is released when RCD-6A has landed with test_acc_file.py at 70 of 70."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "D-20261205-19",
+  "action": "unblock_once",
+  "repo": "fix-lens",
+  "key": "FXL-74",
+  "card": "t_1a310c48",
+  "reason": "FXL-74-block-t_1a310c48-1: the implementer is right. FXL-74 places div#order-tools after form#search-form and before #summary (technical design section 71, approved in advance by Ubay Gonzalez on 2026-12-05), and FXL-71's test_page_search_form_follows_paste_lifecycle in test/page.test.js asserts `expect(form.nextElementSibling.id).toBe('summary')`. The ticket's AC6 did not foresee this; that gap is the ticket writer's. This decision is the owner's written permission for exactly one change to existing tests: in that test, replace that one assertion with `expect(form.nextElementSibling.id).toBe('order-tools')` followed by `expect(form.nextElementSibling.nextElementSibling.id).toBe('summary')`. No other existing test may change. Let the implementer card run once more with the candidate it kept. If it blocks again, report and stop."
+}

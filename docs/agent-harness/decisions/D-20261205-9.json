@@ -1,0 +1,6 @@
+{
+  "id": "D-20261205-9",
+  "action": "release",
+  "key": "FXL-71",
+  "reason": "The hold after FXL-71 is for three older hidden tests the VM saw fail: two timing tests (acc-core '60,000 different messages ... made in good time', acc-orderbook '9,000 fills of one order are read in under 1 second') and acc-pager '450 messages'. On the landed code (FXL-70 tree plus FXL-71.patch) all three pass in a throwaway container, alone with acc-search; FXL-71 touches none of their code paths, so they are not a regression of the product. FXL-71's own 7 acc-search failures were a gap in design section 68, fixed with the hidden test by D-20261205-8 (15 of 15 on the landed code). The hold before FXL-72 (D-20261205-7) is released by D-20261205-10."
+}

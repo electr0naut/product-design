@@ -1,0 +1,7 @@
+{
+  "id": "D-20261203-3",
+  "action": "refresh_copies",
+  "key": "FXL-66",
+  "commit": "2d80e4baee765ce3535b00ba96d5f83c30daa987",
+  "reason": "The runner's hidden run after FXL-66 failed acc-core '20,000 messages are analysed from their records about as fast as when pasted'. FXL-66 changes only src/present.js and src/main.js, which that test does not use. Checked in a throwaway container on the landed code (runs/FXL-61 to FXL-66 patches applied): the full hidden run gives 906 of 906. The test now takes the best of three turns of each analysis against the same rule, with a 120-second limit. No rule is changed. The queue holds and no card reads the copies."
+}

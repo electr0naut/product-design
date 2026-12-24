@@ -1,0 +1,87 @@
+From 8f04dcbdecf6665e6a1e90826c9cbe85ed66c1fb Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 20 Dec 2026 08:04:16 +0100
+Subject: [PATCH] FXL-94: Bound copies of kept FIX values
+
+---
+ src/core.js                        |  5 +--
+ test/fxl94-long-kept-value.test.js | 51 ++++++++++++++++++++++++++++++
+ 2 files changed, 54 insertions(+), 2 deletions(-)
+ create mode 100644 test/fxl94-long-kept-value.test.js
+
+diff --git a/src/core.js b/src/core.js
+index 1adb599..54730fc 100644
+--- a/src/core.js
++++ b/src/core.js
+@@ -64,8 +64,9 @@ function digest(text) {
+ export function coreRecord({ number, offset, length, line, fields }) {
+   const candidate = { number, fields: fields.map(({ tag, value }) => {
+     const text = textOf(value);
+-    // Kept substrings must not pin the piece reader's entire backing string.
+-    return { tag, value: text === value && text.length > 12 && slots.has(tag) ? text.split('').join('') : text };
++    // Detach smaller kept substrings without allocating an array for very long values.
++    return { tag, value: text === value && text.length > 12 && text.length <= 1_048_576 && slots.has(tag)
++      ? text.split('').join('') : text };
+   }) };
+   const decoded = decode(candidate);
+   const findings = validate(candidate);
+diff --git a/test/fxl94-long-kept-value.test.js b/test/fxl94-long-kept-value.test.js
+new file mode 100644
+index 0000000..a8a00cf
+--- /dev/null
++++ b/test/fxl94-long-kept-value.test.js
+@@ -0,0 +1,51 @@
++import { File } from 'node:buffer';
++import { gzipSync } from 'node:zlib';
++import { expect, test } from 'vitest';
++import { createFileWork } from '../src/filework.js';
++import { shownText } from '../src/i18n/index.js';
++import { buildMessage } from './helpers/fix.js';
++
++function heartbeat(seq, text) {
++  return buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, seq], [58, text]], { delim: '\x01' }) + '\n';
++}
++
++async function openAndView(file, count) {
++  let reply;
++  const { handle } = createFileWork(answer => { reply = answer; }, { turn: Infinity });
++  try {
++    await handle({ type: 'open', files: [file], language: 'en' });
++    expect(reply).toMatchObject({ type: 'ready', messages: count });
++    const id = 1;
++    await handle({ type: 'view', id });
++    expect(reply.type).toBe('presented');
++    expect(reply.id).toBe(id);
++    expect(reply.presented.cards).toHaveLength(count);
++    return reply.presented.cards.map(card => {
++      expect(card.malformed).not.toBe(true);
++      return card.fields.find(field => field.tag === 58)?.value;
++    });
++  } finally {
++    await handle({ type: 'close' });
++  }
++}
++
++test('test_open_gzip_140000000_character_text_reads_one_message_and_presents_it', async () => {
++  // Check that the ordinary path still reads and displays both copy-boundary values.
++  const atLimit = `at:${'a'.repeat(1_048_576 - 'at::end'.length)}:end`;
++  const overLimit = `over:${'b'.repeat(1_048_577 - 'over::end'.length)}:end`;
++  const plain = new File([heartbeat(1, atLimit), heartbeat(2, overLimit)], 'boundary.fix');
++  const [at, over] = await openAndView(plain, 2);
++  expect(at).toBe(atLimit);
++  expect(over).toBe(overLimit);
++  expect(shownText(at)).toBe(`${atLimit.slice(0, 1000)}… (1,048,576 characters in all)`);
++  expect(shownText(over)).toBe(`${overLimit.slice(0, 1000)}… (1,048,577 characters in all)`);
++
++  const size = 140_000_000;
++  const prefix = 'start:';
++  const suffix = ':end';
++  const gzip = gzipSync(heartbeat(1, prefix + 'x'.repeat(size - prefix.length - suffix.length) + suffix));
++  const [text] = await openAndView(new File([gzip], 'long.log.gz'), 1);
++  expect(text).toHaveLength(size);
++  expect(text.slice(0, prefix.length)).toBe(prefix);
++  expect(text.slice(-suffix.length)).toBe(suffix);
++}, 60_000);
+-- 
+2.43.0
+

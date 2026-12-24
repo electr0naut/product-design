@@ -1,0 +1,10 @@
+{
+  "id": "D-20261202-15",
+  "action": "load_tickets",
+  "key": "FXL-65",
+  "tickets": [
+    "FXL-65"
+  ],
+  "commit": "5f5fc3466592a5f4c8972e3c4a9f8de124b15720",
+  "reason": "Last ticket of phase 3 (design sections 57 and 58, approved by Ubay 2026-12-02). FXL-64, which blocks it, is on the trusted main; its hold is released by D-20261202-14 and the hidden copies are refreshed by D-20261202-13."
+}

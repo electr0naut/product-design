@@ -1,0 +1,677 @@
+From 8230b6968fecf4c34625fe542f5e9a64d3b0bf26 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 7 Dec 2026 16:00:02 +0100
+Subject: [PATCH] FXL-79: Add English and Spanish page switching
+
+---
+ index.html             |  46 +++---
+ src/main.js            |  93 +++++++++--
+ styles.css             |   4 +
+ test/page-i18n.test.js | 349 +++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 455 insertions(+), 37 deletions(-)
+ create mode 100644 test/page-i18n.test.js
+
+diff --git a/index.html b/index.html
+index 674bd42..0fcd64a 100644
+--- a/index.html
++++ b/index.html
+@@ -11,19 +11,20 @@
+   <header class="masthead">
+     <div>
+       <h1>FIX Lens</h1>
+-      <p>Runs entirely in this page. Nothing you paste is sent, stored or logged.</p>
++      <p data-i18n="page.tagline">Runs entirely in this page. Nothing you paste is sent, stored or logged.</p>
+     </div>
+-    <button id="theme-button" type="button" hidden>Dark theme</button>
++    <button id="theme-button" type="button" hidden data-i18n="main.darkTheme">Dark theme</button>
++    <nav id="language" aria-label="Language" data-i18n-aria-label="page.language"><a href="#lang=en" lang="en" hreflang="en">English</a> <a href="#lang=es" lang="es" hreflang="es">Español</a></nav>
+   </header>
+-  <p id="not-started">FIX Lens did not start. Open it through a web server, not as a file from disk.</p>
++  <p id="not-started" data-i18n="page.notStarted">FIX Lens did not start. Open it through a web server, not as a file from disk.</p>
+   <main hidden>
+     <form class="input-panel">
+-      <button id="open-button" type="button">Open a log file</button>
++      <button id="open-button" type="button" data-i18n="page.openFile">Open a log file</button>
+       <input id="file-input" type="file" multiple hidden>
+-      <span class="drop-hint">or drop a file anywhere on this page</span>
++      <span class="drop-hint" data-i18n="page.dropHint">or drop a file anywhere on this page</span>
+       <div id="file-line" hidden>
+         <span id="file-label"></span>
+-        <button id="close-button" type="button" hidden>Close file</button>
++        <button id="close-button" type="button" hidden data-i18n="page.closeFile">Close file</button>
+       </div>
+       <ol id="files" hidden></ol>
+       <div id="progress" hidden>
+@@ -34,37 +35,42 @@
+           <span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span>
+         </div>
+         <span id="progress-text" role="status"></span>
+-        <button id="cancel-button" type="button">Cancel</button>
++        <button id="cancel-button" type="button" data-i18n="page.cancel">Cancel</button>
+       </div>
+       <p id="file-note" role="status" hidden></p>
+-      <button id="read-others" type="button" hidden>Read the other files</button>
+-      <label for="paste">Paste FIX log</label>
++      <button id="read-others" type="button" hidden data-i18n="page.readOthers">Read the other files</button>
++      <label for="paste" data-i18n="page.pasteLabel">Paste FIX log</label>
+       <textarea id="paste" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"></textarea>
+-      <button id="decode-button" type="button">Decode</button>
++      <button id="decode-button" type="button" data-i18n="page.decode">Decode</button>
+     </form>
+     <form id="search-form">
+-      <label for="search">Search</label>
+-      <input id="search" type="search" maxlength="200" placeholder="text, tag=value or #number" autocomplete="off" disabled>
+-      <button id="find" type="submit" disabled>Find</button>
++      <label for="search" data-i18n="page.search">Search</label>
++      <input id="search" type="search" maxlength="200" placeholder="text, tag=value or #number" data-i18n-placeholder="page.searchPlaceholder" autocomplete="off" disabled>
++      <button id="find" type="submit" disabled data-i18n="page.find">Find</button>
+     </form>
+     <div id="order-tools">
+       <form>
+-        <label for="order-sort">Sort orders by</label>
++        <label for="order-sort" data-i18n="page.sortOrders">Sort orders by</label>
+         <select id="order-sort" disabled>
+-          <option value="first">First message</option>
+-          <option value="last">Last message</option>
+-          <option value="state">State</option>
++          <option value="first" data-i18n="page.sortFirst">First message</option>
++          <option value="last" data-i18n="page.sortLast">Last message</option>
++          <option value="state" data-i18n="page.sortState">State</option>
+         </select>
+-        <input id="order-find" type="search" aria-label="Find orders by ID" maxlength="100"
+-          placeholder="ClOrdID, OrderID or ExecID" autocomplete="off" disabled>
++        <input id="order-find" type="search" aria-label="Find orders by ID" data-i18n-aria-label="page.findOrders" maxlength="100"
++          placeholder="ClOrdID, OrderID or ExecID" data-i18n-placeholder="page.findOrdersPlaceholder" autocomplete="off" disabled>
+       </form>
+     </div>
+-    <section id="summary" aria-label="Decode summary" aria-live="polite"></section>
++    <section id="summary" aria-label="Decode summary" data-i18n-aria-label="page.summary" aria-live="polite"></section>
+     <div class="results">
+       <section id="timeline"><h2>Timeline</h2></section>
+       <section id="decode"><h2>Decode</h2></section>
+     </div>
+   </main>
++  <footer id="about">
++    <p data-i18n="page.aboutPrivacy">Nothing leaves your browser: the page makes no request with your data and stores nothing.</p>
++    <p data-i18n="page.aboutDictionary">FIX dictionary: FIX Trading Community Orchestra, Apache License 2.0.</p>
++    <p data-i18n="page.aboutAffiliation">FIX Lens is not affiliated with the FIX Trading Community.</p>
++  </footer>
+   <script type="module" src="src/main.js"></script>
+ </body>
+ </html>
+diff --git a/src/main.js b/src/main.js
+index 0917886..60fb35e 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -1,17 +1,37 @@
+ import { analyse, reanalyse } from './analyse.js';
+ import { draw, render } from './render.js';
++import { chooseLanguage, language, setLanguage, t, tn } from './i18n/index.js';
+ 
+ document.querySelector('#not-started').remove();
+ document.querySelector('main').hidden = false;
++setLanguage(chooseLanguage(location.hash, navigator.languages));
+ 
+ const themeButton = document.querySelector('#theme-button');
+ const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+ let override;
+ const isDark = () => override ?? systemTheme?.matches ?? false;
+ const updateThemeLabel = () => {
+-  themeButton.textContent = isDark() ? 'Light theme' : 'Dark theme';
++  themeButton.textContent = t(isDark() ? 'main.lightTheme' : 'main.darkTheme');
+ };
+-updateThemeLabel();
++function labelPage() {
++  document.documentElement.lang = language();
++  for (const node of document.querySelectorAll('[data-i18n]')) {
++    if (node !== themeButton) node.textContent = t(node.dataset.i18n);
++  }
++  for (const node of document.querySelectorAll('[data-i18n-placeholder]')) {
++    node.placeholder = t(node.dataset.i18nPlaceholder);
++  }
++  for (const node of document.querySelectorAll('[data-i18n-aria-label]')) {
++    node.ariaLabel = t(node.dataset.i18nAriaLabel);
++  }
++  for (const link of document.querySelectorAll('#language a')) {
++    link.ariaCurrent = link.lang === language() ? 'true' : null;
++  }
++  document.querySelector('#timeline h2').textContent = t('page.timelineHeading');
++  document.querySelector('#decode h2').textContent = t('page.decodeHeading');
++  updateThemeLabel();
++}
++labelPage();
+ systemTheme?.addEventListener?.('change', updateThemeLabel);
+ themeButton.addEventListener('click', () => {
+   override = !isDark();
+@@ -54,6 +74,8 @@ let retryFiles = [];
+ const newView = () => ({ orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 });
+ let view = newView();
+ let result;
++// The submitted text can differ from the draft and need not be searchable.
++let submittedPaste;
+ let pasteText;
+ let sessionRules = {};
+ let worker;
+@@ -177,13 +199,13 @@ orderFind.form.addEventListener('submit', event => event.preventDefault());
+ orderSort.addEventListener('change', () => updateOrderList('orderSort', orderSort));
+ orderFind.addEventListener('input', () => updateOrderList('orderFind', orderFind));
+ 
+-decodeButton.addEventListener('click', () => {
++function decodePaste(text) {
+   if (!retryButton.hidden) {
+     clearRetry();
+     clearNote();
+   }
+   sessionRules = {};
+-  const text = input.value;
++  submittedPaste = text;
+   result = analyse(text);
+   const searchable = result.ok && result.reader.id === 'fix' && (result.messages.length + result.errors.length > 0);
+   pasteText = searchable ? text : undefined;
+@@ -192,20 +214,38 @@ decodeButton.addEventListener('click', () => {
+   enableSearch(searchable);
+   resetOrderTools();
+   renderCurrent();
+-});
++}
++decodeButton.addEventListener('click', () => decodePaste(input.value));
+ 
+ const sizeText = bytes => {
+-  if (bytes < 1024) return `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`;
++  if (bytes < 1024) return tn('main.bytes', bytes);
+   if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+   return `${(bytes / 1048576).toFixed(1)} MB`;
+ };
+-const messageText = count => `${count.toLocaleString('en-US')} ${count === 1 ? 'message' : 'messages'}`;
++const messageText = count => t(count === 1 ? 'main.messages.one' : 'main.messages.other', {
++  count: count.toLocaleString('en-US'),
++});
++const progressKeys = new Map([
++  ['Reading', 'main.stepReading'],
++  ['Sessions', 'main.stepSessions'],
++  ['Orders', 'main.stepOrders'],
++  ['Preparing the page', 'main.stepPreparing'],
++  ['Searching', 'main.stepSearching'],
++]);
++function stepText(step) {
++  const key = progressKeys.get(step);
++  if (key) return t(key);
++  const prefix = 'Reading ';
++  return step.startsWith(prefix) ? t('main.stepReadingFile', { name: step.slice(prefix.length) }) : step;
++}
+ 
+ function showProgress({ step, bytesRead, bytesTotal, messages } = {}) {
+   progress.hidden = false;
+   cancelButton.hidden = step === 'Searching';
+   progressText.textContent = step === undefined ? ''
+-    : `${step}: ${sizeText(bytesRead)} of ${sizeText(bytesTotal)}, ${messageText(messages)}`;
++    : t('main.progress', {
++      step: stepText(step), read: sizeText(bytesRead), total: sizeText(bytesTotal), messages: messageText(messages),
++    });
+   const done = bytesTotal === 0 ? segments.length : Math.floor(segments.length * bytesRead / bytesTotal);
+   segments.forEach((segment, i) => segment.classList.toggle('done', i < done));
+ }
+@@ -226,6 +266,7 @@ function resetView() {
+   generation++;
+   latest = undefined;
+   result = undefined;
++  submittedPaste = undefined;
+   pasteText = undefined;
+   searchForm.reset();
+   enableSearch(false);
+@@ -262,7 +303,9 @@ function drawFileList(files) {
+   files.forEach(({ name, bytes, messages, first, last }, index) => {
+     const row = document.createElement('li');
+     const text = document.createElement('span');
+-    text.textContent = `${name}, ${sizeText(bytes)}, ${messageText(messages)}, ${first ?? '-'} to ${last ?? '-'}`;
++    text.textContent = t('main.fileRow', {
++      name, size: sizeText(bytes), messages: messageText(messages), first: first ?? '-', last: last ?? '-',
++    });
+     row.append(text);
+     function move(label, other) {
+       const button = document.createElement('button');
+@@ -273,8 +316,8 @@ function drawFileList(files) {
+       });
+       row.append(button);
+     }
+-    if (index > 0) move('Earlier', index - 1);
+-    if (index < files.length - 1) move('Later', index + 1);
++    if (index > 0) move(t('main.earlier'), index - 1);
++    if (index < files.length - 1) move(t('main.later'), index + 1);
+     fileList.append(row);
+   });
+ }
+@@ -285,8 +328,8 @@ function moveFile(index, other) {
+   const bytes = readyFiles.reduce((sum, file) => sum + file.bytes, 0);
+   resetView();
+   phase = 'reading';
+-  fileLabel.textContent = `${order.length} files, ${sizeText(bytes)}`;
+-  if (hadRules) note('Session rules were cleared because the order of the files changed');
++  fileLabel.textContent = t('main.fileLabel', { name: t('main.files', { count: order.length }), size: sizeText(bytes) });
++  if (hadRules) note(t('main.rulesCleared'));
+   showProgress();
+   send({ type: 'order', order });
+ }
+@@ -339,7 +382,9 @@ function onAnswer(answer) {
+       phase = 'ready';
+       enableSearch(answer.messages > 0);
+       drawFileList(answer.files ?? []);
+-      fileLabel.textContent = `${answer.file}, ${sizeText(answer.bytes)}, ${messageText(answer.messages)}`;
++      fileLabel.textContent = t('main.readyLabel', {
++        name: answer.file, size: sizeText(answer.bytes), messages: messageText(answer.messages),
++      });
+       closeButton.hidden = false;
+       progress.hidden = true;
+       renderCurrent();
+@@ -392,14 +437,14 @@ function openFiles(files) {
+   phase = 'reading';
+   input.disabled = true;
+   decodeButton.disabled = true;
+-  const name = selected.length === 1 ? selected[0].name : `${selected.length} files`;
++  const name = selected.length === 1 ? selected[0].name : t('main.files', { count: selected.length });
+   const bytes = selected.reduce((sum, file) => sum + file.size, 0);
+-  fileLabel.textContent = `${name}, ${sizeText(bytes)}`;
++  fileLabel.textContent = t('main.fileLabel', { name, size: sizeText(bytes) });
+   fileLine.hidden = false;
+   showProgress();
+   try {
+     worker ??= startWorker();
+-    send({ type: 'open', files: selected });
++    send(language() === 'es' ? { type: 'open', files: selected, language: 'es' } : { type: 'open', files: selected });
+   } catch (error) {
+     emptyPage();
+     note(error.message);
+@@ -419,6 +464,20 @@ closeButton.addEventListener('click', () => {
+   emptyPage();
+ });
+ 
++window.addEventListener('hashchange', () => {
++  const next = chooseLanguage(location.hash, navigator.languages);
++  if (next === language()) return;
++  setLanguage(next);
++  labelPage();
++  if (openedFiles.length) {
++    const files = openedFiles;
++    endWorker();
++    openFiles(files);
++  } else if (submittedPaste !== undefined) {
++    decodePaste(submittedPaste);
++  }
++});
++
+ const carriesFiles = event => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+ document.addEventListener('dragover', event => {
+   if (!carriesFiles(event)) return;
+diff --git a/styles.css b/styles.css
+index a294e58..d4f6e10 100644
+--- a/styles.css
++++ b/styles.css
+@@ -90,6 +90,10 @@ h3 { font-size: 1rem; }
+   margin-bottom: 1.5rem;
+ }
+ .masthead p { margin-top: .45rem; color: var(--muted); }
++#language { display: flex; gap: .75rem; }
++#language a { color: var(--accent); }
++#language a[aria-current="true"] { font-weight: bold; text-decoration: none; }
++#about { margin-top: 1.5rem; color: var(--muted); font-size: .85rem; }
+ 
+ .input-panel, .card, .event, .empty, .stats {
+   background: var(--panel);
+diff --git a/test/page-i18n.test.js b/test/page-i18n.test.js
+new file mode 100644
+index 0000000..dfc145c
+--- /dev/null
++++ b/test/page-i18n.test.js
+@@ -0,0 +1,349 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { readFileSync } from 'node:fs';
++import en from '../src/i18n/en.js';
++import es from '../src/i18n/es.js';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++const rawPage = () => new DOMParser().parseFromString(html, 'text/html');
++const get = selector => document.querySelector(selector);
++const text = selector => get(selector)?.textContent;
++const footerKeys = ['page.aboutPrivacy', 'page.aboutDictionary', 'page.aboutAffiliation'];
++const leaves = node => [...node.querySelectorAll('*')];
++
++function checkCopy(doc, catalog, raw = false) {
++  const eligible = key => key?.startsWith('page.') || key === 'main.darkTheme';
++  const check = (node, attr, marker, value) => {
++    const key = node.dataset[marker];
++    expect(eligible(key), `${node.localName} ${attr}: ${value}`).toBe(true);
++    expect(value).toBe(catalog[key]);
++  };
++  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
++  while (walker.nextNode()) {
++    const node = walker.currentNode.parentElement;
++    if (!walker.currentNode.textContent.trim() || node.matches('h1, h2, #language a, script')) continue;
++    check(node, 'text', 'i18n', walker.currentNode.textContent);
++  }
++  for (const [attr, marker] of [['placeholder', 'i18nPlaceholder'], ['aria-label', 'i18nAriaLabel']]) {
++    for (const node of doc.querySelectorAll(`[${attr}]`)) check(node, attr, marker, node.getAttribute(attr));
++  }
++  expect(doc.title).toBe('FIX Lens');
++  expect(doc.querySelector('h1').textContent).toBe('FIX Lens');
++  expect([...doc.querySelectorAll('h2')].map(node => node.outerHTML)).toEqual([
++    `<h2>${catalog['page.timelineHeading']}</h2>`, `<h2>${catalog['page.decodeHeading']}</h2>`,
++  ]);
++  expect([...doc.querySelectorAll('#language a')].map(node => node.textContent)).toEqual(['English', 'Español']);
++  if (raw) expect(doc.querySelector('#theme-button').dataset.i18n).toBe('main.darkTheme');
++}
++
++const workers = [];
++let listeners = [];
++function cleanup() {
++  for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
++  listeners = [];
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++}
++afterEach(cleanup);
++
++async function boot(hash, languages = ['en-US']) {
++  cleanup();
++  workers.length = 0;
++  vi.resetModules();
++  document.documentElement.lang = 'en';
++  document.documentElement.className = '';
++  document.documentElement.innerHTML = rawPage().documentElement.innerHTML;
++  history.replaceState(null, '', `/${hash}`);
++  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(languages);
++  vi.stubGlobal('matchMedia', () => ({ matches: false }));
++  vi.stubGlobal('Worker', class extends EventTarget {
++    posts = [];
++    terminate = vi.fn();
++    constructor() {
++      super();
++      workers.push(this);
++    }
++    postMessage(data) { this.posts.push(data); }
++    emit(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
++  });
++  const spies = [window, document].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      if (['hashchange', 'dragover', 'dragleave', 'drop'].includes(type)) listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  await import('../src/main.js');
++  spies.forEach(spy => spy.mockRestore());
++}
++function changeHash(hash) {
++  const oldURL = location.href;
++  history.replaceState(null, '', `/${hash}`);
++  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
++}
++function expectLanguage(code) {
++  expect(document.documentElement.lang).toBe(code);
++  for (const other of ['en', 'es']) {
++    expect(get(`#language a[lang=${other}]`)?.getAttribute('aria-current')).toBe(other === code ? 'true' : null);
++  }
++}
++const press = selector => {
++  const button = get(selector);
++  expect(button, selector).not.toBeNull();
++  expect(button.disabled, selector).toBe(false);
++  button.click();
++};
++function paste(log) {
++  get('#paste').value = log;
++  press('#decode-button');
++}
++function input(selector, type, value) {
++  const control = get(selector);
++  control.value = value;
++  control.dispatchEvent(new Event(type, { bubbles: true }));
++}
++const frame = (...fields) => buildMessage([[8, 'FIX.4.4'], ...fields]);
++const heartbeat = marker => frame([35, '0'], [34, 1], [58, marker]);
++const freshView = { orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 };
++const files = () => [new File(['a'], 'first.log'), new File(['bb'], 'second.log')];
++function choose(selected) {
++  const chooser = get('#file-input');
++  Object.defineProperty(chooser, 'files', { configurable: true, value: selected });
++  chooser.dispatchEvent(new Event('change', { bubbles: true }));
++  delete chooser.files;
++  return workers.at(-1);
++}
++function ready(worker, selected) {
++  worker.emit({ type: 'ready', file: 'ready.log', bytes: 2048, messages: 1200,
++    files: selected.map(file => ({ name: file.name, bytes: file.size, messages: file.size })) });
++  const request = worker.posts.at(-1);
++  expect(request.type).toBe('view');
++  return request;
++}
++async function present(worker, { id, view }, log = heartbeat('FILE')) {
++  const { analyse } = await import('../src/analyse.js');
++  const { present } = await import('../src/present.js');
++  worker.emit({ type: 'presented', id, presented: present(analyse(log), view) });
++}
++function expectOpen(worker, selected, language) {
++  expect(worker.posts).toHaveLength(1);
++  const open = worker.posts[0];
++  expect(open).toEqual({ type: 'open', files: selected, ...(language === 'es' ? { language } : {}) });
++  expect(Object.hasOwn(open, 'language')).toBe(language === 'es');
++  selected.forEach((file, i) => expect(open.files[i]).toBe(file));
++}
++
++// Check the source markup independently of the runtime labeler.
++test('test_page_i18n_raw_markup_matches_english_catalog', () => {
++  const doc = rawPage();
++  const nav = doc.querySelector('#theme-button').nextElementSibling;
++  expect(nav?.outerHTML).toBe('<nav id="language" aria-label="Language" data-i18n-aria-label="page.language"><a href="#lang=en" lang="en" hreflang="en">English</a> <a href="#lang=es" lang="es" hreflang="es">Español</a></nav>');
++  const footer = doc.querySelector('main').nextElementSibling;
++  expect(footer?.matches('footer#about')).toBe(true);
++  expect([...footer.children].map(node => [node.localName, node.dataset.i18n, node.textContent]))
++    .toEqual(footerKeys.map(key => ['p', key, en[key]]));
++  checkCopy(doc, en, true);
++});
++
++test('test_page_i18n_spanish_hash_localizes_page_on_startup', async () => {
++  await boot('#lang=es');
++  expectLanguage('es');
++  checkCopy(document, es);
++  expect(text('#decode-button')).toBe('Decodificar');
++  expect(text('#decode h2')).toBe('Decodificación');
++  press('#theme-button');
++  expect(text('#theme-button')).toBe('Tema claro');
++  press('#theme-button');
++  expect(text('#theme-button')).toBe('Tema oscuro');
++  expect([localStorage.length, sessionStorage.length, document.cookie]).toEqual([0, 0, '']);
++});
++
++test('test_page_i18n_unset_hash_uses_first_browser_language', async () => {
++  await boot('', ['es-MX', 'en']);
++  expectLanguage('es');
++  expect(text('#open-button')).toBe(es['page.openFile']);
++  await boot('', ['en', 'es-MX']);
++  expectLanguage('en');
++  expect(text('#open-button')).toBe(en['page.openFile']);
++});
++
++test('test_page_i18n_explicit_english_overrides_spanish_without_changing_existing_copy', async () => {
++  await boot('#lang=en', ['es-MX']);
++  expectLanguage('en');
++  checkCopy(document, en);
++  expect([...get('#about').children].map(node => node.textContent)).toEqual(footerKeys.map(key => en[key]));
++});
++
++test('test_page_i18n_changing_language_replays_last_submitted_paste_from_first_page', async () => {
++  await boot('#lang=es');
++  const log = Array.from({ length: 402 }, (_, i) => frame([35, 'D'], [49, i ? 'A' : 'B'], [56, 'T'],
++    [34, i + 1], [11, `C${i + 1}`], [55, 'ABC'], [54, 1], [38, 1], [58, i ? 'original log' : 'first row'])).join('\n');
++  const firstCard = () => text('#decode .card .num');
++  const range = () => text('#summary > .pager .page-info');
++  const scenarios = [() => {
++    const sender = leaves(get('#summary')).find(node => node.matches('.filter') && node.firstElementChild.textContent === 'SenderCompID');
++    sender.querySelector('select').value = 'A';
++    sender.querySelector('select').dispatchEvent(new Event('change'));
++    get('#search').value = 'original log';
++    press('#find');
++    press('#summary > .pager .page-next');
++    expect(firstCard()).toBe('#202');
++  }, () => {
++    press('.order-list .order-pick');
++    expect(get('.order-story')).not.toBeNull();
++    input('#order-sort', 'change', 'last');
++    input('#order-find', 'input', 'C4');
++  }];
++  for (const alter of scenarios) {
++    changeHash('#lang=es');
++    paste(log);
++    expect(range()).toBe('Mensajes 1 a 200 de 402');
++    alter();
++    get('#paste').value = 'unsent draft';
++    changeHash('#lang=en');
++    expect(range()).toBe('Messages 1 to 200 of 402');
++    expect(firstCard()).toBe('#1');
++    expect(text('#decode .card')).toContain('first row');
++    expect(get('.order-story')).toBeNull();
++    expect(get('.clear-filters')).toBeNull();
++    expect(['#search', '#order-sort', '#order-find', '#paste'].map(selector => get(selector).value))
++      .toEqual(['', 'first', '', 'unsent draft']);
++  }
++}, 15000);
++
++test('test_page_i18n_changing_language_replays_nonsearchable_paste', async () => {
++  await boot('#lang=es');
++  paste('log with no FIX frames');
++  expect(text('#decode .empty')).toBe(es['fix.empty']);
++  expect(get('#search').disabled).toBe(true);
++  const draft = heartbeat('unsent message');
++  get('#paste').value = draft;
++  changeHash('#lang=en');
++  expect(text('#decode .empty')).toBe(en['fix.empty']);
++  expect(get('#paste').value).toBe(draft);
++  expect(get('#search').disabled).toBe(true);
++});
++
++test('test_page_i18n_changing_language_reopens_ready_files_in_new_worker', async () => {
++  await boot('#lang=es');
++  const selected = files();
++  const old = choose(selected);
++  expectOpen(old, selected, 'es');
++  await present(old, ready(old, selected));
++  get('#search').value = 'FILE';
++  press('#find');
++  const stale = old.posts.at(-1);
++  expect(stale.view.search).toBe('FILE');
++  changeHash('#lang=en');
++  expect(old.terminate).toHaveBeenCalledOnce();
++  expect(workers).toHaveLength(2);
++  const next = workers[1];
++  expectOpen(next, selected, 'en');
++  const request = ready(next, selected);
++  expect(request.view).toEqual(freshView);
++  expect(get('#search').value).toBe('');
++  await present(next, request, heartbeat('NEW WORKER'));
++  const card = get('#decode .card');
++  expect(card.textContent).toContain('NEW WORKER');
++  old.emit({ type: 'failed', text: 'retired worker failed' });
++  await present(old, stale, heartbeat('STALE WORKER'));
++  expect(get('#decode .card')).toBe(card);
++  expect(get('#file-note').hidden).toBe(true);
++});
++
++test('test_page_i18n_changing_language_restarts_files_during_reading', async () => {
++  await boot('#lang=en');
++  const selected = files();
++  const old = choose(selected);
++  expectOpen(old, selected, 'en');
++  old.emit({ type: 'progress', step: 'Reading', bytesRead: 1, bytesTotal: 3, messages: 1 });
++  expect(text('#progress-text')).toBe('Reading: 1 byte of 3 bytes, 1 message');
++  changeHash('#lang=es');
++  expect(old.terminate).toHaveBeenCalledOnce();
++  expect(workers).toHaveLength(2);
++  expectOpen(workers[1], selected, 'es');
++  ready(workers[1], selected);
++  press('#close-button');
++  const posts = workers[1].posts.length;
++  changeHash('#lang=en');
++  expectLanguage('en');
++  expect(workers).toHaveLength(2);
++  expect(workers[1].posts).toHaveLength(posts);
++  expect(get('#summary').children).toHaveLength(0);
++  expect(get('#decode').children).toHaveLength(1);
++});
++
++test('test_page_i18n_worker_events_show_localized_file_chrome', async () => {
++  const log = ['ALPHA', 'BETA'].map(sub => frame([35, 'A'], [49, 'A'], [50, sub], [56, 'B'], [34, 1])).join('\n');
++  for (const lang of ['en', 'es']) {
++    await boot(`#lang=${lang}`);
++    const spanish = lang === 'es';
++    const selected = files();
++    const worker = choose(selected);
++    expect(text('#file-label')).toBe(spanish ? '2 archivos, 3 bytes' : '2 files, 3 bytes');
++    const progress = step => worker.emit({ type: 'progress', step, bytesRead: 1, bytesTotal: 2048, messages: 1200 });
++    for (const [step, translation] of [['Reading', 'Leyendo'], ['Sessions', 'Sesiones'], ['Orders', 'Órdenes'],
++      ['Preparing the page', 'Preparando la página'], ['Reading first.log', 'Leyendo first.log'], ['Indexing', 'Indexing']]) {
++      progress(step);
++      expect(text('#progress-text')).toBe(spanish ? `${translation}: 1 byte de 2.0 KB, 1,200 mensajes` : `${step}: 1 byte of 2.0 KB, 1,200 messages`);
++      expect(get('#cancel-button').hidden).toBe(false);
++    }
++    const request = ready(worker, selected);
++    expect(text('#file-label')).toBe(spanish ? 'ready.log, 2.0 KB, 1,200 mensajes' : 'ready.log, 2.0 KB, 1,200 messages');
++    expect(text('#files li:first-child span')).toBe(spanish ? 'first.log, 1 byte, 1 mensaje, - a -' : 'first.log, 1 byte, 1 message, - to -');
++    expect(text('#files li:first-child button')).toBe(spanish ? 'Después' : 'Later');
++    expect(text('#files li:last-child button')).toBe(spanish ? 'Antes' : 'Earlier');
++    progress('Searching');
++    expect(text('#progress-text')).toBe(spanish ? 'Buscando: 1 byte de 2.0 KB, 1,200 mensajes' : 'Searching: 1 byte of 2.0 KB, 1,200 messages');
++    expect(get('#cancel-button').hidden).toBe(true);
++    await present(worker, request, log);
++    press('.pair-switch');
++    expect(worker.posts.at(-1).type).toBe('rules');
++    await present(worker, ready(worker, selected), log);
++    press('#files li:first-child button');
++    expect(worker.posts.at(-1)).toEqual({ type: 'order', order: [1, 0] });
++    expect(text('#file-note')).toBe((spanish ? es : en)['main.rulesCleared']);
++    worker.emit({ type: 'refused', reason: 'Reason passed through verbatim' });
++    expect(text('#file-note')).toBe('Reason passed through verbatim');
++  }
++});
++
++function expectNoDomChange(hashes) {
++  const observer = new MutationObserver(() => {});
++  observer.observe(document.documentElement, { subtree: true, attributes: true, characterData: true, childList: true });
++  const before = leaves(document);
++  try {
++    hashes.forEach(changeHash);
++    expect(observer.takeRecords()).toEqual([]);
++    const after = leaves(document);
++    expect(after).toHaveLength(before.length);
++    before.forEach((node, i) => expect(after[i]).toBe(node));
++  } finally {
++    observer.disconnect();
++  }
++}
++
++test('test_page_i18n_same_language_hash_leaves_paste_view_untouched', async () => {
++  await boot('', ['es-MX']);
++  paste(heartbeat('submitted log'));
++  expectLanguage('es');
++  expect(text('#decode .card')).toContain('submitted log');
++  get('#paste').value = 'edited draft';
++  expectNoDomChange(['#lang=es', '', '#lang=es&other=1']);
++  expect(get('#paste').value).toBe('edited draft');
++  expect(workers).toHaveLength(0);
++});
++
++test('test_page_i18n_same_language_hash_leaves_worker_untouched', async () => {
++  await boot('#lang=es', ['es']);
++  const selected = files();
++  const worker = choose(selected);
++  expectOpen(worker, selected, 'es');
++  await present(worker, ready(worker, selected));
++  const posts = [...worker.posts];
++  expectNoDomChange(['#lang=ES', '']);
++  expect(workers).toEqual([worker]);
++  expect(worker.terminate).not.toHaveBeenCalled();
++  expect(worker.posts).toEqual(posts);
++});
+-- 
+2.43.0
+

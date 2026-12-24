@@ -1,0 +1,7 @@
+{
+  "id": "D-20261206-5",
+  "action": "refresh_copies",
+  "key": "FXL-75",
+  "commit": "082afa2b562a00353340a01d57f27b639c736f23",
+  "reason": "FXL-75-block-t_754eb10f-1: the planner is right that test/filework.test.js has a second source-reading loop, at the end of test_view_search_gzip_file_matches_paste (added by FXL-72, after the ticket was written). The ticket and its hidden test acc-source-checks were amended at this commit: both loops move, the static test covers src/present.js too, and the hidden test (now 5 tests) checks that the gzip search test keeps its behaviour assertions. On FXL-74's landed tree 4 of the 5 fail; on a reference change all 5 pass. No FIX Lens card runs (FXL-75's planner is blocked)."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-25",
+  "action": "release",
+  "repo": "recon-desk",
+  "key": "RCD-4",
+  "reason": "The hold of D-20261201-21 was a pause for a harness deploy. Ubay Gonzalez deployed kit commit ccaf9fb on 2026-12-01 ('deployed'), and the mutation reruns of RCD-1 to RCD-3 are ordered before this decision (D-20261201-22 to 24). Let the queue go on."
+}

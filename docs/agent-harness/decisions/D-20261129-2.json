@@ -1,0 +1,6 @@
+{
+  "id": "D-20261129-2",
+  "action": "release",
+  "key": "FXL-28",
+  "reason": "FXL-28 landed with acc-values.test.js at 13 of 15. Both failures are one case: a char field whose value is one space (OptAttribute 206) gets bad_format, and the hidden test, like design section 18 (exactly one character), expects it to be fine. The cause is the ticket: FXL-28's text says a space anywhere in the value fails every form, and the code follows that sentence. No regression; gates passed; nothing in FXL-29 to FXL-32 or their hidden files uses a one-space char. The correction is ticket FXL-33 (written, to be loaded when FXL-32 has finished), after which acc-values.test.js must be 15 of 15. Let the queue go on"
+}

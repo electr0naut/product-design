@@ -1,0 +1,489 @@
+From 551037cdf574befe844d7f2b0f90d22840ca8019 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 20 Dec 2026 06:50:19 +0100
+Subject: [PATCH 1/2] FXL-93: Recover queued gzip output at member boundaries
+
+---
+ src/filework.js         | 147 +++++++++++++++++++++++++++-------------
+ test/fxl93-gzip.test.js |  98 +++++++++++++++++++++++++++
+ 2 files changed, 197 insertions(+), 48 deletions(-)
+ create mode 100644 test/fxl93-gzip.test.js
+
+diff --git a/src/filework.js b/src/filework.js
+index a24f4aa..50c6dec 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -37,6 +37,42 @@ class TooManyGzipMembers extends Error {
+   }
+ }
+ 
++function gzipStream(checkActive) {
++  const stream = new DecompressionStream('gzip');
++  const reader = stream.readable.getReader();
++  const writer = stream.writable.getWriter();
++  let pending;
++  // Read while a write is in flight, including when its output backpressures
++  // the writer. Keep a single outstanding read when a write has no output.
++  async function* drain(write, closing = false) {
++    const written = write.then(() => null, error => ({ error }));
++    for (;;) {
++      pending ??= reader.read().then(result => ({ result }), error => ({ error }));
++      const next = closing ? await pending : await Promise.race([pending, written]);
++      checkActive();
++      if (next === null) return;
++      if ('error' in next) throw next.error;
++      pending = null;
++      if (next.result.done) break;
++      if (next.result.value.length) yield next.result.value;
++    }
++    const failure = await written;
++    if (failure) throw failure.error;
++  }
++  return {
++    write: piece => drain(writer.write(piece)),
++    close: () => drain(writer.close(), true),
++    async stop() {
++      try { await reader.cancel(); }
++      catch { /* An errored stream is already stopped. */ }
++      finally {
++        reader.releaseLock();
++        writer.releaseLock();
++      }
++    },
++  };
++}
++
+ function gzipInput(file, prefix, checkActive, maxMembers) {
+   let storedRead = prefix.length;
+   let carry;
+@@ -76,55 +112,52 @@ function gzipInput(file, prefix, checkActive, maxMembers) {
+     }
+   }
+ 
++  function invalidGzip(error) {
++    return error instanceof TypeError || error?.code === 'Z_DATA_ERROR' || error?.code === 'Z_BUF_ERROR';
++  }
++  function checkDamage(error) {
++    if (!invalidGzip(error)) throw error;
++    throw new DamagedGzip(file);
++  }
++
++  async function* replay(start, end) {
++    checkActive();
++    const stream = gzipStream(checkActive);
++    try {
++      for (let offset = start; offset < end;) {
++        checkActive();
++        const next = Math.min(end, offset + GZIP_FEED_BYTES);
++        const piece = await readBytes(file, offset, next);
++        checkActive();
++        try { yield* stream.write(piece); }
++        catch (error) { checkDamage(error); }
++        offset = next;
++      }
++      checkActive();
++      try { yield* stream.close(); }
++      catch (error) { checkDamage(error); }
++    } finally {
++      await stream.stop();
++    }
++  }
++
+   async function* inflate() {
+-    let reader;
+-    let writer;
+-    let pending;
++    let stream;
++    let memberStart = 0;
+     let produced;
+     let fed;
+     let trailer;
+     let members = 0;
+     function startMember() {
+       if (++members > maxMembers) throw new TooManyGzipMembers(file, maxMembers);
+-      const stream = new DecompressionStream('gzip');
+-      reader = stream.readable.getReader();
+-      writer = stream.writable.getWriter();
+-      pending = null;
++      stream = gzipStream(checkActive);
+       produced = fed = trailer = 0;
+     }
+-    async function stopMember() {
+-      try { await reader.cancel(); }
+-      catch { /* An errored stream is already stopped. */ }
+-      finally {
+-        reader.releaseLock();
+-        writer.releaseLock();
+-        reader = null;
+-      }
+-    }
+-    // Read while a write is in flight, including when its output backpressures
+-    // the writer. Keep a single outstanding read when a write has no output.
+-    async function* drain(write, closing = false) {
+-      const written = write.then(() => null, error => ({ error }));
+-      for (;;) {
+-        pending ??= reader.read().then(result => ({ result }), error => ({ error }));
+-        const next = closing ? await pending : await Promise.race([pending, written]);
+-        checkActive();
+-        if (next === null) return;
+-        if ('error' in next) throw next.error;
+-        pending = null;
+-        if (next.result.done) break;
+-        produced = (produced + next.result.value.length) >>> 0;
+-        if (next.result.value.length) yield next.result.value;
++    async function* forward(chunks) {
++      for await (const chunk of chunks) {
++        produced += chunk.length;
++        yield chunk;
+       }
+-      const failure = await written;
+-      if (failure) throw failure.error;
+-    }
+-    function invalidGzip(error) {
+-      return error instanceof TypeError || error?.code === 'Z_DATA_ERROR' || error?.code === 'Z_BUF_ERROR';
+-    }
+-    function checkDamage(error) {
+-      if (!invalidGzip(error)) throw error;
+-      throw new DamagedGzip(file);
+     }
+     try {
+       startMember();
+@@ -132,27 +165,45 @@ function gzipInput(file, prefix, checkActive, maxMembers) {
+         checkActive();
+         const before = produced;
+         try {
+-          yield* drain(writer.write(piece));
++          yield* forward(stream.write(piece));
+         } catch (error) {
+           // Single-member engines reject the first write of the next member.
+-          // Accept that boundary only with a complete preceding ISIZE and no
+-          // output from the rejected write. False magic within data just passes.
+-          if (!invalidGzip(error) || fed < 8 || piece[0] !== 0x1f || piece[1] !== 0x8b ||
+-              trailer !== produced || before !== produced) checkDamage(error);
+-          await stopMember();
++          // False magic within a member normally passes without a write error.
++          if (!invalidGzip(error) || fed < 8 || piece[0] !== 0x1f || piece[1] !== 0x8b) checkDamage(error);
++          await stream.stop();
++          stream = null;
++          checkActive();
++          // storedRead can be ahead of the decoder. Only bytes fed before
++          // the rejected write belong in the range we need to validate.
++          const boundary = memberStart + fed;
++          if (trailer !== (produced >>> 0) || before !== produced) {
++            // A rejected write can drop queued output. Validate to a clean
++            // close before emitting it, without keeping expanded data in RAM.
++            let verified = 0;
++            for await (const chunk of replay(memberStart, boundary)) verified += chunk.length;
++            if (verified < produced) throw new DamagedGzip(file);
++            if (verified > produced) {
++              let skip = produced;
++              for await (const chunk of replay(memberStart, boundary)) {
++                if (skip < chunk.length) yield chunk.subarray(skip);
++                skip = Math.max(0, skip - chunk.length);
++              }
++            }
++          }
+           checkActive();
++          memberStart = boundary;
+           startMember();
+-          try { yield* drain(writer.write(piece)); }
++          try { yield* forward(stream.write(piece)); }
+           catch (retryError) { checkDamage(retryError); }
+         }
+         fed += piece.length;
+         for (const byte of piece.subarray(-4)) trailer = ((trailer >>> 8) | (byte << 24)) >>> 0;
+       }
+       checkActive();
+-      try { yield* drain(writer.close(), true); }
++      try { yield* stream.close(); }
+       catch (error) { checkDamage(error); }
+     } finally {
+-      if (reader) await stopMember();
++      if (stream) await stream.stop();
+     }
+   }
+ 
+diff --git a/test/fxl93-gzip.test.js b/test/fxl93-gzip.test.js
+new file mode 100644
+index 0000000..1f42502
+--- /dev/null
++++ b/test/fxl93-gzip.test.js
+@@ -0,0 +1,98 @@
++import { afterEach, expect, test, vi } from 'vitest';
++import { gunzipSync, gzipSync, inflateRawSync } from 'node:zlib';
++import { createFileWork } from '../src/filework.js';
++import { FILE_LIMITS } from '../src/pieces.js';
++import { buildMessage } from './helpers/fix.js';
++
++const heartbeat = buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1]]) + '\n';
++const member = count => gzipSync(heartbeat.repeat(count), { level: 6 });
++const compressedFile = (...parts) => new File(parts, 'queued.log.gz');
++
++afterEach(() => vi.unstubAllGlobals());
++
++// Model a strict single-member decoder for gzipSync's fixed ten-byte header.
++// A write releases a prefix and leaves the rest queued internally. A rejected
++// write drops that suffix; only a clean close validates and flushes it.
++function queuedGzip() {
++  vi.stubGlobal('DecompressionStream', class extends TransformStream {
++    constructor(format) {
++      expect(format).toBe('gzip');
++      let stored = Buffer.alloc(0);
++      let forwarded = 0;
++      super({
++        transform(piece, output) {
++          stored = Buffer.concat([stored, piece]);
++          if (stored.length <= 10) return;
++          let decoded;
++          try { decoded = inflateRawSync(stored.subarray(10), { info: true }); }
++          catch (error) {
++            if (error.code !== 'Z_BUF_ERROR') throw error;
++            return;
++          }
++          if (stored.length > 10 + decoded.engine.bytesWritten + 8) throw new TypeError('trailing bytes');
++          if (!forwarded && decoded.buffer.length) {
++            // Deliberately split inside a FIX message, not between messages.
++            forwarded = Math.min(65_537, decoded.buffer.length - 1);
++            output.enqueue(decoded.buffer.subarray(0, forwarded));
++          }
++        },
++        flush(output) {
++          // zlib verifies the CRC, ISIZE, and that the trailer is complete.
++          const bytes = gunzipSync(stored);
++          output.enqueue(bytes.subarray(forwarded));
++        },
++      });
++    }
++  });
++}
++
++function worker(options) {
++  const replies = [];
++  const { handle } = createFileWork(reply => replies.push(reply), options);
++  return { replies, async open(file) {
++    replies.length = 0;
++    await handle({ type: 'open', files: [file], language: 'en' });
++    return replies.at(-1);
++  } };
++}
++
++test('test_open_gzip_two_queued_3000_heartbeat_members_reads_6000', async () => {
++  queuedGzip();
++  expect(await worker().open(compressedFile(member(3000), member(3000))))
++    .toMatchObject({ type: 'ready', messages: 6000 });
++});
++
++test('test_open_gzip_queued_9000_heartbeat_member_then_one_reads_9001', async () => {
++  queuedGzip();
++  const file = compressedFile(member(9000), member(1));
++  // Compatibility: a recovery stream isn't a physical member, but the next
++  // member still counts against the same limit and uses the named refusal.
++  expect(await worker({ limits: { ...FILE_LIMITS, members: 2 } }).open(file))
++    .toMatchObject({ type: 'ready', messages: 9001 });
++  const reply = await worker({ limits: { ...FILE_LIMITS, members: 1 } }).open(file);
++  expect(reply).toMatchObject({ type: 'refused', reason: expect.stringMatching(/1 gzip member/) });
++  expect(reply).not.toHaveProperty('damaged');
++});
++
++async function checkDamage(breakMember) {
++  queuedGzip();
++  const work = worker();
++  const next = member(1);
++  expect(await work.open(compressedFile(breakMember(member(9000)), next)))
++    .toMatchObject({ type: 'refused', damaged: true });
++  expect(work.replies.some(reply => reply.type === 'ready')).toBe(false);
++  // The same boundary with an intact trailer must recover instead of refusing.
++  expect(await work.open(compressedFile(member(9000), next)))
++    .toMatchObject({ type: 'ready', messages: 9001 });
++}
++
++test('test_open_gzip_truncated_large_member_before_good_member_refuses_as_damaged', async () => {
++  await checkDamage(bytes => bytes.subarray(0, -3));
++});
++
++test('test_open_gzip_bad_crc_large_member_before_good_member_refuses_as_damaged', async () => {
++  await checkDamage(bytes => {
++    bytes[bytes.length - 8] ^= 1;
++    return bytes;
++  });
++});
+-- 
+2.43.0
+
+
+From 808f38c1a0a082f38ab497c3a8a8a3ede54f3b0c Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 20 Dec 2026 07:07:09 +0100
+Subject: [PATCH 2/2] FXL-93: Validate gzip boundaries even when lengths match
+
+---
+ src/filework.js         | 99 ++++++++++++++++++++++++++---------------
+ test/fxl93-gzip.test.js |  9 ++++
+ 2 files changed, 73 insertions(+), 35 deletions(-)
+
+diff --git a/src/filework.js b/src/filework.js
+index 50c6dec..e16fe68 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -120,19 +120,23 @@ function gzipInput(file, prefix, checkActive, maxMembers) {
+     throw new DamagedGzip(file);
+   }
+ 
++  async function* feedRange(stream, start, end) {
++    for (let offset = start; offset < end;) {
++      checkActive();
++      const next = Math.min(end, offset + GZIP_FEED_BYTES);
++      const piece = await readBytes(file, offset, next);
++      checkActive();
++      try { yield* stream.write(piece); }
++      catch (error) { checkDamage(error); }
++      offset = next;
++    }
++  }
++
+   async function* replay(start, end) {
+     checkActive();
+     const stream = gzipStream(checkActive);
+     try {
+-      for (let offset = start; offset < end;) {
+-        checkActive();
+-        const next = Math.min(end, offset + GZIP_FEED_BYTES);
+-        const piece = await readBytes(file, offset, next);
+-        checkActive();
+-        try { yield* stream.write(piece); }
+-        catch (error) { checkDamage(error); }
+-        offset = next;
+-      }
++      yield* feedRange(stream, start, end);
+       checkActive();
+       try { yield* stream.close(); }
+       catch (error) { checkDamage(error); }
+@@ -147,48 +151,72 @@ function gzipInput(file, prefix, checkActive, maxMembers) {
+     let produced;
+     let fed;
+     let trailer;
++    let skip;
+     let members = 0;
+     function startMember() {
+       if (++members > maxMembers) throw new TooManyGzipMembers(file, maxMembers);
+       stream = gzipStream(checkActive);
+-      produced = fed = trailer = 0;
++      produced = fed = trailer = skip = 0;
+     }
+     async function* forward(chunks) {
+       for await (const chunk of chunks) {
+-        produced += chunk.length;
+-        yield chunk;
++        const duplicate = Math.min(skip, chunk.length);
++        skip -= duplicate;
++        if (duplicate === chunk.length) continue;
++        produced += chunk.length - duplicate;
++        yield duplicate ? chunk.subarray(duplicate) : chunk;
+       }
+     }
++    async function stopMember() {
++      await stream.stop();
++      stream = null;
++      checkActive();
++    }
+     try {
+       startMember();
+       for await (const piece of storedPieces()) {
+         checkActive();
+-        const before = produced;
++        const candidate = fed >= 8 && piece[0] === 0x1f && piece[1] === 0x8b;
++        // storedRead can be ahead of the decoder; fed stops before this piece.
++        const boundary = memberStart + fed;
++        let failedClose = false;
++        if (candidate && trailer === (produced >>> 0)) {
++          // Matching ISIZE is a hint, not validation. Close this decoder
++          // before the next write can erase its output and validation state.
++          try { yield* forward(stream.close()); }
++          catch (error) {
++            if (!invalidGzip(error)) throw error;
++            failedClose = true;
++          }
++          await stopMember();
++          if (failedClose) {
++            // The magic may be inside the member. Restore the decoder and
++            // discard the output already delivered before continuing.
++            stream = gzipStream(checkActive);
++            skip = produced;
++            yield* forward(feedRange(stream, memberStart, boundary));
++          } else {
++            if (skip) throw new DamagedGzip(file);
++            memberStart = boundary;
++            startMember();
++          }
++        }
+         try {
+           yield* forward(stream.write(piece));
+         } catch (error) {
+           // Single-member engines reject the first write of the next member.
+-          // False magic within a member normally passes without a write error.
+-          if (!invalidGzip(error) || fed < 8 || piece[0] !== 0x1f || piece[1] !== 0x8b) checkDamage(error);
+-          await stream.stop();
+-          stream = null;
+-          checkActive();
+-          // storedRead can be ahead of the decoder. Only bytes fed before
+-          // the rejected write belong in the range we need to validate.
+-          const boundary = memberStart + fed;
+-          if (trailer !== (produced >>> 0) || before !== produced) {
+-            // A rejected write can drop queued output. Validate to a clean
+-            // close before emitting it, without keeping expanded data in RAM.
+-            let verified = 0;
+-            for await (const chunk of replay(memberStart, boundary)) verified += chunk.length;
+-            if (verified < produced) throw new DamagedGzip(file);
+-            if (verified > produced) {
+-              let skip = produced;
+-              for await (const chunk of replay(memberStart, boundary)) {
+-                if (skip < chunk.length) yield chunk.subarray(skip);
+-                skip = Math.max(0, skip - chunk.length);
+-              }
+-            }
++          // A failed close already disproved this boundary; if we started a
++          // new member, a failed first write is damage in that new member.
++          if (!invalidGzip(error) || !candidate || failedClose || !fed) checkDamage(error);
++          await stopMember();
++          // Validate to a clean close before emitting missing output, without
++          // keeping expanded bytes in RAM.
++          let verified = 0;
++          for await (const chunk of replay(memberStart, boundary)) verified += chunk.length;
++          if (verified < produced) throw new DamagedGzip(file);
++          if (verified > produced) {
++            skip = produced;
++            yield* forward(replay(memberStart, boundary));
+           }
+           checkActive();
+           memberStart = boundary;
+@@ -200,8 +228,9 @@ function gzipInput(file, prefix, checkActive, maxMembers) {
+         for (const byte of piece.subarray(-4)) trailer = ((trailer >>> 8) | (byte << 24)) >>> 0;
+       }
+       checkActive();
+-      try { yield* stream.close(); }
++      try { yield* forward(stream.close()); }
+       catch (error) { checkDamage(error); }
++      if (skip) throw new DamagedGzip(file);
+     } finally {
+       if (stream) await stream.stop();
+     }
+diff --git a/test/fxl93-gzip.test.js b/test/fxl93-gzip.test.js
+index 1f42502..643e2d5 100644
+--- a/test/fxl93-gzip.test.js
++++ b/test/fxl93-gzip.test.js
+@@ -96,3 +96,12 @@ test('test_open_gzip_bad_crc_large_member_before_good_member_refuses_as_damaged'
+     return bytes;
+   });
+ });
++
++test('test_open_gzip_bad_crc_with_matching_isize_before_good_member_refuses_as_damaged', async () => {
++  await checkDamage(bytes => {
++    bytes[bytes.length - 8] ^= 1;
++    // Match the emitted prefix length, not the actual expanded length.
++    bytes.writeUInt32LE(65_537, bytes.length - 4);
++    return bytes;
++  });
++});
+-- 
+2.43.0
+

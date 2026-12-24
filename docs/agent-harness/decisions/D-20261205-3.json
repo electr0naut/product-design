@@ -1,0 +1,18 @@
+{
+  "id": "D-20261205-3",
+  "action": "load_tickets",
+  "repo": "recon-desk",
+  "key": "RCD-11",
+  "tickets": [
+    "RCD-11",
+    "RCD-12",
+    "RCD-13",
+    "RCD-14",
+    "RCD-15",
+    "RCD-16",
+    "RCD-17",
+    "RCD-18"
+  ],
+  "commit": "84f3594ed95f58ae270419655ca4e1aa45f3e89a",
+  "reason": "Recon Desk phase 2, the eight tickets of technical design section 24 (Ubay Gonzalez approved the design in advance on 2026-12-05 (\"preapproved, I dont want it stopped\")), each blocked by the one before it, RCD-11 by RCD-10, which is finished; they flow one at a time in order. One migration per ticket, 0005 to 0012 (section 22). Copies refreshed from this commit by D-20261205-1. Nothing is held."
+}

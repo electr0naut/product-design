@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-36",
+  "action": "refresh_cards",
+  "repo": "recon-desk",
+  "key": "RCD-7",
+  "reason": "RCD-7's ticket named its migration 0003_breaks.sql. RCD-6A adds migration 3 (a migration is never edited after it has landed, design section 5, so the CHECK on executions.side is replaced by a new one), and the hidden suite wants the versions without a gap, so RCD-7's migration becomes 0004_breaks.sql. Nothing else in the ticket changes. No card of RCD-7 has run; the host copy is refreshed by D-20261201-34."
+}

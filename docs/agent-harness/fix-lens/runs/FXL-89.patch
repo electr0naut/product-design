@@ -1,0 +1,705 @@
+From a809590c264fb1948afdca96f5f431aa500fb6fa Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sat, 12 Dec 2026 01:23:04 +0100
+Subject: [PATCH] Summarize resend requests with more than twenty answer runs
+
+---
+ src/i18n/en.js                   |   2 +
+ src/i18n/es.js                   |   2 +
+ src/timeline.js                  | 120 ++++++++++++++++----
+ test/fxl87-catalog.test.js       |   6 +-
+ test/fxl89-catalog.test.js       |  22 ++++
+ test/fxl89-growth.test.js        |  88 +++++++++++++++
+ test/fxl89-page.test.js          |  70 ++++++++++++
+ test/fxl89-resend.test.js        | 187 +++++++++++++++++++++++++++++++
+ test/i18n-catalog-bytes.check.js |   4 +-
+ test/i18n.test.js                |   4 +-
+ test/shown-text-contract.test.js |   8 +-
+ test/shown-text.test.js          |   2 +-
+ 12 files changed, 481 insertions(+), 34 deletions(-)
+ create mode 100644 test/fxl89-catalog.test.js
+ create mode 100644 test/fxl89-growth.test.js
+ create mode 100644 test/fxl89-page.test.js
+ create mode 100644 test/fxl89-resend.test.js
+
+diff --git a/src/i18n/en.js b/src/i18n/en.js
+index 479b2b1..0f9dca1 100644
+--- a/src/i18n/en.js
++++ b/src/i18n/en.js
+@@ -129,6 +129,8 @@ export default Object.freeze({
+   'timeline.resent': 'resent {runs}',
+   'timeline.gapFilled': 'gap-filled {runs}',
+   'timeline.notAnswered': 'not answered {runs}',
++  'timeline.tooManyRuns': 'answered in {count} separate runs, too many to list; every number was answered',
++  'timeline.tooManyRunsGaps': 'answered in {count} separate runs, too many to list; some numbers were not answered',
+   'timeline.late': 'nothing from {sender} between {from} and {to}; the interval is {interval} s',
+   'timeline.restart': 'restart',
+   'timeline.backToOne': 'numbers back to 1',
+diff --git a/src/i18n/es.js b/src/i18n/es.js
+index 454910a..409f96f 100644
+--- a/src/i18n/es.js
++++ b/src/i18n/es.js
+@@ -129,6 +129,8 @@ export default Object.freeze({
+   'timeline.resent': 'reenviados {runs}',
+   'timeline.gapFilled': 'cubiertos con GapFill {runs}',
+   'timeline.notAnswered': 'sin respuesta {runs}',
++  'timeline.tooManyRuns': 'respondida en {count} tramos separados, demasiados para listarlos; todos los números tuvieron respuesta',
++  'timeline.tooManyRunsGaps': 'respondida en {count} tramos separados, demasiados para listarlos; algunos números no tuvieron respuesta',
+   'timeline.late': 'ningún mensaje de {sender} entre {from} y {to}; el intervalo es de {interval} s',
+   'timeline.restart': 'reinicio',
+   'timeline.backToOne': 'los números vuelven a 1',
+diff --git a/src/timeline.js b/src/timeline.js
+index d35c26d..70454a4 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -52,41 +52,89 @@ function describeReject(event, type, value, carried) {
+ }
+ 
+ const UNANSWERED = 0, GAP_FILLED = 1, RESENT = 2;
++const MAX_LISTED_RUNS = 20;
+ 
+-// Index the half-open spans between adjacent endpoints, not individual FIX numbers.
+-// Each update raises coverage to at least its level (resent outranks gap-filled).
+-// Track the lowest and highest level at each node so queries skip uniform spans,
+-// including ones where resends mask arbitrarily many earlier gap-fill boundaries.
++// Index the half-open spans between adjacent answer endpoints, not individual FIX numbers.
++// A lazy floor raises coverage without losing the higher-priority resent runs below it.
+ function resendCoverage(points) {
+-  const spans = points.length - 1;
++  const spans = Math.max(0, points.length - 1);
+   const floor = new Uint8Array(4 * spans);
+   const low = new Uint8Array(floor.length);
+   const high = new Uint8Array(floor.length);
++  const first = new Uint8Array(floor.length);
++  const last = new Uint8Array(floor.length);
++  const answered = new Uint32Array(floor.length);
++  const resent = new Uint32Array(floor.length);
++
++  function countAtFloor(node, level) {
++    if (level <= low[node]) return answered[node];
++    if (level === RESENT) return 1;
++    // Everything but the resent runs becomes gap-filled: one run between each
++    // pair of resent runs, and one at each edge that doesn't already end in resent.
++    return 2 * resent[node] + 1 - (first[node] === RESENT) - (last[node] === RESENT);
++  }
++
++  function applyFloor(node, level) {
++    if (level <= low[node]) return;
++    answered[node] = countAtFloor(node, level);
++    if (level === RESENT) resent[node] = 1;
++    low[node] = level;
++    high[node] = Math.max(high[node], level);
++    first[node] = Math.max(first[node], level);
++    last[node] = Math.max(last[node], level);
++  }
+ 
+   function raise(node, left, right, begin, end, level) {
+     if (end <= left || right <= begin || level <= low[node]) return;
+     if (begin <= left && right <= end) {
+       floor[node] = level;
+-      low[node] = level;
+-      high[node] = Math.max(high[node], level);
++      applyFloor(node, level);
++      return;
++    }
++    const mid = Math.floor((left + right) / 2), a = 2 * node, b = a + 1;
++    raise(a, left, mid, begin, end, level);
++    raise(b, mid, right, begin, end, level);
++    low[node] = Math.min(low[a], low[b]);
++    high[node] = Math.max(high[a], high[b]);
++    first[node] = first[a];
++    last[node] = last[b];
++    const seam = last[a] === first[b] ? last[a] : UNANSWERED;
++    answered[node] = answered[a] + answered[b] - (seam !== UNANSWERED);
++    resent[node] = resent[a] + resent[b] - (seam === RESENT);
++    applyFloor(node, floor[node]);
++  }
++
++  function count(node, left, right, begin, end, inherited, result) {
++    const from = points[left], stop = points[right];
++    if (end <= from || stop <= begin) return;
++    const level = Math.max(inherited, low[node]);
++    const uniform = level >= high[node];
++    if (uniform || (begin <= from && stop <= end)) {
++      const head = uniform ? level : Math.max(inherited, first[node]);
++      const runs = uniform ? Number(level !== UNANSWERED) : countAtFloor(node, inherited);
++      result.runs += runs - (head !== UNANSWERED && head === result.last);
++      result.last = uniform ? level : Math.max(inherited, last[node]);
++      result.allAnswered &&= level !== UNANSWERED;
+       return;
+     }
+     const mid = Math.floor((left + right) / 2), child = 2 * node;
+-    raise(child, left, mid, begin, end, level);
+-    raise(child + 1, mid, right, begin, end, level);
+-    low[node] = Math.max(floor[node], Math.min(low[child], low[child + 1]));
+-    high[node] = Math.max(floor[node], high[child], high[child + 1]);
++    const nextFloor = Math.max(inherited, floor[node]);
++    count(child, left, mid, begin, end, nextFloor, result);
++    count(child + 1, mid, right, begin, end, nextFloor, result);
++  }
++
++  function append(run, from, stop) {
++    const last = run[run.length - 1];
++    if (last && last[1] + 1n === from) last[1] = stop - 1n;
++    else run.push([from, stop - 1n]);
+   }
+ 
+   function collect(node, left, right, begin, end, inherited, runs) {
+-    if (end <= left || right <= begin) return;
++    const from = points[left], stop = points[right];
++    if (end <= from || stop <= begin) return;
+     const level = Math.max(inherited, low[node]);
+     if (level >= high[node]) {
+-      const from = points[Math.max(left, begin)], to = points[Math.min(right, end)] - 1n;
+-      const run = runs[level];
+-      const last = run[run.length - 1];
+-      if (last && last[1] + 1n === from) last[1] = to;
+-      else run.push([from, to]);
++      append(runs[level], from < begin ? begin : from, stop > end ? end : stop);
+       return;
+     }
+     const mid = Math.floor((left + right) / 2), child = 2 * node;
+@@ -97,9 +145,20 @@ function resendCoverage(points) {
+ 
+   return {
+     add(begin, end, level) { raise(1, 0, spans, begin, end, level); },
++    summary(begin, end) {
++      const result = { runs: 0, allAnswered: spans > 0 && points[0] <= begin && end <= points[spans], last: UNANSWERED };
++      if (spans) count(1, 0, spans, begin, end, UNANSWERED, result);
++      return result;
++    },
+     runs(begin, end) {
+       const runs = [[], [], []];
+-      collect(1, 0, spans, begin, end, UNANSWERED, runs);
++      const from = points[0], stop = points[spans];
++      if (!spans || end <= from || stop <= begin) append(runs[UNANSWERED], begin, end);
++      else {
++        if (begin < from) append(runs[UNANSWERED], begin, from);
++        collect(1, 0, spans, begin, end, UNANSWERED, runs);
++        if (stop < end) append(runs[UNANSWERED], stop, end);
++      }
+       return runs;
+     },
+   };
+@@ -129,10 +188,21 @@ function writeResend({ event, begin, end, to, latest }, [unanswered, gapFilled,
+   };
+ }
+ 
++function writeResendSummary({ event, begin, end, to, latest }, { runs, allAnswered }) {
++  const asked = t(latest ? 'timeline.askedLatest' : 'timeline.asked', { begin, end: to });
++  const answer = t(allAnswered ? 'timeline.tooManyRuns' : 'timeline.tooManyRunsGaps', { count: runs });
++  event.detail = `${asked}; ${answer}`;
++  event.resend = {
++    begin: Number(begin), end: Number(end), to: Number(to),
++    resent: null, gapFilled: null, unanswered: null, runs, allAnswered,
++  };
++}
++
+ function finishRequests({ resendLedger: ledger }) {
+   if (!ledger.length) return;
+   const endpoints = new Set();
+-  for (const { begin, stop } of ledger) {
++  for (const { event, begin, stop } of ledger) {
++    if (event) continue;
+     endpoints.add(begin);
+     endpoints.add(stop);
+   }
+@@ -142,9 +212,15 @@ function finishRequests({ resendLedger: ledger }) {
+   // At a request, only answers later in this responding stream's epoch are indexed.
+   for (let i = ledger.length - 1; i >= 0; i -= 1) {
+     const item = ledger[i];
+-    const begin = index.get(item.begin), end = index.get(item.stop);
+-    if (item.event) writeResend(item, coverage.runs(begin, end));
+-    else coverage.add(begin, end, item.level);
++    const { begin, stop } = item;
++    if (!item.event) coverage.add(index.get(begin), index.get(stop), item.level);
++    else {
++      const summary = coverage.summary(begin, stop);
++      // A clipped range needs only logarithmically many summaries. Visit individual
++      // runs only on the small path, where at most 20 answered and 21 unanswered runs fit.
++      if (summary.runs > MAX_LISTED_RUNS) writeResendSummary(item, summary);
++      else writeResend(item, coverage.runs(begin, stop));
++    }
+   }
+   ledger.length = 0;
+ }
+diff --git a/test/fxl87-catalog.test.js b/test/fxl87-catalog.test.js
+index c8f6435..9fa2825 100644
+--- a/test/fxl87-catalog.test.js
++++ b/test/fxl87-catalog.test.js
+@@ -7,14 +7,14 @@ test('test_catalogs_byte_warning_follows_candidate_warning', () => {
+   const key = 'limits.tooManyBytes';
+   for (const [catalog, warning, digest] of [
+     [en, 'Pasted text has {bytes} bytes; the limit is {limit} bytes. Split it into smaller parts.',
+-      'd2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6'],
++      '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
+     [es, 'El texto pegado tiene {bytes} bytes; el límite es de {limit} bytes. Divídalo en partes más pequeñas.',
+-      '15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7'],
++      'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
+   ]) {
+     const keys = Object.keys(catalog);
+     expect(catalog[key]).toBe(warning);
+     expect(keys[keys.indexOf('limits.tooLarge') + 1]).toBe(key);
+-    expect(keys).toHaveLength(265);
++    expect(keys).toHaveLength(267);
+     // Verify the updated ordered pin against the actual catalogue under instrumentation too.
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(digest);
+   }
+diff --git a/test/fxl89-catalog.test.js b/test/fxl89-catalog.test.js
+new file mode 100644
+index 0000000..c77c0a5
+--- /dev/null
++++ b/test/fxl89-catalog.test.js
+@@ -0,0 +1,22 @@
++import { createHash } from 'node:crypto';
++import { expect, test } from 'vitest';
++import en from '../src/i18n/en.js';
++import es from '../src/i18n/es.js';
++
++test('test_catalogs_resend_summary_entries_match_order_and_placeholders', () => {
++  const keys = Object.keys(en);
++  expect(keys.slice(keys.indexOf('timeline.notAnswered') + 1, keys.indexOf('timeline.notAnswered') + 3))
++    .toEqual(['timeline.tooManyRuns', 'timeline.tooManyRunsGaps']);
++  expect(en['timeline.tooManyRuns']).toBe('answered in {count} separate runs, too many to list; every number was answered');
++  expect(en['timeline.tooManyRunsGaps']).toBe('answered in {count} separate runs, too many to list; some numbers were not answered');
++  expect(es['timeline.tooManyRuns']).toBe('respondida en {count} tramos separados, demasiados para listarlos; todos los números tuvieron respuesta');
++  expect(es['timeline.tooManyRunsGaps']).toBe('respondida en {count} tramos separados, demasiados para listarlos; algunos números no tuvieron respuesta');
++  expect(Object.keys(es)).toEqual(keys);
++  const places = text => [...text.matchAll(/\{(\w+)\}/g)].map(([, word]) => word).sort();
++  for (const key of keys) expect(places(es[key]), key).toEqual(places(en[key]));
++  // The new pin values describe both ordered runtime catalogues; the standalone check pins the source bytes.
++  expect(keys).toHaveLength(267);
++  const digest = catalog => createHash('sha256').update(JSON.stringify(catalog)).digest('hex');
++  expect(digest(en)).toBe('8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05');
++  expect(digest(es)).toBe('e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c');
++});
+diff --git a/test/fxl89-growth.test.js b/test/fxl89-growth.test.js
+new file mode 100644
+index 0000000..c90dc12
+--- /dev/null
++++ b/test/fxl89-growth.test.js
+@@ -0,0 +1,88 @@
++// @vitest-environment node
++import { expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { buildMessage } from './helpers/fix.js';
++
++function retained(value, seen = new Set()) {
++  if (typeof value === 'string') return value.length;
++  if (value === null || typeof value !== 'object' || seen.has(value)) return 0;
++  seen.add(value);
++  let size = 0;
++  if (value instanceof Map) {
++    for (const [key, item] of value) size += 1 + retained(key, seen) + retained(item, seen);
++  } else if (value instanceof Set) {
++    for (const item of value) size += 1 + retained(item, seen);
++  } else if (Array.isArray(value)) {
++    for (const item of value) size += 1 + retained(item, seen);
++  } else {
++    for (const key of Reflect.ownKeys(value)) size += 1 + retained(value[key], seen);
++  }
++  return size;
++}
++
++const countedMethods = ['map', 'join', 'slice', 'concat', 'filter', 'forEach'];
++function measureArrays(run) {
++  const descriptors = new Map();
++  let work = 0;
++  function wrap(key, wrapper) {
++    const desc = Object.getOwnPropertyDescriptor(Array.prototype, key);
++    descriptors.set(key, desc);
++    Object.defineProperty(Array.prototype, key, { ...desc, value: wrapper(desc.value) });
++  }
++  try {
++    wrap('push', original => function (...args) {
++      work += args.length;
++      return Reflect.apply(original, this, args);
++    });
++    for (const key of countedMethods) {
++      wrap(key, original => function (...args) {
++        work += this.length + 1;
++        return Reflect.apply(original, this, args);
++      });
++    }
++    wrap(Symbol.iterator, original => function () {
++      const iterator = original.call(this);
++      const next = iterator.next;
++      Object.defineProperty(iterator, 'next', { value() {
++        const step = next.call(this);
++        if (!step.done) work += 1;
++        return step;
++      } });
++      return iterator;
++    });
++    const result = run();
++    return { result, work };
++  } finally {
++    for (const [key, desc] of descriptors) Object.defineProperty(Array.prototype, key, desc);
++  }
++}
++
++const frame = (type, from, to, ...tags) => buildMessage([[8, 'FIX.4.4'], [35, type], [49, from], [56, to], ...tags]);
++function log(n) {
++  const requests = Array.from({ length: n / 2 }, (_, i) => frame('2', 'CLI', 'EX', [34, i + 1], [7, 1], [16, n + 10]));
++  const answers = Array.from({ length: n / 2 }, (_, i) => frame('0', 'EX', 'CLI', [34, 2 * i + 2], [43, 'Y']));
++  return [...requests, ...answers].join('\n');
++}
++
++test('test_analyse_many_separate_resend_runs_have_bounded_growth', () => {
++  const [small, large] = [1000, 2000].map(n => {
++    const text = log(n);
++    const { result, work } = measureArrays(() => analyse(text));
++    return { result, work, kept: retained(result), n };
++  });
++  expect.soft(large.kept / small.kept, 'retained-data ratio').toBeLessThanOrEqual(2.5);
++  expect.soft(large.work / small.work, 'array-work ratio').toBeLessThanOrEqual(2.5);
++  for (const { result, n } of [small, large]) {
++    expect(result.reader.id).toBe('fix');
++    expect(result.ok).toBe(true);
++    expect(result.messages).toHaveLength(n);
++    expect(result.errors).toEqual([]);
++    const requests = result.timeline.filter(e => e.name === 'ResendRequest');
++    expect(requests).toHaveLength(n / 2);
++    const detail = `asked 1 to ${n + 10}; answered in ${n / 2} separate runs, too many to list; some numbers were not answered`;
++    for (const event of requests) {
++      expect(event.detail).toBe(detail);
++      expect(event.resend).toMatchObject({ runs: n / 2, allAnswered: false });
++    }
++  }
++});
+diff --git a/test/fxl89-page.test.js b/test/fxl89-page.test.js
+new file mode 100644
+index 0000000..41933c3
+--- /dev/null
++++ b/test/fxl89-page.test.js
+@@ -0,0 +1,70 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { File } from 'node:buffer';
++import { readFileSync } from 'node:fs';
++import { analyse } from '../src/analyse.js';
++import { createFileWork } from '../src/filework.js';
++import { present } from '../src/present.js';
++import { buildMessage } from './helpers/fix.js';
++
++const get = selector => document.querySelector(selector);
++const detail = 'asked 1 to 50; answered in 21 separate runs, too many to list; some numbers were not answered';
++const frame = (type, from, to, ...tags) => buildMessage([[8, 'FIX.4.4'], [35, type], [49, from], [56, to], ...tags]);
++const log = [frame('2', 'CLI', 'EX', [34, 1], [7, 1], [16, 50]),
++  ...Array.from({ length: 21 }, (_, i) => frame('0', 'EX', 'CLI', [34, 2 * i + 2], [43, 'Y']))].join('\n');
++
++function checkRow() {
++  const rows = [...document.querySelectorAll('#timeline li.event')]
++    .filter(row => row.querySelector('span.badge')?.textContent === 'ResendRequest');
++  expect(rows).toHaveLength(1);
++  const [row] = rows;
++  expect(row.className).toBe('event session');
++  expect(row.querySelector('span.detail')?.textContent).toBe(detail);
++  expect(row.querySelector('span.answer')).toBeNull();
++  return row.outerHTML;
++}
++
++afterEach(() => vi.unstubAllGlobals());
++
++test('test_page_counted_resend_request_renders_the_same_for_file_and_paste', async () => {
++  const result = analyse(log);
++  expect(result.reader.id).toBe('fix');
++  expect(result.sessions).toHaveLength(1);
++  expect(result.sessions[0].resends).toBe(1);
++  const rows = present(result).timeline.rows.filter(row => row.badge === 'ResendRequest');
++  expect(rows).toHaveLength(1);
++  expect(rows[0]).toMatchObject({ detail, answer: null, unanswered: false, warn: false, gap: false, reject: false });
++
++  const workers = [];
++  vi.stubGlobal('Worker', class extends EventTarget {
++    constructor() {
++      super();
++      this.pending = [];
++      this.replies = [];
++      this.work = createFileWork(data => {
++        this.replies.push(data.type);
++        this.dispatchEvent(new MessageEvent('message', { data }));
++      });
++      workers.push(this);
++    }
++    postMessage(data) { this.pending.push(this.work.handle(data)); }
++    terminate() {}
++    async flush() { while (this.pending.length) await this.pending.shift(); }
++  });
++  const html = readFileSync('index.html', 'utf8');
++  document.documentElement.innerHTML = html.split('<html lang="en">')[1].split('</html>')[0];
++  history.replaceState(null, '', '#lang=en');
++  await import('../src/main.js');
++  get('.results').scrollIntoView = vi.fn();
++  get('#paste').value = log;
++  get('#decode-button').click();
++  const pasted = checkRow();
++  const chooser = get('#file-input');
++  Object.defineProperty(chooser, 'files', { configurable: true, value: [new File([log], 'resends.log')] });
++  chooser.dispatchEvent(new Event('change', { bubbles: true }));
++  delete chooser.files;
++  const worker = workers.at(-1);
++  await worker.flush();
++  expect(worker.replies).toContain('ready');
++  expect(checkRow()).toBe(pasted);
++});
+diff --git a/test/fxl89-resend.test.js b/test/fxl89-resend.test.js
+new file mode 100644
+index 0000000..af04890
+--- /dev/null
++++ b/test/fxl89-resend.test.js
+@@ -0,0 +1,187 @@
++import { afterEach, expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { setLanguage } from '../src/i18n/index.js';
++import { buildMessage } from './helpers/fix.js';
++
++const request = (begin, end, reverse = false) => ({ begin, end, reverse });
++const resent = (seq, reverse = false) => ({ seq, reverse, level: 2 });
++const gap = (seq, stop = seq + 1, reverse = false) => ({ seq, stop, reverse, level: 1 });
++const latest = seq => ({ seq });
++const sequence = (n, start = 1, step = 1) => Array.from({ length: n }, (_, i) => start + i * step);
++const evens = n => sequence(n, 2, 2).map(seq => resent(seq));
++const singletons = numbers => numbers.map(n => [n, n]);
++const alternating = (start = 1) => sequence(22, start).map((seq, i) => i % 2 ? gap(seq) : resent(seq));
++const splitGap = [gap(1, 44), ...sequence(11, 1, 4).map(seq => resent(seq))];
++const suffix = (runs, all) => `answered in ${runs} separate runs, too many to list; ${all ? 'every number was answered' : 'some numbers were not answered'}`;
++
++function read(...frames) {
++  const log = frames.map(({ begin, end, seq, stop, level, reverse }, i) => {
++    const asking = begin !== undefined;
++    const fromClient = asking !== Boolean(reverse);
++    return buildMessage([[8, 'FIX.4.4'], [35, asking ? '2' : level === 1 ? '4' : '0'],
++      [49, fromClient ? 'CLI' : 'EX'], [56, fromClient ? 'EX' : 'CLI'],
++      [34, asking ? 200 + i : seq], [58, i], ...(asking ? [[7, begin], [16, end]]
++        : level === 1 ? [[123, 'Y'], [36, stop]] : level === 2 ? [[43, 'Y']] : [])]);
++  }).join('\n');
++  const result = analyse(log);
++  expect(result.reader.id).toBe('fix');
++  expect(result.messages).toHaveLength(frames.length);
++  const requests = result.timeline.filter(e => e.name === 'ResendRequest');
++  expect(requests).toHaveLength(frames.filter(frame => frame.begin !== undefined).length);
++  return requests;
++}
++
++function summary(event, runs, allAnswered, begin, end, to = end) {
++  const expected = { begin, end, to, resent: null, gapFilled: null, unanswered: null, runs, allAnswered };
++  expect(event.resend).toEqual(expected);
++  expect(Object.keys(event.resend)).toEqual(Object.keys(expected));
++}
++
++afterEach(() => setLanguage('en'));
++
++test('test_analyse_twenty_or_twenty_one_resend_runs_switches_from_list_to_count', () => {
++  const [listed] = read(request(1, 50), ...evens(20));
++  const expected = { begin: 1, end: 50, to: 50, resent: singletons(sequence(20, 2, 2)),
++    gapFilled: [], unanswered: [...singletons(sequence(20, 1, 2)), [41, 50]] };
++  expect(listed.resend).toEqual(expected);
++  expect(Object.keys(listed.resend)).toEqual(Object.keys(expected));
++  expect(listed.detail).toBe('asked 1 to 50; resent 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40; not answered 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41-50');
++  const [counted] = read(request(1, 50), ...evens(21));
++  expect(counted.detail).toBe('asked 1 to 50; answered in 21 separate runs, too many to list; some numbers were not answered');
++  summary(counted, 21, false, 1, 50);
++});
++
++test('test_analyse_partial_resend_summary_localizes_and_preserves_latest', () => {
++  setLanguage('es');
++  expect(read(request(1, 50), ...evens(21))[0].detail).toBe(
++    'pidió de 1 a 50; respondida en 21 tramos separados, demasiados para listarlos; algunos números no tuvieron respuesta');
++  setLanguage('en');
++  const [event] = read(latest(60), request(1, 0), ...evens(21));
++  expect(event.detail).toBe('asked 1 to the latest (60); answered in 21 separate runs, too many to list; some numbers were not answered');
++  summary(event, 21, false, 1, 0, 60);
++});
++
++test('test_analyse_mixed_resend_runs_count_clipped_and_merged_coverage', () => {
++  const gapNumbers = sequence(10, 31, 2);
++  const gaps = gapNumbers.map(seq => gap(seq));
++  const [listed] = read(request(1, 50), ...evens(10), ...gaps);
++  expect(listed.resend.resent).toEqual(singletons(sequence(10, 2, 2)));
++  expect(listed.resend.gapFilled).toEqual(singletons(gapNumbers));
++  summary(read(request(1, 50), ...evens(11), ...gaps)[0], 21, false, 1, 50);
++  summary(read(request(1, 22), ...alternating())[0], 22, true, 1, 22);
++  summary(read(request(1, 43), ...splitGap)[0], 22, true, 1, 43);
++  expect(read(request(1, 40), ...sequence(40).map(seq => resent(seq)))[0].resend.resent).toEqual([[1, 40]]);
++  expect(read(request(1, 40), ...evens(30))[0].resend.resent).toEqual(singletons(sequence(20, 2, 2)));
++  summary(read(request(1, 45), ...evens(20), gap(42, 50))[0], 21, false, 1, 45);
++});
++
++test('test_analyse_complete_resend_summary_localizes_and_preserves_latest', () => {
++  const [event] = read(request(1, 22), ...alternating());
++  expect(event.detail).toBe('asked 1 to 22; answered in 22 separate runs, too many to list; every number was answered');
++  summary(event, 22, true, 1, 22);
++  setLanguage('es');
++  expect(read(request(1, 22), ...alternating())[0].detail).toBe(
++    'pidió de 1 a 22; respondida en 22 tramos separados, demasiados para listarlos; todos los números tuvieron respuesta');
++  setLanguage('en');
++  const [open] = read(latest(22), request(1, 0), ...alternating());
++  expect(open.detail).toBe('asked 1 to the latest (22); answered in 22 separate runs, too many to list; every number was answered');
++  summary(open, 22, true, 1, 0, 22);
++});
++
++test('test_analyse_resend_summary_with_one_missing_number_reports_partial', () => {
++  for (const [end, missing, runs] of [[23, null, 22], [22, 1, 21], [22, 12, 21]]) {
++    const [event] = read(request(1, end), ...alternating().filter(a => a.seq !== missing));
++    summary(event, runs, false, 1, end);
++    expect(event.detail.endsWith(suffix(runs, false))).toBe(true);
++  }
++});
++
++test('test_analyse_resend_summary_clips_completeness_to_each_request', () => {
++  summary(read(request(2, 23), ...alternating(2))[0], 22, true, 2, 23);
++  const [wide, exact] = read(request(1, 30), request(2, 23), ...alternating(2));
++  summary(wide, 22, false, 1, 30);
++  summary(exact, 22, true, 2, 23);
++  const [inside, outside] = read(request(1, 43), request(1, 44), ...splitGap);
++  summary(inside, 22, true, 1, 43);
++  summary(outside, 22, false, 1, 44);
++});
++
++test('test_analyse_same_range_requests_count_only_later_answers', () => {
++  const [first, ...others] = alternating();
++  const [before, after] = read(request(1, 22), first, request(1, 22), ...others);
++  summary(before, 22, true, 1, 22);
++  summary(after, 21, false, 1, 22);
++});
++
++test('test_analyse_same_range_requests_keep_distinct_resend_results', () => {
++  const answers = evens(21);
++  const [before, after] = read(request(1, 50), ...answers.slice(0, 16), request(1, 50), ...answers.slice(16));
++  summary(before, 21, false, 1, 50);
++  expect(after.detail).toBe('asked 1 to 50; resent 34, 36, 38, 40, 42; not answered 1-33, 35, 37, 39, 41, 43-50');
++  const [a, b] = read(request(1, 50), request(1, 50), ...answers);
++  summary(a, 21, false, 1, 50);
++  expect(a.resend).toEqual(b.resend);
++  expect(a.resend).not.toBe(b.resend);
++});
++
++function oracle(ask, later) {
++  const lists = [[], [], []];
++  for (let seq = ask.begin; seq <= ask.end; seq += 1) {
++    const matching = later.filter(a => a.level && a.reverse === ask.reverse && a.seq <= seq && seq < (a.stop ?? a.seq + 1));
++    const level = Math.max(0, ...matching.map(a => a.level));
++    const last = lists[level].at(-1);
++    if (last?.[1] === seq - 1) last[1] = seq;
++    else lists[level].push([seq, seq]);
++  }
++  return lists;
++}
++
++test('test_analyse_random_resend_logs_agree_with_number_by_number_matching', () => {
++  const kinds = new Set();
++  for (let seed = 1; seed <= 20; seed += 1) {
++    let state = seed;
++    const int = n => {
++      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
++      return Math.floor(state / 0x100000000 * n);
++    };
++    const start = 3 + int(12), stop = start + 35 + int(15);
++    const frames = [request(start, stop), request(start - 1, stop), request(start, stop + 1), request(start - 2, stop + 2)];
++    const coverage = [gap(start, stop + 1)];
++    for (let n = start + 1; n < stop; n += 3) {
++      const point = n + int(2);
++      if (point >= stop) break;
++      coverage.push(resent(point), gap(n - 1, Math.min(n + 3, stop + 1)));
++      if (int(3) === 0) coverage.push(resent(point));
++    }
++    while (coverage.length) {
++      frames.push(...coverage.splice(int(coverage.length), 1));
++      if (int(4) === 0) {
++        const begin = start - 3 + int(30);
++        frames.push(request(begin, begin + int(23)), resent(start + int(30), true));
++      }
++    }
++    frames.push(request(start, stop, true), gap(start - 1, start + 8, true), resent(start, true));
++    const events = read(...frames);
++    let i = 0;
++    for (const [index, ask] of frames.entries()) {
++      if (ask.begin === undefined) continue;
++      const event = events[i++];
++      const [unanswered, gapFilled, resentRuns] = oracle(ask, frames.slice(index + 1));
++      const runs = gapFilled.length + resentRuns.length, all = unanswered.length === 0;
++      if (runs <= 20) {
++        kinds.add('listed');
++        expect(event.resend).toEqual({ begin: ask.begin, end: ask.end, to: ask.end, resent: resentRuns, gapFilled, unanswered });
++      } else {
++        kinds.add(all ? 'complete' : 'partial');
++        if (unanswered.length === 1) {
++          const [[lo, hi]] = unanswered;
++          if (lo === hi && lo === ask.begin) kinds.add('first only');
++          if (lo === hi && hi === ask.end) kinds.add('last only');
++        }
++        summary(event, runs, all, ask.begin, ask.end);
++        expect(event.detail.endsWith(suffix(runs, all))).toBe(true);
++      }
++    }
++  }
++  expect(kinds).toEqual(new Set(['listed', 'complete', 'partial', 'first only', 'last only']));
++});
+diff --git a/test/i18n-catalog-bytes.check.js b/test/i18n-catalog-bytes.check.js
+index 5d454cc..200f2d3 100644
+--- a/test/i18n-catalog-bytes.check.js
++++ b/test/i18n-catalog-bytes.check.js
+@@ -6,8 +6,8 @@ import { test } from 'node:test';
+ 
+ test('test_catalogs_source_matches_ticket_bytes', () => {
+   for (const [file, digest] of [
+-    ['en.js', 'f11a52e0cdbf8d0870893d660c00380463aaae10c4c7b37d5c59c50181d8767a'],
+-    ['es.js', '26d20b9abc1350cf1349b7236a535fd52ecd2622e8e36497ac3f2000262e467c'],
++    ['en.js', 'e90c4e5afe96211f0222f13168b3c06aabf93ba0ff971846797c9cfb7bdfbd42'],
++    ['es.js', '71a4695cd8af0f8e67766ba24c9d30515b81dfed70e165e674db863b9324ba98'],
+   ]) {
+     const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
+     assert.equal(createHash('sha256').update(source).digest('hex'), digest, file);
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+index 3a4bf24..e3ba58a 100644
+--- a/test/i18n.test.js
++++ b/test/i18n.test.js
+@@ -95,8 +95,8 @@ test('test_catalogs_export_frozen_matching_entries', async () => {
+ test('test_catalogs_export_the_exact_ordered_translations', async () => {
+   // Hash the ordered exports here; the separate Node check verifies the pristine source bytes.
+   for (const [file, digest] of [
+-    ['en', 'd2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6'],
+-    ['es', '15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7'],
++    ['en', '8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05'],
++    ['es', 'e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c'],
+   ]) {
+     const { default: catalog } = await load(file);
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex'), file).toBe(digest);
+diff --git a/test/shown-text-contract.test.js b/test/shown-text-contract.test.js
+index 7a1cbba..8429379 100644
+--- a/test/shown-text-contract.test.js
++++ b/test/shown-text-contract.test.js
+@@ -24,12 +24,12 @@ test('test_styles_display_text_uses_exact_isolation_selectors', () => {
+ test('test_catalog_regressions_ticket_hash_updates_are_exact', () => {
+   const files = [
+     ['i18n-catalog-bytes.check.js', '5d51889583b8db7d64dc5570a21ce28504f61ba27c64ad25a9d325a7444647eb', [
+-      ['f11a52e0cdbf8d0870893d660c00380463aaae10c4c7b37d5c59c50181d8767a', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
+-      ['26d20b9abc1350cf1349b7236a535fd52ecd2622e8e36497ac3f2000262e467c', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++      ['e90c4e5afe96211f0222f13168b3c06aabf93ba0ff971846797c9cfb7bdfbd42', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
++      ['71a4695cd8af0f8e67766ba24c9d30515b81dfed70e165e674db863b9324ba98', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
+     ]],
+     ['i18n.test.js', 'c7c9d989447cdf0a187ba83907eb125f8fa99f6c6e5ea5b28e2577c26c6719ee', [
+-      ['d2603768a50baf7214a5d4810fb5e249f2396592f08f14773dc01b1c759b51d6', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
+-      ['15885db39450819773b9325d2a3ce553cd35e6203067692fba85a525063250d7', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
++      ['8e22b678ac7e923f503a2290400a96d9728bcae9b89d07436248d1b399483b05', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
++      ['e8bb1c49a5d9c0f4d7b3b65b6707587d47a0fce1c6ff5984c96e90fe7760412c', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
+     ]],
+   ];
+   for (const [file, digest, replacements] of files) {
+diff --git a/test/shown-text.test.js b/test/shown-text.test.js
+index 6d3282c..f83a4bb 100644
+--- a/test/shown-text.test.js
++++ b/test/shown-text.test.js
+@@ -98,7 +98,7 @@ test('test_catalogs_ticket_entries_match_order_and_translation', () => {
+   for (const [lang, catalog, groups] of [['en', en, enGroups], ['es', es, esGroups]]) {
+     setLanguage(lang);
+     const entries = Object.entries(catalog);
+-    expect(entries).toHaveLength(265);
++    expect(entries).toHaveLength(267);
+     for (const [anchor, group] of Object.entries(groups)) {
+       const offset = entries.findIndex(([key]) => key === anchor);
+       expect(offset).toBeGreaterThanOrEqual(0);
+-- 
+2.43.0
+

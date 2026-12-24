@@ -1,0 +1,730 @@
+From 682d50436682dbed11385ebef2c164ecd3763a6d Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Tue, 8 Dec 2026 11:47:20 +0100
+Subject: [PATCH] FXL-81 Make log text fit to display
+
+---
+ src/filework.js                  |   8 +-
+ src/i18n/en.js                   |  12 ++
+ src/i18n/es.js                   |  12 ++
+ src/i18n/index.js                |  11 ++
+ src/main.js                      |  14 +-
+ src/render.js                    |   6 +-
+ styles.css                       |  12 ++
+ test/i18n-catalog-bytes.check.js |   4 +-
+ test/i18n.test.js                |   4 +-
+ test/shown-text-contract.test.js |  49 +++++++
+ test/shown-text-filework.test.js |  18 +++
+ test/shown-text-page.test.js     | 215 +++++++++++++++++++++++++++++++
+ test/shown-text.test.js          | 115 +++++++++++++++++
+ 13 files changed, 463 insertions(+), 17 deletions(-)
+ create mode 100644 test/shown-text-contract.test.js
+ create mode 100644 test/shown-text-filework.test.js
+ create mode 100644 test/shown-text-page.test.js
+ create mode 100644 test/shown-text.test.js
+
+diff --git a/src/filework.js b/src/filework.js
+index d9fcbd8..8e779a5 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -2,7 +2,7 @@ import { createPieceReader, PIECE_BYTES } from './pieces.js';
+ import { coreRecord, valueOf } from './core.js';
+ import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
+ import { fileMatcher, fileSearch, prepareView } from './present.js';
+-import { setLanguage, t, tn } from './i18n/index.js';
++import { setLanguage, shownText, t, tn } from './i18n/index.js';
+ 
+ const SNIFF_BYTES = 65_536;
+ // Limit the amount a single transform write can inflate before backpressure applies.
+@@ -16,14 +16,14 @@ async function readBytes(file, start, end) {
+ 
+ function binaryReason(prefix, name) {
+   if (prefix.length >= 4 && captureMagics.includes(new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(0))) {
+-    return t('filework.capture', { name });
++    return t('filework.capture', { name: shownText(name) });
+   }
+-  return prefix.includes(0) ? t('filework.notText', { name }) : null;
++  return prefix.includes(0) ? t('filework.notText', { name: shownText(name) }) : null;
+ }
+ 
+ class DamagedGzip extends Error {
+   constructor(file) {
+-    super(t('filework.damaged', { name: file.name }));
++    super(t('filework.damaged', { name: shownText(file.name) }));
+     this.file = file;
+   }
+ }
+diff --git a/src/i18n/en.js b/src/i18n/en.js
+index 03cf303..2924e72 100644
+--- a/src/i18n/en.js
++++ b/src/i18n/en.js
+@@ -45,6 +45,8 @@ export default Object.freeze({
+   'main.fileLabel': '{name}, {size}',
+   'main.readyLabel': '{name}, {size}, {messages}',
+   'main.rulesCleared': 'Session rules were cleared because the order of the files changed',
++  'main.unexpected': 'FIX Lens could not read the log because of an unexpected error.',
++  'main.repeatsLeftOut': 'Left out because the same file was chosen more than once: {names}',
+ 
+   'filework.capture': '{name} is a network capture. FIX Lens cannot read it yet.',
+   'filework.notText': '{name} is not a text file.',
+@@ -57,8 +59,10 @@ export default Object.freeze({
+   'filework.unknownType': 'Unknown message type: {type}',
+   'filework.notReady': 'No file is ready.',
+   'filework.badOrder': 'Order must list every file index once.',
++  'filework.unexpected': 'FIX Lens could not read the log because of an unexpected error.',
+ 
+   'pieces.tooLarge': 'Log has {bytes} bytes and {messages} message candidates; split the log into smaller chunks.',
++  'pieces.lineTooLong': 'A line of the log is longer than {limit} bytes; FIX Lens does not read lines that long.',
+ 
+   'limits.tooLarge': 'Log has {bytes} bytes and {messages} message candidates; split the log into smaller chunks.',
+ 
+@@ -194,6 +198,7 @@ export default Object.freeze({
+   'present.listAnd': '{items} and {last}',
+   'present.also.one': 'The same execution is in message {list}.',
+   'present.also.other': 'The same execution is in messages {list}.',
++  'present.alsoMany': 'The same execution is in {count} other messages. The first {shown} are {list}.',
+   'present.answers': 'answers #{number}',
+   'present.notAnswered': 'not answered',
+   'present.answeredBy': 'answered by #{number}',
+@@ -202,6 +207,13 @@ export default Object.freeze({
+   'present.file': 'File',
+   'present.place': '{file}, line {line}',
+   'present.noMatch': 'No {nouns} match the current filters.',
++  'present.moreFields.one': '{count} more field is not shown.',
++  'present.moreFields.other': '{count} more fields are not shown.',
++  'present.moreFindings.one': '{count} more finding is not shown.',
++  'present.moreFindings.other': '{count} more findings are not shown.',
++  'present.filterMore': 'The first {shown} of {count} values are listed.',
++
++  'shown.cut': '{start}… ({count} characters in all)',
+ 
+   'paging.messages': 'messages',
+   'paging.items': '{label} {from} to {to} of {total}',
+diff --git a/src/i18n/es.js b/src/i18n/es.js
+index f4e6574..95b92e1 100644
+--- a/src/i18n/es.js
++++ b/src/i18n/es.js
+@@ -45,6 +45,8 @@ export default Object.freeze({
+   'main.fileLabel': '{name}, {size}',
+   'main.readyLabel': '{name}, {size}, {messages}',
+   'main.rulesCleared': 'Las reglas de sesión se han borrado porque cambió el orden de los archivos',
++  'main.unexpected': 'FIX Lens no ha podido leer el log por un error inesperado.',
++  'main.repeatsLeftOut': 'No se han leído por haberse elegido el mismo archivo más de una vez: {names}',
+ 
+   'filework.capture': '{name} es una captura de red. FIX Lens aún no puede leerla.',
+   'filework.notText': '{name} no es un archivo de texto.',
+@@ -57,8 +59,10 @@ export default Object.freeze({
+   'filework.unknownType': 'Tipo de mensaje desconocido: {type}',
+   'filework.notReady': 'No hay ningún archivo listo.',
+   'filework.badOrder': 'El orden debe incluir cada índice de archivo exactamente una vez.',
++  'filework.unexpected': 'FIX Lens no ha podido leer el log por un error inesperado.',
+ 
+   'pieces.tooLarge': 'El log tiene {bytes} bytes y {messages} posibles mensajes; divídalo en partes más pequeñas.',
++  'pieces.lineTooLong': 'Una línea del log tiene más de {limit} bytes; FIX Lens no lee líneas tan largas.',
+ 
+   'limits.tooLarge': 'El log tiene {bytes} bytes y {messages} posibles mensajes; divídalo en partes más pequeñas.',
+ 
+@@ -194,6 +198,7 @@ export default Object.freeze({
+   'present.listAnd': '{items} y {last}',
+   'present.also.one': 'La misma ejecución está en el mensaje {list}.',
+   'present.also.other': 'La misma ejecución está en los mensajes {list}.',
++  'present.alsoMany': 'La misma ejecución está en otros {count} mensajes. Los primeros {shown} son {list}.',
+   'present.answers': 'responde a #{number}',
+   'present.notAnswered': 'sin respuesta',
+   'present.answeredBy': 'respondido por #{number}',
+@@ -202,6 +207,13 @@ export default Object.freeze({
+   'present.file': 'Archivo',
+   'present.place': '{file}, línea {line}',
+   'present.noMatch': 'No hay {nouns} que coincidan con los filtros actuales.',
++  'present.moreFields.one': 'No se muestra {count} campo más.',
++  'present.moreFields.other': 'No se muestran {count} campos más.',
++  'present.moreFindings.one': 'No se muestra {count} incidencia más.',
++  'present.moreFindings.other': 'No se muestran {count} incidencias más.',
++  'present.filterMore': 'Se listan los primeros {shown} de {count} valores.',
++
++  'shown.cut': '{start}… ({count} caracteres en total)',
+ 
+   'paging.messages': 'mensajes',
+   'paging.items': '{label} {from} a {to} de {total}',
+diff --git a/src/i18n/index.js b/src/i18n/index.js
+index d2f52b2..57f1f56 100644
+--- a/src/i18n/index.js
++++ b/src/i18n/index.js
+@@ -26,6 +26,17 @@ export function tn(key, count, values) {
+   return t(`${key}.${count === 1 ? 'one' : 'other'}`, { ...values, count });
+ }
+ 
++const SHOWN_LIMIT = 1000;
++// Unicode mode matches a lone surrogate, but never either half of a whole pair.
++const hiddenCharacters = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069\uD800-\uDFFF\uFEFF]/gu;
++
++export function shownText(value) {
++  const text = String(value);
++  const start = text.slice(0, SHOWN_LIMIT).replace(hiddenCharacters,
++    ch => `U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
++  return text.length <= SHOWN_LIMIT ? start : t('shown.cut', { start, count: text.length.toLocaleString('en-US') });
++}
++
+ export function chooseLanguage(hash, preferred) {
+   if (hash === '#lang=en') return 'en';
+   if (hash === '#lang=es') return 'es';
+diff --git a/src/main.js b/src/main.js
+index 60fb35e..f6e8b51 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -1,6 +1,6 @@
+ import { analyse, reanalyse } from './analyse.js';
+ import { draw, render } from './render.js';
+-import { chooseLanguage, language, setLanguage, t, tn } from './i18n/index.js';
++import { chooseLanguage, language, setLanguage, shownText, t, tn } from './i18n/index.js';
+ 
+ document.querySelector('#not-started').remove();
+ document.querySelector('main').hidden = false;
+@@ -236,7 +236,8 @@ function stepText(step) {
+   const key = progressKeys.get(step);
+   if (key) return t(key);
+   const prefix = 'Reading ';
+-  return step.startsWith(prefix) ? t('main.stepReadingFile', { name: step.slice(prefix.length) }) : step;
++  return step.startsWith(prefix)
++    ? t('main.stepReadingFile', { name: shownText(step.slice(prefix.length)) }) : shownText(step);
+ }
+ 
+ function showProgress({ step, bytesRead, bytesTotal, messages } = {}) {
+@@ -304,7 +305,8 @@ function drawFileList(files) {
+     const row = document.createElement('li');
+     const text = document.createElement('span');
+     text.textContent = t('main.fileRow', {
+-      name, size: sizeText(bytes), messages: messageText(messages), first: first ?? '-', last: last ?? '-',
++      name: shownText(name), size: sizeText(bytes), messages: messageText(messages),
++      first: shownText(first ?? '-'), last: shownText(last ?? '-'),
+     });
+     row.append(text);
+     function move(label, other) {
+@@ -383,7 +385,7 @@ function onAnswer(answer) {
+       enableSearch(answer.messages > 0);
+       drawFileList(answer.files ?? []);
+       fileLabel.textContent = t('main.readyLabel', {
+-        name: answer.file, size: sizeText(answer.bytes), messages: messageText(answer.messages),
++        name: shownText(answer.file), size: sizeText(answer.bytes), messages: messageText(answer.messages),
+       });
+       closeButton.hidden = false;
+       progress.hidden = true;
+@@ -411,7 +413,7 @@ function onAnswer(answer) {
+     case 'failed':
+       if (tagged && latest?.id !== answer.id) break;
+       emptyPage();
+-      note(answer.text);
++      note(shownText(answer.text));
+       break;
+   }
+ }
+@@ -437,7 +439,7 @@ function openFiles(files) {
+   phase = 'reading';
+   input.disabled = true;
+   decodeButton.disabled = true;
+-  const name = selected.length === 1 ? selected[0].name : t('main.files', { count: selected.length });
++  const name = selected.length === 1 ? shownText(selected[0].name) : t('main.files', { count: selected.length });
+   const bytes = selected.reduce((sum, file) => sum + file.size, 0);
+   fileLabel.textContent = t('main.fileLabel', { name, size: sizeText(bytes) });
+   fileLine.hidden = false;
+diff --git a/src/render.js b/src/render.js
+index 4ea557c..9cfbd4e 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -1,11 +1,11 @@
+ import { present } from './present.js';
+-import { t, tn } from './i18n/index.js';
++import { shownText, t, tn } from './i18n/index.js';
+ 
+ // Text and classes travel separately: call sites supply only fixed class names.
+ function add(parent, tag, className, text) {
+   const node = document.createElement(tag);
+   if (className) node.className = className;
+-  if (text != null) node.textContent = text;
++  if (text != null) node.textContent = shownText(text);
+   parent.append(node);
+   return node;
+ }
+@@ -233,7 +233,7 @@ function drawCard(section, message, handlers) {
+       row.classList.toggle('entry-start', field.starts);
+       if (field.starts) add(tagCell, 'span', 'entry-num', field.entry);
+     }
+-    if (field.tag != null) tagCell.append(document.createTextNode(field.tag));
++    if (field.tag != null) tagCell.append(document.createTextNode(shownText(field.tag)));
+     add(row, 'td', null, field.name);
+     if (field.link) {
+       const cell = add(row, 'td');
+diff --git a/styles.css b/styles.css
+index d4f6e10..525536d 100644
+--- a/styles.css
++++ b/styles.css
+@@ -393,3 +393,15 @@ span.reader, .stat, .findings-stat { font-weight: 600; }
+ .order-table td.flagged { color: var(--warn); font-weight: 650; }
+ .check-note, .also, .order-base { color: var(--muted); font-size: .8rem; }
+ span.answer { color: var(--muted); }
++
++#file-label,
++#files span,
++#progress-text,
++.event span,
++.card-head span,
++.order-story strong,
++.order-story span,
++.session-version,
++.pair-text {
++  unicode-bidi: isolate;
++}
+diff --git a/test/i18n-catalog-bytes.check.js b/test/i18n-catalog-bytes.check.js
+index 59c4d80..b489200 100644
+--- a/test/i18n-catalog-bytes.check.js
++++ b/test/i18n-catalog-bytes.check.js
+@@ -6,8 +6,8 @@ import { test } from 'node:test';
+ 
+ test('test_catalogs_source_matches_ticket_bytes', () => {
+   for (const [file, digest] of [
+-    ['en.js', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
+-    ['es.js', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++    ['en.js', 'fea3086968934f88ce413f6277e85048aa124143bb46b58b3d6c1ef5e58fdbb3'],
++    ['es.js', '789e8dc2b94ce955a869ff43d9c5d5d579d6285df5f345e418893e611d48f672'],
+   ]) {
+     const source = readFileSync(new URL(`../src/i18n/${file}`, import.meta.url));
+     assert.equal(createHash('sha256').update(source).digest('hex'), digest, file);
+diff --git a/test/i18n.test.js b/test/i18n.test.js
+index 53b12d7..adfebee 100644
+--- a/test/i18n.test.js
++++ b/test/i18n.test.js
+@@ -95,8 +95,8 @@ test('test_catalogs_export_frozen_matching_entries', async () => {
+ test('test_catalogs_export_the_exact_ordered_translations', async () => {
+   // Hash the ordered exports here; the separate Node check verifies the pristine source bytes.
+   for (const [file, digest] of [
+-    ['en', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
+-    ['es', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
++    ['en', 'bb69766efd6f47945e1d6e7959eb7c74d4eab0084497437d54e57d1420926c79'],
++    ['es', '8e43fee36157a1d3ec5682ebff1aea809105c41e7202b64c753ee0ab466af1f6'],
+   ]) {
+     const { default: catalog } = await load(file);
+     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex'), file).toBe(digest);
+diff --git a/test/shown-text-contract.test.js b/test/shown-text-contract.test.js
+new file mode 100644
+index 0000000..799276e
+--- /dev/null
++++ b/test/shown-text-contract.test.js
+@@ -0,0 +1,49 @@
++// @vitest-environment jsdom
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { expect, test } from 'vitest';
++import en from '../src/i18n/en.js';
++import es from '../src/i18n/es.js';
++
++test('test_styles_display_text_uses_exact_isolation_selectors', () => {
++  const style = document.createElement('style');
++  style.textContent = readFileSync('styles.css', 'utf8');
++  document.head.append(style);
++  try {
++    const rules = [...style.sheet.cssRules].filter(rule => rule.style?.getPropertyValue('unicode-bidi') === 'isolate');
++    expect(rules).toHaveLength(1);
++    expect(rules[0].selectorText.split(',').map(s => s.trim()).sort()).toEqual([
++      '#file-label', '#files span', '#progress-text', '.event span', '.card-head span',
++      '.order-story strong', '.order-story span', '.session-version', '.pair-text',
++    ].sort());
++  } finally {
++    style.remove();
++  }
++});
++
++test('test_catalog_regressions_ticket_hash_updates_are_exact', () => {
++  const files = [
++    ['i18n-catalog-bytes.check.js', '5d51889583b8db7d64dc5570a21ce28504f61ba27c64ad25a9d325a7444647eb', [
++      ['fea3086968934f88ce413f6277e85048aa124143bb46b58b3d6c1ef5e58fdbb3', '75e30c3614daa81153991f2cdb71dc8095ac869df0fa2507c47585df4b0659d1'],
++      ['789e8dc2b94ce955a869ff43d9c5d5d579d6285df5f345e418893e611d48f672', '751881bfef3840a5b8a869421e15bba8d2fd2cd8ce1f9d49ed925b1d0b313774'],
++    ]],
++    ['i18n.test.js', 'c7c9d989447cdf0a187ba83907eb125f8fa99f6c6e5ea5b28e2577c26c6719ee', [
++      ['bb69766efd6f47945e1d6e7959eb7c74d4eab0084497437d54e57d1420926c79', '6912913cc3ac5fb717885974c86c1a8b12cd9bd4667bc23664a1a6e0319bb498'],
++      ['8e43fee36157a1d3ec5682ebff1aea809105c41e7202b64c753ee0ab466af1f6', '1b67c80274a26978c14a063e31d4cca0e2715ba43c4fc63478a60b7b9c9aed28'],
++    ]],
++  ];
++  for (const [file, digest, replacements] of files) {
++    let source = readFileSync(`test/${file}`, 'utf8');
++    for (const [updated, original] of replacements) {
++      expect(source.split(updated), file).toHaveLength(2);
++      source = source.replace(updated, original);
++    }
++    expect(createHash('sha256').update(source).digest('hex'), file).toBe(digest);
++  }
++  // The new ordered pins must describe the actual runtime catalogues.
++  // Unlike a source-byte comparison, this is valid under instrumentation.
++  const orderedPins = files[1][2];
++  for (const [i, catalog] of [en, es].entries()) {
++    expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(orderedPins[i][0]);
++  }
++});
+diff --git a/test/shown-text-filework.test.js b/test/shown-text-filework.test.js
+new file mode 100644
+index 0000000..4c98125
+--- /dev/null
++++ b/test/shown-text-filework.test.js
+@@ -0,0 +1,18 @@
++import { File } from 'node:buffer';
++import { expect, test } from 'vitest';
++import { createFileWork } from '../src/filework.js';
++
++test('test_filework_binary_and_gzip_refusals_preserve_file_identity', async () => {
++  const name = 'bin\u202Egnp.log';
++  const visible = 'binU+202Egnp.log';
++  for (const [prefix, reason] of [
++    [[0], `${visible} is not a text file.`],
++    [[0xA1, 0xB2, 0xC3, 0xD4], `${visible} is a network capture. FIX Lens cannot read it yet.`],
++    [[0x1F, 0x8B, 8], `${visible} is damaged and cannot be read`],
++  ]) {
++    const answers = [];
++    const work = createFileWork(answer => answers.push(answer));
++    await work.handle({ type: 'open', files: [new File([Uint8Array.from(prefix)], name)] });
++    expect(answers.at(-1)).toMatchObject({ type: 'refused', file: name, reason });
++  }
++});
+diff --git a/test/shown-text-page.test.js b/test/shown-text-page.test.js
+new file mode 100644
+index 0000000..5b6155a
+--- /dev/null
++++ b/test/shown-text-page.test.js
+@@ -0,0 +1,215 @@
++// @vitest-environment jsdom
++import { File } from 'node:buffer';
++import { readFileSync } from 'node:fs';
++import { afterEach, expect, test, vi } from 'vitest';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++const get = selector => document.querySelector(selector);
++const all = selector => [...document.querySelectorAll(selector)];
++const text = selector => get(selector).textContent;
++const frame = (type, ...fields) => buildMessage([[8, 'FIX.4.4'], [35, type], ...fields]);
++const override = '\u202E';
++const forbidden = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069\uD800-\uDFFF\uFEFF]/u;
++const listeners = [];
++let worker;
++
++afterEach(() => {
++  for (const [target, type, listener] of listeners.splice(0)) target.removeEventListener(type, listener);
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++  history.replaceState(null, '', '/');
++});
++
++async function boot(locale = 'en', real = false) {
++  worker = undefined;
++  vi.resetModules();
++  document.documentElement.innerHTML = new DOMParser().parseFromString(html, 'text/html').documentElement.innerHTML;
++  history.replaceState(null, '', `/#lang=${locale}`);
++  const { createFileWork } = await import('../src/filework.js');
++  vi.stubGlobal('Worker', class extends EventTarget {
++    posts = [];
++    pending = [];
++    constructor() {
++      super();
++      worker = this;
++      if (real) this.work = createFileWork(data => this.emit(data));
++    }
++    postMessage(data) {
++      this.posts.push(data);
++      if (this.work) this.pending.push(this.work.handle(data));
++    }
++    emit(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
++    terminate() {}
++    async flush() { while (this.pending.length) await this.pending.shift(); }
++  });
++  const spies = [window, document].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      if (['hashchange', 'dragover', 'dragleave', 'drop'].includes(type)) listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  try { await import('../src/main.js'); } finally { spies.forEach(spy => spy.mockRestore()); }
++}
++
++function paste(log) {
++  get('#paste').value = log;
++  get('#decode-button').click();
++}
++function choose(...files) {
++  const input = get('#file-input');
++  Object.defineProperty(input, 'files', { configurable: true, value: files });
++  input.dispatchEvent(new Event('change', { bubbles: true }));
++  delete input.files;
++}
++function* textNodes(root) {
++  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
++  while (walker.nextNode()) yield walker.currentNode;
++}
++function auditBody() {
++  for (const node of textNodes(document.body)) expect(node.data).not.toMatch(forbidden);
++  for (const element of [document.body, ...all('body *')]) {
++    for (const attr of element.attributes) expect(attr.value, `${element.localName}.${attr.name}`).not.toMatch(forbidden);
++  }
++}
++const senderFilter = () => all('.filter').find(label => label.firstElementChild.textContent === 'SenderCompID').querySelector('select');
++const cardValue = tag => all('#decode .fields tbody tr').find(row => row.cells[0].textContent === String(tag)).cells[2].textContent;
++const cut = (value, ending = 'characters in all') => `${value.slice(0, 1000)}… (${value.length.toLocaleString('en-US')} ${ending})`;
++
++test('test_pasted_log_control_characters_render_as_codes_after_picks', async () => {
++  await boot();
++  const common = [[49, 'CLI\u202E'], [56, 'TARGET\u2066'], [52, '20261126-10:00:01\u200E']];
++  const note = 'full <text>&\u001B tail\u2028end';
++  // SOH still delimits a field when the following tag is not numeric.
++  const bad = frame('0', [777, 'bad']).replaceAll('|', '\x01').replace('777=', '7\u202E7=');
++  const log = [frame('D', ...common, [34, 1], [11, 'C\u061C'], [1, 'account\u0085'],
++    [55, 'ABC'], [54, 1], [38, 1], [58, note]),
++  frame('8', ...common, [34, 2], [11, 'C\u061C'], [37, 'O\u2067'], [17, 'E\u200F'], [150, 0]),
++  frame('z\u2068', ...common, [34, 3]), bad].join('\n');
++  paste(log);
++  auditBody();
++  expect(text('#timeline')).toContain('CLIU+202E');
++  expect([...senderFilter().options].map(option => option.textContent)).toContain('CLIU+202E');
++  expect(cardValue(58)).toBe('full <text>&U+001B tailU+2028end');
++  expect(cardValue(1)).toBe('accountU+0085');
++  expect(text('#decode')).toContain("bad tag '7U+202E7'");
++  for (const selector of ['button.order-pick', 'button.session-pick']) {
++    paste(log);
++    const count = all(selector).length;
++    expect(count, selector).toBeGreaterThan(0);
++    for (let i = 0; i < count; i++) {
++      paste(log);
++      const button = all(selector)[i];
++      expect(button.disabled).toBe(false);
++      button.click();
++      expect(text('#decode')).toContain('CLIU+202E');
++      auditBody();
++    }
++  }
++});
++
++test('test_draw_card_control_in_tag_renders_as_text_code', async () => {
++  await boot();
++  const { analyse } = await import('../src/analyse.js');
++  const { present } = await import('../src/present.js');
++  const { draw } = await import('../src/render.js');
++  const model = present(analyse(frame('0', [34, 1])), { filters: {}, page: 1 });
++  model.cards[0].fields[0].tag = '8\u202E';
++  draw(model);
++  expect(text('#decode .fields tbody td')).toBe('8U+202E');
++  auditBody();
++});
++
++test('test_sender_filter_matching_display_labels_keep_raw_identity', async () => {
++  await boot();
++  paste([frame('0', [49, 'CLI' + override], [56, 'T'], [34, 1], [58, 'control marker']),
++    frame('0', [49, 'CLIU+202E'], [56, 'T'], [34, 2], [58, 'literal marker'])].join('\n'));
++  const options = [...senderFilter().options].filter(option => option.textContent === 'CLIU+202E');
++  expect(options).toHaveLength(2);
++  const markers = options.map(option => {
++    const select = senderFilter();
++    select.selectedIndex = option.index;
++    select.dispatchEvent(new Event('change', { bubbles: true }));
++    expect(all('#decode .card')).toHaveLength(1);
++    return cardValue(58);
++  });
++  expect(markers.sort()).toEqual(['control marker', 'literal marker']);
++});
++
++test('test_pasted_log_long_values_render_bounded_localized_text', async () => {
++  await boot();
++  const values = [[58, 'x'.repeat(30000)], [1, 'a'.repeat(5000)], [56, 'T'.repeat(2500)], [49, 'S'.repeat(1001)]];
++  paste(frame('0', ...values));
++  for (const [tag, value] of values) expect(cardValue(tag)).toBe(cut(value));
++  expect(text('#timeline .dir')).toBe(cut(`${values[3][1]} → ${values[2][1]}`));
++  function auditLengths() {
++    for (const selector of ['#summary', '#timeline', '#decode']) {
++      for (const node of textNodes(get(selector))) expect(node.length, selector).toBeLessThanOrEqual(1100);
++    }
++  }
++  auditLengths();
++  history.replaceState(null, '', '/#lang=es');
++  window.dispatchEvent(new HashChangeEvent('hashchange'));
++  expect(cardValue(1)).toBe(cut(values[1][1], 'caracteres en total'));
++  auditLengths();
++});
++
++const file = (name, data = ['a']) => new File(data, name);
++const rawName = 'ok\u202Egnp.log';
++const visibleName = 'okU+202Egnp.log';
++
++test('test_file_page_untrusted_metadata_renders_as_display_text', async () => {
++  await boot();
++  const selected = file(rawName);
++  choose(selected);
++  expect(text('#file-label')).toBe(`${visibleName}, 1 byte`);
++  const progress = step => worker.emit({ type: 'progress', step, bytesRead: 1, bytesTotal: 1, messages: 0 });
++  progress(`Reading ${rawName}`);
++  expect(text('#progress-text')).toBe(`Reading ${visibleName}: 1 byte of 1 byte, 0 messages`);
++  const stage = 'work\u202E' + 'x'.repeat(1000);
++  progress(stage);
++  expect(text('#progress-text')).toBe(`workU+202E${'x'.repeat(995)}… (1,005 characters in all): 1 byte of 1 byte, 0 messages`);
++  worker.emit({ type: 'ready', file: rawName, bytes: 1, messages: 1 });
++  expect(text('#file-label')).toBe(`${visibleName}, 1 byte, 1 message`);
++  const { id } = worker.posts.at(-1);
++  const { analyse } = await import('../src/analyse.js');
++  const { present } = await import('../src/present.js');
++  worker.emit({ type: 'presented', id, presented: present(analyse(frame('0')), { filters: {}, page: 1 }) });
++
++  choose(selected, file('next.log'));
++  worker.emit({ type: 'ready', file: '2 files', bytes: 2, messages: 2, files: [
++    { name: rawName, bytes: 1, messages: 1, first: 'first\u061C', last: 'last\u2069' },
++    { name: 'next.log', bytes: 1, messages: 1 },
++  ] });
++  expect(all('#files li span').map(node => node.textContent)).toEqual([
++    `${visibleName}, 1 byte, 1 message, firstU+061C to lastU+2069`, 'next.log, 1 byte, 1 message, - to -',
++  ]);
++  const multipleView = worker.posts.at(-1);
++  worker.emit({ type: 'presented', id: multipleView.id, presented: present(analyse(frame('0')), multipleView.view) });
++
++  const longName = 'a'.repeat(5000) + '.log';
++  choose(file(longName));
++  expect(text('#file-label')).toBe(`${cut(longName)}, 1 byte`);
++  const failure = 'b'.repeat(1000) + override;
++  worker.emit({ type: 'failed', text: failure });
++  expect(text('#file-note')).toBe(cut(failure));
++  auditBody();
++});
++
++test('test_file_page_refused_member_shows_code_and_retries_other_file', async () => {
++  await boot('en', true);
++  const good = file('other.log', [frame('0', [58, 'surviving file'])]);
++  const damaged = file(rawName, [Uint8Array.of(0x1F, 0x8B, 8)]);
++  choose(damaged, good);
++  await worker.flush();
++  expect(text('#file-note')).toContain(`${visibleName} is damaged and cannot be read`);
++  auditBody();
++  const retry = get('#read-others');
++  expect(retry.hidden).toBe(false);
++  retry.click();
++  expect(worker.posts.at(-1)).toMatchObject({ type: 'open', files: [good] });
++  expect(worker.posts.at(-1).files[0]).toBe(good);
++  await worker.flush();
++  expect(text('#decode')).toContain('surviving file');
++});
+diff --git a/test/shown-text.test.js b/test/shown-text.test.js
+new file mode 100644
+index 0000000..d376138
+--- /dev/null
++++ b/test/shown-text.test.js
+@@ -0,0 +1,115 @@
++import { afterEach, expect, test } from 'vitest';
++import * as i18n from '../src/i18n/index.js';
++import en from '../src/i18n/en.js';
++import es from '../src/i18n/es.js';
++
++const { setLanguage, t, tn } = i18n;
++function shown(value) {
++  expect(i18n).toHaveProperty('shownText', expect.any(Function));
++  return i18n.shownText(value);
++}
++afterEach(() => setLanguage('en'));
++
++const range = (start, end) => Array.from({ length: end - start + 1 }, (_, i) => start + i);
++test('test_shown_text_control_characters_use_visible_codes', () => {
++  const controls = [...range(0, 8), 11, 12, ...range(14, 31), ...range(127, 159),
++    0x61C, 0x200E, 0x200F, ...range(0x2028, 0x202E), ...range(0x2066, 0x2069), 0xFEFF];
++  for (const cp of controls) {
++    const code = cp.toString(16).toUpperCase().padStart(4, '0');
++    expect(shown(`a${String.fromCharCode(cp)}z`)).toBe(`aU+${code}z`);
++  }
++  expect(shown('ok\u202Egnp.log')).toBe('okU+202Egnp.log');
++  expect(shown('\uD800\uD83D😀\uDC00\uDFFF')).toBe('U+D800U+D83D😀U+DC00U+DFFF');
++});
++
++test('test_shown_text_ordinary_input_preserves_text', () => {
++  const ordinary = '  \t\n\r日本語 español العربية 😀\u00A0→…<>&\u2065\u206A';
++  expect(shown(ordinary)).toBe(ordinary);
++  expect(shown(12)).toBe('12');
++});
++
++test('test_shown_text_over_limit_reports_original_length', () => {
++  const prefix = 'x'.repeat(1000);
++  for (const [locale, ending] of [['en', 'characters in all'], ['es', 'caracteres en total']]) {
++    setLanguage(locale);
++    expect(shown(prefix)).toBe(prefix);
++    expect(shown(prefix + 'y')).toBe(`${prefix}… (1,001 ${ending})`);
++    expect(shown('x'.repeat(1234567))).toBe(`${prefix}… (1,234,567 ${ending})`);
++  }
++});
++
++test('test_shown_text_control_expansion_follows_utf16_cut', () => {
++  expect(shown('\u202E'.repeat(1000))).toBe('U+202E'.repeat(1000));
++  expect(shown('a'.repeat(1000) + '\u202E')).toBe('a'.repeat(1000) + '… (1,001 characters in all)');
++  expect(shown('b'.repeat(999) + '😀')).toBe('b'.repeat(999) + 'U+D83D… (1,001 characters in all)');
++});
++
++const enGroups = {
++  'main.rulesCleared': {
++    'main.unexpected': 'FIX Lens could not read the log because of an unexpected error.',
++    'main.repeatsLeftOut': 'Left out because the same file was chosen more than once: {names}',
++  },
++  'filework.badOrder': {
++    'filework.unexpected': 'FIX Lens could not read the log because of an unexpected error.',
++  },
++  'pieces.tooLarge': {
++    'pieces.lineTooLong': 'A line of the log is longer than {limit} bytes; FIX Lens does not read lines that long.',
++  },
++  'present.also.other': {
++    'present.alsoMany': 'The same execution is in {count} other messages. The first {shown} are {list}.',
++  },
++  'present.noMatch': {
++    'present.moreFields.one': '{count} more field is not shown.',
++    'present.moreFields.other': '{count} more fields are not shown.',
++    'present.moreFindings.one': '{count} more finding is not shown.',
++    'present.moreFindings.other': '{count} more findings are not shown.',
++    'present.filterMore': 'The first {shown} of {count} values are listed.',
++    'shown.cut': '{start}… ({count} characters in all)',
++  },
++};
++const esGroups = {
++  'main.rulesCleared': {
++    'main.unexpected': 'FIX Lens no ha podido leer el log por un error inesperado.',
++    'main.repeatsLeftOut': 'No se han leído por haberse elegido el mismo archivo más de una vez: {names}',
++  },
++  'filework.badOrder': {
++    'filework.unexpected': 'FIX Lens no ha podido leer el log por un error inesperado.',
++  },
++  'pieces.tooLarge': {
++    'pieces.lineTooLong': 'Una línea del log tiene más de {limit} bytes; FIX Lens no lee líneas tan largas.',
++  },
++  'present.also.other': {
++    'present.alsoMany': 'La misma ejecución está en otros {count} mensajes. Los primeros {shown} son {list}.',
++  },
++  'present.noMatch': {
++    'present.moreFields.one': 'No se muestra {count} campo más.',
++    'present.moreFields.other': 'No se muestran {count} campos más.',
++    'present.moreFindings.one': 'No se muestra {count} incidencia más.',
++    'present.moreFindings.other': 'No se muestran {count} incidencias más.',
++    'present.filterMore': 'Se listan los primeros {shown} de {count} valores.',
++    'shown.cut': '{start}… ({count} caracteres en total)',
++  },
++};
++
++test('test_catalogs_ticket_entries_match_order_and_translation', () => {
++  expect(Object.keys(en)).toEqual(Object.keys(es));
++  const values = { names: 'one.log', limit: '100', count: 25, shown: 3, list: '1, 2, 3', start: 'prefix' };
++  const fill = (template, replacements) => template.replace(/\{(\w+)\}/g, (_, key) => replacements[key]);
++  for (const [lang, catalog, groups] of [['en', en, enGroups], ['es', es, esGroups]]) {
++    setLanguage(lang);
++    const entries = Object.entries(catalog);
++    expect(entries).toHaveLength(264);
++    for (const [anchor, group] of Object.entries(groups)) {
++      const offset = entries.findIndex(([key]) => key === anchor);
++      expect(offset).toBeGreaterThanOrEqual(0);
++      expect(entries.slice(offset + 1, offset + 1 + Object.keys(group).length)).toEqual(Object.entries(group));
++      for (const [key, template] of Object.entries(group)) {
++        expect(t(key, values)).toBe(fill(template, values));
++        if (/\.(one|other)$/.test(key)) {
++          const count = key.endsWith('.one') ? 1 : 25;
++          expect(tn(key.split('.').slice(0, -1).join('.'), count)).toBe(fill(template, { count }));
++        }
++      }
++    }
++  }
++});
+-- 
+2.43.0
+

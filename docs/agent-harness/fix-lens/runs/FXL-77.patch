@@ -1,0 +1,1878 @@
+From 734228f199f60295787aa344c49ace772d4641d3 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 7 Dec 2026 13:21:52 +0100
+Subject: [PATCH] FXL-77: Localize FIX logic at text creation
+
+---
+ src/core.js              |   17 +-
+ src/decode.js            |   15 +-
+ src/execution.js         |    8 +-
+ src/framing.js           |   27 +-
+ src/groups.js            |   20 +-
+ src/limits.js            |    3 +-
+ src/orderbook.js         |   49 +-
+ src/pieces.js            |    9 +-
+ src/readers/delimited.js |   28 +-
+ src/readers/fix.js       |   17 +-
+ src/sessions.js          |   26 +-
+ src/timeline.js          |   55 +-
+ src/validate.js          |   13 +-
+ test/logic-i18n.test.js  | 1019 ++++++++++++++++++++++++++++++++++++++
+ 14 files changed, 1180 insertions(+), 126 deletions(-)
+ create mode 100644 test/logic-i18n.test.js
+
+diff --git a/src/core.js b/src/core.js
+index 1358a0e..1adb599 100644
+--- a/src/core.js
++++ b/src/core.js
+@@ -1,3 +1,4 @@
++import { baseType, enumName as dictionaryMeaning } from './dictionary.js';
+ import { decode } from './decode.js';
+ import { validate } from './validate.js';
+ 
+@@ -26,6 +27,14 @@ export function textOf(value) {
+ }
+ 
+ const fieldOf = (message, tag) => message.fields.find(field => field.tag === tag);
++// Match codes, not translated placeholders. Multiple codes retain their joined display.
++function shownMeaning(beginString, field) {
++  if (!field?.enumName) return null;
++  const { tag, value } = field;
++  if (value.includes(' ') && baseType(beginString, tag) === 'MultipleValueString') return field.enumName;
++  return dictionaryMeaning(beginString, tag, value);
++}
++
+ const fieldText = fields => JSON.stringify(fields.map(({ tag, value }) => [tag, value]));
+ const hex = word => (word >>> 0).toString(16).padStart(8, '0');
+ 
+@@ -62,11 +71,13 @@ export function coreRecord({ number, offset, length, line, fields }) {
+   const findings = validate(candidate);
+   const values = [];
+   let meanings;
+-  for (const { tag, value, enumName } of decoded.fields) {
++  for (const field of decoded.fields) {
++    const { tag, value } = field;
+     const slot = slots.get(tag);
+     if (slot === undefined || values[slot] !== undefined) continue;
+     values[slot] = value;
+-    if (enumName !== null && enumName !== 'unknown value') (meanings ??= [])[slot] = enumName;
++    const meaning = shownMeaning(decoded.beginString, field);
++    if (meaning !== null) (meanings ??= [])[slot] = meaning;
+   }
+   const { label, beginString, supported } = decoded;
+   return {
+@@ -90,7 +101,7 @@ export function identityOf(message) {
+ export function shownValueOf(message, tag) {
+   if (Object.hasOwn(message, 'identity')) return message.meanings?.[slots.get(tag)] ?? valueOf(message, tag);
+   const field = fieldOf(message, tag);
+-  return field?.enumName && field.enumName !== 'unknown value' ? field.enumName : field?.value ?? null;
++  return shownMeaning(message.beginString, field) ?? field?.value ?? null;
+ }
+ 
+ /** Details for paste display only, not retained in core records. */
+diff --git a/src/decode.js b/src/decode.js
+index 44fe6f1..ab160f4 100644
+--- a/src/decode.js
++++ b/src/decode.js
+@@ -1,7 +1,8 @@
+ import { baseType, lookup, enumName } from './dictionary.js';
++import { t } from './i18n/index.js';
+ 
+ function decodeMeaning(beginString, tag, value) {
+-  const meaning = part => enumName(beginString, tag, part) ?? 'unknown value';
++  const meaning = part => enumName(beginString, tag, part) ?? t('decode.unknownValue');
+   return baseType(beginString, tag) === 'MultipleValueString'
+     ? value.split(' ').map(meaning).join(', ')
+     : meaning(value);
+@@ -15,7 +16,7 @@ export function decode(message, text) {
+     const definition = supported ? lookup(beginString, tag) : null;
+     return {
+       tag,
+-      name: definition?.name ?? `Unknown tag ${tag}`,
++      name: definition?.name ?? t('decode.unknownTag', { tag }),
+       value,
+       enumName: definition?.enumValues ? decodeMeaning(beginString, tag, value) : null,
+       known: definition !== null,
+@@ -23,7 +24,13 @@ export function decode(message, text) {
+   });
+   const msgType = fields.find(field => field.tag === 35);
+   const label = supported
+-    ? `Message ${message.number}: ${msgType?.enumName ?? msgType?.value ?? 'unknown value'}`
+-    : `Message ${message.number}: unsupported version ${beginString}`;
++    ? t('decode.label', {
++      number: message.number,
++      title: msgType?.enumName ?? msgType?.value ?? t('decode.unknownValue'),
++    })
++    : t('decode.label', {
++      number: message.number,
++      title: t('decode.unsupported', { version: beginString }),
++    });
+   return { number: message.number, label, beginString, supported, fields };
+ }
+diff --git a/src/execution.js b/src/execution.js
+index 50c49ef..763892d 100644
+--- a/src/execution.js
++++ b/src/execution.js
+@@ -1,7 +1,8 @@
++import { t } from './i18n/index.js';
+ import { valueOf } from './core.js';
+ 
+ /** Classify a FIX ExecutionReport using the first raw value of each tag. */
+-export function executionKind(message) {
++export function executionKind(message, { stableName = false } = {}) {
+   const value = tag => valueOf(message, tag);
+   const version = value(8);
+   const execType = value(150);
+@@ -22,6 +23,7 @@ export function executionKind(message) {
+   if (execType === '0') return 'Acknowledgement';
+   if (execType === '4') return 'Cancelled';
+   if (execType === '5') return 'Replaced';
+-  if (execType === null) return 'ExecutionReport (no ExecType)';
+-  return `ExecutionReport (ExecType ${execType})`;
++  // These legacy names identify timeline events, not localized display prose.
++  if (stableName) return execType === null ? 'ExecutionReport (no ExecType)' : `ExecutionReport (ExecType ${execType})`;
++  return execType === null ? t('execution.noExecType') : t('execution.execType', { execType });
+ }
+diff --git a/src/framing.js b/src/framing.js
+index ff1f269..d2fc298 100644
+--- a/src/framing.js
++++ b/src/framing.js
+@@ -1,3 +1,4 @@
++import { t } from './i18n/index.js';
+ // Scan the pasted string without rewriting it: offsets are UTF-16 code units.
+ const SOH = "\x01";
+ const encoder = new TextEncoder();
+@@ -157,38 +158,38 @@ function matchesSingleByteCounts(pieces, expectedLength, expectedChecksum) {
+ }
+ 
+ /** Return the first validation error (one-based position), or null. */
+-export function checkMessage(candidate, text, { bytes = false } = {}) {
++export function checkMessage(candidate, text, { bytes = false, offset = 0 } = {}) {
+   const { number, start, end } = candidate;
+-  function error(rule, offset, problem) {
+-    const position = offset + 1;
+-    return { number, position, rule, text: `Message ${number}: ${problem} at position ${position}` };
++  function error(rule, localOffset, problem) {
++    const position = offset + localOffset + 1;
++    return { number, position, rule, text: t('framing.error', { number, problem, position }) };
+   }
+ 
+-  if (candidate.fields.length === 0) return error("no_begin_string", start, "no BeginString");
++  if (candidate.fields.length === 0) return error("no_begin_string", start, t('framing.noBeginString'));
+   const { delim, pieces } = scanCandidate(text, start, end);
+ 
+   // The ordering is deliberate: a later missing '=' wins over an earlier bad tag.
+   for (const { equals, position } of pieces) {
+-    if (equals === -1) return error("field_without_equals", position, "field without '='");
++    if (equals === -1) return error("field_without_equals", position, t('framing.fieldWithoutEquals'));
+   }
+   for (const { field, equals, position } of pieces) {
+     const tag = field.slice(0, equals);
+-    if (!isTag(tag)) return error("bad_tag", position, `bad tag '${tag}'`);
++    if (!isTag(tag)) return error("bad_tag", position, t('framing.badTag', { tag }));
+   }
+ 
+-  const headerError = offset => error("header_order", offset, "header order wrong");
++  const headerError = offset => error("header_order", offset, t('framing.headerOrder'));
+   if (!delim || pieces.length < 3) return headerError(start);
+   for (const [i, tag] of ["8=", "9=", "35="].entries()) {
+     if (!pieces[i].field.startsWith(tag)) return headerError(pieces[i].position);
+   }
+ 
+   const checksum = pieces.at(-1);
+-  if (!checksum.field.startsWith("10=")) return error("missing_checksum", end, "missing CheckSum (tag 10)");
+-  if (!isChecksum(checksum.field)) return error("checksum_format", checksum.position, "CheckSum format wrong");
++  if (!checksum.field.startsWith("10=")) return error("missing_checksum", end, t('framing.missingChecksum'));
++  if (!isChecksum(checksum.field)) return error("checksum_format", checksum.position, t('framing.checksumFormat'));
+ 
+   const bodyLength = pieces[1];
+   const lengthValue = bodyLength.field.slice(2);
+-  if (!/^[0-9]+$/.test(lengthValue)) return error("body_length", bodyLength.position, "BodyLength (9) not a number");
++  if (!/^[0-9]+$/.test(lengthValue)) return error("body_length", bodyLength.position, t('framing.bodyLengthNotNumber'));
+ 
+   // Only actual separators contribute a wire SOH. Literal spellings stay in
+   // the field text. In byte mode each code unit is already a wire byte.
+@@ -216,7 +217,7 @@ export function checkMessage(candidate, text, { bytes = false } = {}) {
+ 
+   // In paste mode, report the original UTF-8 error if the retry failed.
+   if (actualLength !== expectedLength) {
+-    return error("body_length", bodyLength.position, `BodyLength (9) says ${expectedLength}, actual ${actualLength}`);
++    return error("body_length", bodyLength.position, t('framing.bodyLengthMismatch', { expected: expectedLength, actual: actualLength }));
+   }
+-  return error("checksum", checksum.position, "CheckSum mismatch");
++  return error("checksum", checksum.position, t('framing.checksumMismatch'));
+ }
+diff --git a/src/groups.js b/src/groups.js
+index 5af4f5a..0f0ba40 100644
+--- a/src/groups.js
++++ b/src/groups.js
+@@ -1,4 +1,5 @@
+ import { groupDef, lookup, messageDef } from './dictionary.js';
++import { t, tn } from './i18n/index.js';
+ 
+ const definitions = new Map();
+ const ruleOrder = {
+@@ -51,7 +52,7 @@ function definitionFor(beginString, msgType) {
+ 
+ function fieldLabel(beginString, tag) {
+   const field = lookup(beginString, tag);
+-  return field ? `${field.name} (${tag})` : `Unknown tag ${tag}`;
++  return field ? `${field.name} (${tag})` : t('groups.unknownTag', { tag });
+ }
+ 
+ function isUserDefined(tag) {
+@@ -79,7 +80,9 @@ export function readGroups({ fields }) {
+     for (const tag of frame.def.required) {
+       if (!frame.seen.has(tag)) {
+         findings.push({ rule: 'required_missing', tag, index: frame.start,
+-          text: `${label(tag)} is required in each ${frame.def.name} entry and is missing from entry ${frame.entry}` });
++          text: t('groups.requiredInEntry', {
++            label: label(tag), group: frame.def.name, entry: frame.entry,
++          }) });
+       }
+     }
+   }
+@@ -89,9 +92,10 @@ export function readGroups({ fields }) {
+     finishEntry(frame);
+     const { tag, value } = fields[frame.countIndex];
+     if (value !== '' && !/[^0-9]/.test(value) && Number(value) !== frame.entry) {
+-      const entries = frame.entry === 1 ? 'entry' : 'entries';
+       findings.push({ rule: 'group_count', tag, index: frame.countIndex,
+-        text: `${label(tag)} says ${value}, ${frame.entry} ${entries} found` });
++        text: tn('groups.count', frame.entry, {
++          label: label(tag), value,
++        }) });
+     }
+   }
+ 
+@@ -106,10 +110,12 @@ export function readGroups({ fields }) {
+       const owner = def.owners.get(tag);
+       if (owner !== undefined) {
+         findings.push({ rule: 'group_outside', tag, index,
+-          text: `${label(tag)} belongs to the ${owner} group and appears outside it` });
++          text: t('groups.outside', { label: label(tag), group: owner }) });
+       } else if (!isUserDefined(tag)) {
+         findings.push({ rule: 'not_in_message', tag, index,
+-          text: `${label(tag)} is not defined for ${def.name} in ${beginString}` });
++          text: t('groups.notInMessage', {
++            label: label(tag), name: def.name, version: beginString,
++          }) });
+       }
+       continue;
+     }
+@@ -127,7 +133,7 @@ export function readGroups({ fields }) {
+         frame.seen.clear();
+         if (tag !== first) {
+           findings.push({ rule: 'group_first', tag, index,
+-            text: `A ${name} entry must start with ${label(first)}` });
++            text: t('groups.first', { group: name, label: label(first) }) });
+         }
+       }
+       frame.seen.add(tag);
+diff --git a/src/limits.js b/src/limits.js
+index 516f1ac..b61f914 100644
+--- a/src/limits.js
++++ b/src/limits.js
+@@ -1,3 +1,4 @@
++import { t } from './i18n/index.js';
+ import { splitMessages } from "./framing.js";
+ 
+ /** Measure a pasted log before processing it further. */
+@@ -7,6 +8,6 @@ export function checkLimits(text) {
+   const ok = bytes <= 10_485_760 && messages <= 10_000;
+   const warning = ok
+     ? null
+-    : `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.`;
++    : t('limits.tooLarge', { bytes, messages });
+   return { ok, bytes, messages, warning };
+ }
+diff --git a/src/orderbook.js b/src/orderbook.js
+index 88781c5..95480fe 100644
+--- a/src/orderbook.js
++++ b/src/orderbook.js
+@@ -1,11 +1,11 @@
++import { t } from './i18n/index.js';
+ import { ZERO, add, agrees, compare, multiply, parse, quotient, subtract, text as format } from './decimal.js';
+ 
+ const TERMINAL = new Set(['cancelled', 'rejected', 'expired', 'doneForDay']);
+ const SOURCE_LIMIT = 10;
+-const FILL_REASON = 'this fill has no usable quantity or price';
+-const REFERENCE_REASON = 'it cancels or corrects an execution that is not in the log before it';
+-const TRUNCATED_REASON = "the order's first messages are not in the log";
+-const REPLACE_NOTE = 'LeavesQty and OrdStatus not checked against OrderQty: it changed by a replace.';
++const FILL_REASON = 'orderbook.notCheckedFill';
++const REFERENCE_REASON = 'orderbook.notCheckedReference';
++const TRUNCATED_REASON = 'orderbook.notCheckedTruncated';
+ 
+ const present = value => value != null && value !== '';
+ 
+@@ -88,11 +88,11 @@ function totals(walk, execution, operation) {
+ function source(walk) {
+   const numbers = [];
+   for (const execution of walk.list) if (!execution.removed) numbers.push(execution.number);
+-  const parts = walk.base === null ? [] : [`#${walk.base} for ${walk.baseQty}`];
++  const parts = walk.base === null ? [] : [t('orderbook.sourceBase', { number: walk.base, quantity: walk.baseQty })];
+   for (const number of numbers.slice(0, SOURCE_LIMIT)) parts.push(`#${number}`);
+   let written = parts.join(', ');
+-  if (numbers.length > SOURCE_LIMIT) written += ` and ${numbers.length - SOURCE_LIMIT} more`;
+-  return { written: written || 'no fills', from: walk.base === null ? numbers : [walk.base, ...numbers] };
++  if (numbers.length > SOURCE_LIMIT) written = t('orderbook.sourceMore', { list: written, count: numbers.length - SOURCE_LIMIT });
++  return { written: written || t('orderbook.noFills'), from: walk.base === null ? numbers : [walk.base, ...numbers] };
+ }
+ 
+ function startAgain(walk, record, reason) {
+@@ -104,7 +104,7 @@ function startAgain(walk, record, reason) {
+   walk.numerator = walk.qty && price ? multiply(walk.qty, price) : null;
+   walk.executions.clear();
+   walk.list = [];
+-  note(walk, record.number, `Not checked: ${reason}.`);
++  note(walk, record.number, t(reason));
+ }
+ 
+ // A reason means the report cannot be applied to the executions we know about.
+@@ -165,21 +165,23 @@ function fillChecks(walk, record, cumQty, avgPx) {
+   if (cumQty && compare(cumQty, walk.qty) !== 0) {
+     provenance = source(walk);
+     finding(walk, number, 'cum_qty',
+-      `CumQty is ${order.cumQty}; the fills give ${format(walk.qty)} (${provenance.written}).`, provenance.from);
++      t('orderbook.cumQty', { cumQty: order.cumQty, total: format(walk.qty), source: provenance.written }), provenance.from);
+   }
+   if (!avgPx || walk.numerator === null) return;
+   provenance ??= source(walk);
+   if (compare(walk.qty, ZERO) === 0) {
+     if (compare(avgPx, ZERO) !== 0) {
+       finding(walk, number, 'avg_px',
+-        `AvgPx is ${order.avgPx}; the fills give 0 (${provenance.written}).`, provenance.from);
++        t('orderbook.avgPxZero', { avgPx: order.avgPx, source: provenance.written }), provenance.from);
+     }
+     return;
+   }
+   if (agrees(avgPx, walk.numerator, walk.qty)) return;
+   const average = quotient(walk.numerator, walk.qty);
+   finding(walk, number, 'avg_px',
+-    `AvgPx is ${order.avgPx}; the fills give ${average.rounded ? '≈' : ''}${average.text} (${provenance.written}).`,
++    t('orderbook.avgPx', {
++      avgPx: order.avgPx, average: `${average.rounded ? '≈' : ''}${average.text}`, source: provenance.written,
++    }),
+     provenance.from);
+ }
+ 
+@@ -192,28 +194,30 @@ function quantityChecks(walk, record, cumQty, leavesQty) {
+   if (leavesQty && TERMINAL.has(state)) {
+     if (compare(leavesQty, ZERO) !== 0) {
+       finding(walk, number, 'leaves_qty',
+-        `LeavesQty is ${order.leavesQty}; it is 0 for an order that is ${order.shown?.status}.`, []);
++        t('orderbook.leavesTerminal', { leavesQty: order.leavesQty, status: order.shown?.status }), []);
+     }
+   } else if (leavesQty && quantity.qty && cumQty) {
+     const difference = subtract(quantity.qty, cumQty);
+     if (compare(leavesQty, difference) !== 0) {
+       finding(walk, number, 'leaves_qty',
+-        `LeavesQty is ${order.leavesQty}; OrderQty ${quantity.raw} minus CumQty ${order.cumQty} gives ${format(difference)}.`,
++        t('orderbook.leavesDifference', {
++          leavesQty: order.leavesQty, orderQty: quantity.raw, cumQty: order.cumQty, difference: format(difference),
++        }),
+         quantity.from);
+     }
+   }
+   if (state === 'filled') {
+     if (quantity.qty && cumQty && compare(cumQty, quantity.qty) !== 0) {
+       finding(walk, number, 'status_qty',
+-        `OrdStatus is Filled, but CumQty ${order.cumQty} is not OrderQty ${quantity.raw}.`, quantity.from);
++        t('orderbook.filledCumQty', { cumQty: order.cumQty, orderQty: quantity.raw }), quantity.from);
+     } else if (leavesQty && compare(leavesQty, ZERO) !== 0) {
+-      finding(walk, number, 'status_qty', `OrdStatus is Filled, but LeavesQty is ${order.leavesQty}.`, []);
++      finding(walk, number, 'status_qty', t('orderbook.filledLeaves', { leavesQty: order.leavesQty }), []);
+     }
+   } else if (state === 'partiallyFilled' && cumQty && compare(cumQty, ZERO) <= 0) {
+-    finding(walk, number, 'status_qty', `OrdStatus is PartiallyFilled, but CumQty is ${order.cumQty}.`, []);
++    finding(walk, number, 'status_qty', t('orderbook.partiallyFilled', { cumQty: order.cumQty }), []);
+   }
+   if (quantity.changed && needsOrderQuantity(state, cumQty, leavesQty)) {
+-    note(walk, number, REPLACE_NOTE);
++    note(walk, number, t('orderbook.replaceNote'));
+   }
+ }
+ 
+@@ -226,8 +230,7 @@ function check(walk, record, restarted) {
+   if (cumQty && walk.previous?.cumQty && order.kind !== 'tradeCancel' && order.kind !== 'tradeCorrect'
+       && compare(cumQty, walk.previous.cumQty) < 0) {
+     finding(walk, record.number, 'cum_down',
+-      `CumQty went down from ${walk.previous.raw} (#${walk.previous.number}) to ${order.cumQty}`
+-      + ' without a trade cancel or correction.', [walk.previous.number]);
++      t('orderbook.cumDown', { previous: walk.previous.raw, number: walk.previous.number, cumQty: order.cumQty }), [walk.previous.number]);
+   }
+   quantityChecks(walk, record, cumQty, leavesQty);
+ }
+@@ -271,7 +274,7 @@ function fokPartial(walk, terms, qty) {
+   if (!orderQty || compare(qty, ZERO) <= 0 || compare(qty, orderQty) >= 0) return;
+   const provenance = source(walk);
+   finding(walk, walk.lastFill, 'fok_partial',
+-    `A FOK order was filled in part: ${format(qty)} of ${terms.order.orderQty}.`, provenance.from);
++    t('orderbook.fokPartial', { filled: format(qty), orderQty: terms.order.orderQty }), provenance.from);
+ }
+ 
+ function stateOf({ number, order }) {
+@@ -286,11 +289,11 @@ function stateOf({ number, order }) {
+ 
+ function endedAs(tif, state, qty) {
+   if (tif !== 'ioc' && tif !== 'fok') return null;
+-  if (state?.word === 'filled') return 'filled in full';
++  if (state?.word === 'filled') return t('orderbook.filledInFull');
+   if (qty === null || (state?.word !== 'cancelled' && state?.word !== 'expired')) return null;
+   const sign = compare(qty, ZERO);
+-  if (sign > 0) return 'filled in part, the rest cancelled';
+-  return sign === 0 ? 'cancelled without a fill' : null;
++  if (sign > 0) return t('orderbook.filledInPart');
++  return sign === 0 ? t('orderbook.cancelledNoFill') : null;
+ }
+ 
+ function readOrder(group, byNumber) {
+diff --git a/src/pieces.js b/src/pieces.js
+index cf4d3fa..7bb7a10 100644
+--- a/src/pieces.js
++++ b/src/pieces.js
+@@ -1,3 +1,4 @@
++import { t } from './i18n/index.js';
+ import { checkMessage, splitMessages } from './framing.js';
+ 
+ export const PIECE_BYTES = 4_194_304;
+@@ -59,7 +60,7 @@ export function createPieceReader(limits = FILE_LIMITS) {
+     pending = new Uint8Array(0);
+     pendingLength = 0;
+     pendingCR = -1;
+-    const warning = `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.`;
++    const warning = t('pieces.tooLarge', { bytes, messages });
+     refusal = { candidates: [], refused: { bytes, messages, warning } };
+     return refusal;
+   }
+@@ -107,11 +108,7 @@ export function createPieceReader(limits = FILE_LIMITS) {
+         const { start, end, fields } = candidate;
+         advanceLine(start);
+         const number = firstNumber + candidate.number - 1;
+-        const error = checkMessage({ ...candidate, number }, text, { bytes: true });
+-        if (error && offset) {
+-          error.position += offset;
+-          error.text = error.text.replace(/ at position \d+$/, ` at position ${error.position}`);
+-        }
++        const error = checkMessage({ ...candidate, number }, text, { bytes: true, offset });
+         for (const field of fields) field.position += offset;
+         const framedCandidate = { number, offset: offset + start, length: end - start, line, fields, error };
+         // Make the new coordinate readable without changing the existing enumerable shape.
+diff --git a/src/readers/delimited.js b/src/readers/delimited.js
+index efe95b2..aef29ba 100644
+--- a/src/readers/delimited.js
++++ b/src/readers/delimited.js
+@@ -1,6 +1,4 @@
+-const metadata = {
+-  id: 'delimited', name: 'Order history (delimited)', noun: ['row', 'rows'], empty: 'No rows found in the pasted text.',
+-};
++import { t, tn } from '../i18n/index.js';
+ const aliases = {
+   time: ['time', 'timestamp', 'datetime', 'transacttime'],
+   kind: ['event', 'type', 'exectype', 'status'],
+@@ -26,9 +24,7 @@ const factByName = new Map(Object.entries(aliases).flatMap(([fact, names]) => na
+ const factOf = name => factByName.get(name.toLowerCase().replace(/[ _-]/g, ''));
+ const orderIds = ['clOrdId', 'origClOrdId', 'orderId'];
+ const rawOrderFacts = Object.keys(aliases).filter(key => !['time', 'kind', 'side'].includes(key));
+-const filterDescriptors = [
+-  { key: 'account', label: 'Account' }, { key: 'client', label: 'Client' }, { key: 'executor', label: 'Executor' },
+-];
++const filterKeys = ['account', 'client', 'executor'];
+ const kinds = new Map([
+   ['new', ['new', false]], ['cancel request', ['cancelRequest', false]], ['replace request', ['replaceRequest', false]],
+   ['fill', ['fill', true]], ['trade', ['fill', true]], ['partial fill', ['fill', true]],
+@@ -129,7 +125,7 @@ function record(number, values, { names, keys, columns }, filters) {
+     shown: { side: rawSide, type: null, status: report ? label : null, rejReason: null },
+   } : null;
+   return {
+-    number, label: label ?? 'Row',
++    number, label: label ?? t('delimited.label'),
+     head: { time: fact('time'), from: report ? executor : client, to: report ? client : executor, seq: null },
+     order,
+     filterValues: Object.fromEntries(filters.map(({ key }) => [key, fact(key)])),
+@@ -155,10 +151,12 @@ function read(text) {
+     if (fitsBytes && messages <= maxRows) rows.push(line);
+   }
+   const ok = fitsBytes && messages <= maxRows;
+-  const warning = ok ? null : `Text has ${bytes} bytes and ${messages} rows; split it into smaller parts.`;
++  const warning = ok ? null : t('delimited.tooLarge', { bytes, messages });
+   const reading = {
+     ok, limit: { ok, bytes, messages, warning },
+-    reader: { ...metadata, noun: [...metadata.noun] },
++    reader: {
++      id: delimitedReader.id, name: delimitedReader.name, noun: delimitedReader.noun, empty: delimitedReader.empty,
++    },
+     has: { sequence: false, sessions: false, findings: true, groups: false },
+     filters: [], messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [],
+   };
+@@ -166,7 +164,7 @@ function read(text) {
+ 
+   const layout = header(headerLine);
+   const expected = layout.names.length;
+-  reading.filters = filterDescriptors.filter(({ key }) => layout.columns.has(key)).map(filter => ({ ...filter }));
++  reading.filters = filterKeys.filter(key => layout.columns.has(key)).map(key => ({ key, label: t(`delimited.${key}`) }));
+   rows.forEach((line, index) => {
+     const number = index + 1;
+     const values = split(line, layout.delimiter);
+@@ -174,11 +172,17 @@ function read(text) {
+       reading.decoded.push(record(number, values, layout, reading.filters));
+     } else {
+       reading.errors.push({
+-        number, position: null, rule: 'columns', text: `Row ${number}: ${values.length} values where the header has ${expected}`,
++        number, position: null, rule: 'columns', text: t('delimited.rowError', { number, count: values.length, expected }),
+       });
+     }
+   });
+   return reading;
+ }
+ 
+-export const delimitedReader = { ...metadata, detect, read };
++export const delimitedReader = {
++  id: 'delimited',
++  get name() { return t('delimited.name'); },
++  get noun() { return [tn('delimited.noun', 1), tn('delimited.noun', 2)]; },
++  get empty() { return t('delimited.empty'); },
++  detect, read,
++};
+diff --git a/src/readers/fix.js b/src/readers/fix.js
+index db31a9b..c63ff24 100644
+--- a/src/readers/fix.js
++++ b/src/readers/fix.js
+@@ -1,3 +1,4 @@
++import { t, tn } from '../i18n/index.js';
+ import { checkLimits } from '../limits.js';
+ import { splitMessages, checkMessage } from '../framing.js';
+ import { decode } from '../decode.js';
+@@ -8,14 +9,12 @@ import { applySessionSummaries, composeSessions } from '../sessions.js';
+ import { facts } from '../facts.js';
+ import { linkedFields, textOf } from '../core.js';
+ 
+-const reader = { id: 'fix', name: 'FIX log', noun: ['message', 'messages'], empty: 'No FIX messages found in the pasted text.' };
+-
+ function readerMetadata() {
+   return {
+-    reader: { ...reader, noun: [...reader.noun] },
++    reader: { id: fixReader.id, name: fixReader.name, noun: fixReader.noun, empty: fixReader.empty },
+     has: { sequence: true, sessions: true, findings: true, groups: true },
+     filters: [
+-      { key: 'account', label: 'Account' },
++      { key: 'account', label: t('fix.account') },
+       { key: 'senderCompId', label: 'SenderCompID' },
+       { key: 'senderSubId', label: 'SenderSubID' },
+       { key: 'targetCompId', label: 'TargetCompID' },
+@@ -54,7 +53,7 @@ function readCard(bytes) {
+   const candidates = splitMessages(text);
+   const candidate = candidates[0];
+   if (candidates.length !== 1 || candidate.start !== 0 || candidate.end !== text.length) {
+-    throw new Error('Could not reread the FIX message.');
++    throw new Error(t('fix.reread'));
+   }
+   const error = checkMessage(candidate, text, { bytes: true });
+   if (error) throw new Error(error.text);
+@@ -110,4 +109,10 @@ function detect(text) {
+   return 0;
+ }
+ 
+-export const fixReader = { ...reader, detect, read, readRecords, reread, readCard };
++export const fixReader = {
++  id: 'fix',
++  get name() { return t('fix.name'); },
++  get noun() { return [tn('fix.noun', 1), tn('fix.noun', 2)]; },
++  get empty() { return t('fix.empty'); },
++  detect, read, readRecords, reread, readCard,
++};
+diff --git a/src/sessions.js b/src/sessions.js
+index 9199182..3350710 100644
+--- a/src/sessions.js
++++ b/src/sessions.js
+@@ -1,3 +1,4 @@
++import { t, tn } from './i18n/index.js';
+ import { buildTimeline } from './timeline.js';
+ import { identityOf, valueOf } from './core.js';
+ 
+@@ -44,12 +45,9 @@ function sequenceBreaks(messages) {
+   return breaks;
+ }
+ 
+-const times = count => `${count} ${count === 1 ? 'time' : 'times'}`;
+-
+ function resolveRule(messages, chosen) {
+   if (chosen === 'comp' || chosen === 'sub') {
+-    const text = chosen === 'sub' ? 'You chose to separate this pair by SubID and LocationID.'
+-      : 'You chose to read this pair as one session.';
++    const text = t(chosen === 'sub' ? 'sessions.choseSub' : 'sessions.choseComp');
+     return { rule: chosen, basis: 'chosen', breaks: null, text };
+   }
+   if (messages.every(message => message.fullKey === messages[0].fullKey)) {
+@@ -58,15 +56,15 @@ function resolveRule(messages, chosen) {
+   const logons = messages.filter(message => message.logon);
+   if (logons.length > 0) {
+     const split = logons.some(message => message.fullKey !== logons[0].fullKey);
+-    const text = split ? 'Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.'
+-      : 'The Logons of this pair carry the same SubIDs and LocationIDs, so it is one session.';
++    const text = t(split ? 'sessions.logonsSplit' : 'sessions.logonsSame');
+     return { rule: split ? 'sub' : 'comp', basis: 'logons', breaks: null, text };
+   }
+   const breaks = sequenceBreaks(messages);
+   const split = breaks.sub < breaks.comp;
+-  const text = `No Logon for this pair. Read as one session its sequence numbers break ${times(breaks.comp)};`
+-    + ` read by SubID and LocationID, ${times(breaks.sub)}.`
+-    + (split ? ' So each is its own session.' : ' So it is one session.');
++  const text = [
++    t('sessions.noLogon'), tn('sessions.breaksComp', breaks.comp), tn('sessions.breaksSub', breaks.sub),
++    t(split ? 'sessions.eachOwn' : 'sessions.oneSession'),
++  ].join(' ');
+   return { rule: split ? 'sub' : 'comp', basis: 'sequence', breaks, text };
+ }
+ 
+@@ -126,13 +124,9 @@ export function applySessionSummaries(sessions, { heartbeatBySession, lifecycleB
+   for (const session of sessions) {
+     const { sawLogon, firstInterval, unreadable, late } = heartbeatBySession.get(session.id);
+     let note = null;
+-    if (!sawLogon) note = 'No Logon in the log, so late heartbeats are not checked.';
+-    else if (firstInterval === null) note = 'The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.';
+-    else if (unreadable > 0) {
+-      const subject = unreadable === 1 ? '1 message has' : `${unreadable} messages have`;
+-      const verb = unreadable === 1 ? 'is' : 'are';
+-      note = `${subject} no readable SendingTime (52) and ${verb} not checked for late heartbeats.`;
+-    }
++    if (!sawLogon) note = t('sessions.noLogonInLog');
++    else if (firstInterval === null) note = t('sessions.noInterval');
++    else if (unreadable > 0) note = tn('sessions.unreadable', unreadable);
+     session.heartbeat = { interval: firstInterval === null ? null : Number(firstInterval), note };
+     session.late = late;
+     const { lastType, restarts } = lifecycleBySession.get(session.id);
+diff --git a/src/timeline.js b/src/timeline.js
+index ec0647e..12a0ef4 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -1,3 +1,4 @@
++import { t } from './i18n/index.js';
+ import { enumName, lookup } from './dictionary.js';
+ import { executionKind } from './execution.js';
+ import { composeSessions } from './sessions.js';
+@@ -24,9 +25,9 @@ function describeReject(event, type, value, carried) {
+     const reference = carried.get(refSeq);
+     if (reference) {
+       event.refNumber = reference.number;
+-      parts.push(`rejects #${reference.number} (${reference.name})`);
++      parts.push(t('timeline.rejects', { number: reference.number, name: reference.name }));
+     } else {
+-      parts.push(`rejects number ${refSeq}, which is not in this log`);
++      parts.push(t('timeline.rejectsMissing', { number: refSeq }));
+     }
+   }
+ 
+@@ -36,15 +37,15 @@ function describeReject(event, type, value, carried) {
+     if (tag) {
+       const number = integer(tag);
+       const name = number === null ? null : lookup(version, number)?.name;
+-      parts.push(name ? `tag ${tag} ${name}` : `tag ${tag}`);
++      parts.push(name ? t('timeline.tagNamed', { tag, name }) : t('timeline.tag', { tag }));
+     }
+   } else {
+     const msgType = value(372);
+-    if (msgType) parts.push(`message type ${msgType}`);
++    if (msgType) parts.push(t('timeline.messageType', { type: msgType }));
+   }
+   const reasonTag = type === '3' ? 373 : 380;
+   const reason = value(reasonTag);
+-  if (reason) parts.push(`reason: ${enumName(version, reasonTag, reason) ?? reason}`);
++  if (reason) parts.push(t('timeline.reason', { reason: enumName(version, reasonTag, reason) ?? reason }));
+   const text = value(58);
+   if (text) parts.push(text);
+   event.detail = parts.length ? parts.join('; ') : null;
+@@ -84,7 +85,7 @@ function subtractRuns(runs, cuts) {
+ 
+ function queueRequest(event, begin, end, version, opposite) {
+   if (begin === null || begin <= 0n || end === null || (end > 0n && end < begin)) {
+-    event.detail = 'the range asked cannot be read';
++    event.detail = t('timeline.badRange');
+     return;
+   }
+   const latest = end === 0n ||
+@@ -99,9 +100,9 @@ function finishRequests(stream) {
+     const resent = mergeRuns(resents);
+     const gapFilled = subtractRuns(mergeRuns(fills), resent);
+     const unanswered = subtractRuns(subtractRuns([[begin, to]], resent), gapFilled);
+-    const parts = [`asked ${begin} to ${latest ? `the latest (${to})` : to}`];
+-    for (const [label, runs] of [['resent', resent], ['gap-filled', gapFilled], ['not answered', unanswered]]) {
+-      if (runs.length) parts.push(`${label} ${runs.map(([lo, hi]) => lo === hi ? `${lo}` : `${lo}-${hi}`).join(', ')}`);
++    const parts = [t(latest ? 'timeline.askedLatest' : 'timeline.asked', { begin, end: to })];
++    for (const [key, runs] of [['timeline.resent', resent], ['timeline.gapFilled', gapFilled], ['timeline.notAnswered', unanswered]]) {
++      if (runs.length) parts.push(t(key, { runs: runs.map(([lo, hi]) => lo === hi ? `${lo}` : `${lo}-${hi}`).join(', ') }));
+     }
+     event.detail = parts.join('; ');
+     event.resend = {
+@@ -147,19 +148,21 @@ function checkHeartbeat(stats, stream, common, type, value, ms) {
+   if (interval === null || ms === null || !previous || previous.ms === null ||
+       BigInt(ms - previous.ms) <= interval * 1200n) return null;
+   stats.late += 1;
+-  const detail = `nothing from ${sender} between ${previous.text.slice(9)} and ${sendingTime.slice(9)}; the interval is ${interval} s`;
++  const detail = t('timeline.late', {
++    sender, from: previous.text.slice(9), to: sendingTime.slice(9), interval,
++  });
+   return { ...common, kind: 'session', name: 'HeartbeatLate', detail };
+ }
+ 
+ function restartDetail(seq, expected, resetsNumbers, resetFlag, previousDay, day) {
+-  let detail = 'restart';
+-  if (resetsNumbers) detail += '; numbers back to 1';
++  const parts = [t('timeline.restart')];
++  if (resetsNumbers) parts.push(t('timeline.backToOne'));
+   else if (seq !== null && expected !== undefined) {
+-    detail += seq === expected ? '; numbers continued' : `; numbers went to ${seq}, expected ${expected}`;
++    parts.push(seq === expected ? t('timeline.continued') : t('timeline.wentTo', { seq, expected }));
+   }
+-  if (resetFlag) detail += '; ResetSeqNumFlag set';
+-  if (resetsNumbers && previousDay !== null && day !== null && day > previousDay) detail += '; daily reset';
+-  return detail;
++  if (resetFlag) parts.push(t('timeline.resetFlag'));
++  if (resetsNumbers && previousDay !== null && day !== null && day > previousDay) parts.push(t('timeline.dailyReset'));
++  return parts.join('; ');
+ }
+ 
+ function trackLifecycle(state, common, type, direction, day) {
+@@ -174,10 +177,10 @@ function trackLifecycle(state, common, type, direction, day) {
+ 
+ function queueTestRequest(event, id, waiting) {
+   if (!id) {
+-    event.detail = 'no TestReqID (112)';
++    event.detail = t('timeline.noTestReqId');
+     return;
+   }
+-  event.detail = 'not answered in this log';
++  event.detail = t('timeline.testNotAnswered');
+   if (!waiting.has(id)) waiting.set(id, []);
+   waiting.get(id).push(event);
+ }
+@@ -185,8 +188,8 @@ function queueTestRequest(event, id, waiting) {
+ function answerTestRequests(event, id, waiting) {
+   const requests = waiting.get(id);
+   if (!requests) return;
+-  event.detail = `answers #${requests[0].number}`;
+-  for (const request of requests) request.detail = `answered by #${event.number}`;
++  event.detail = t('timeline.answers', { number: requests[0].number });
++  for (const request of requests) request.detail = t('timeline.answeredBy', { number: event.number });
+   waiting.delete(id);
+ }
+ 
+@@ -254,18 +257,18 @@ export function buildTimeline(messages, found) {
+         if (possDup) {
+           const first = carried.get(seq);
+           if (first && first.type === type) repeats = first.number;
+-          sequenceEvent('Resent', repeats === null ? `number ${seq} is not in this log before it` : `repeats #${repeats}`);
++          sequenceEvent('Resent', repeats === null ? t('timeline.notBefore', { seq }) : t('timeline.repeats', { number: repeats }));
+         } else {
+-          sequenceEvent('SequenceTooLow', `expected ${expected}, received ${seq}`);
++          sequenceEvent('SequenceTooLow', t('timeline.expected', { expected, seq }));
+         }
+       } else {
+-        if (compare && seq > expected) sequenceEvent('SequenceGap', `expected ${expected}, received ${seq}`);
++        if (compare && seq > expected) sequenceEvent('SequenceGap', t('timeline.expected', { expected, seq }));
+         if (next === null || next <= 0n) {
+           stream.expected = seq + 1n;
+         } else if (!seen || next > expected) {
+           stream.expected = next;
+         } else {
+-          detail = `NewSeqNo ${next} is not above the expected ${expected}; the expected number does not move`;
++          detail = t('timeline.newSeqNo', { next, expected });
+         }
+       }
+     }
+@@ -293,14 +296,14 @@ export function buildTimeline(messages, found) {
+         detail = restartDetail(seq, expectedBefore, resetsNumbers, resetFlag, predecessor.day, day);
+         if (predecessor.type !== '5') {
+           events.push({ ...common, kind: 'session', name: 'RestartWithoutLogout',
+-            detail: `the session's last message, #${predecessor.number}, was not a Logout` });
++            detail: t('timeline.noLogout', { number: predecessor.number }) });
+         }
+       }
+     }
+     const isOrder = type === '8' || Object.hasOwn(ORDER_NAMES, type);
+     let name = null;
+     if (type === '4') name = isGapFill ? 'GapFill' : 'Reset';
+-    else if (type === '8') name = executionKind(message);
++    else if (type === '8') name = executionKind(message, { stableName: true });
+     else if (isOrder) name = ORDER_NAMES[type];
+     else if (Object.hasOwn(SESSION_NAMES, type)) name = SESSION_NAMES[type];
+     // Store the first original carrier's own label, not a diagnostic emitted for its frame.
+diff --git a/src/validate.js b/src/validate.js
+index 75aec8e..210ae85 100644
+--- a/src/validate.js
++++ b/src/validate.js
+@@ -3,6 +3,7 @@ import fix42Data from './dictionary/fix42.js';
+ import fix44Data from './dictionary/fix44.js';
+ import { readGroups } from './groups.js';
+ import { isDecimal } from './decimal.js';
++import { t } from './i18n/index.js';
+ 
+ export { isDecimal };
+ 
+@@ -94,15 +95,15 @@ function definitionFor(beginString, msgType, definitions) {
+ 
+ function fieldLabel(beginString, tag) {
+   const field = lookup(beginString, tag);
+-  return field ? `${field.name} (${tag})` : `Unknown tag ${tag}`;
++  return field ? `${field.name} (${tag})` : t('validate.unknownTag', { tag });
+ }
+ 
+ function valueText(beginString, tag, rule) {
+   const label = fieldLabel(beginString, tag);
+   switch (rule) {
+-    case 'empty_value': return `${label} has no value`;
+-    case 'not_in_code_set': return `${label} has a value that is not in its code set`;
+-    case 'bad_format': return `${label} does not have the form of ${baseType(beginString, tag)}`;
++    case 'empty_value': return t('validate.emptyValue', { label });
++    case 'not_in_code_set': return t('validate.notInCodeSet', { label });
++    case 'bad_format': return t('validate.badFormat', { label, type: baseType(beginString, tag) });
+   }
+ }
+ 
+@@ -125,7 +126,7 @@ export function validate(message) {
+   for (const tag of def?.required ?? version.envelopeRequired) {
+     if (!present.has(tag)) {
+       findings.push({ rule: 'required_missing', tag, index: null,
+-        text: `${fieldLabel(beginString, tag)} is required in ${name} and is missing` });
++        text: t('validate.required', { label: fieldLabel(beginString, tag), name }) });
+     }
+   }
+ 
+@@ -136,7 +137,7 @@ export function validate(message) {
+     if (def && layout.rows[index].depth === 0 && def.allowed.has(tag) && !isUserDefined(tag)) {
+       if (seen.has(tag)) {
+         findings.push({ rule: 'duplicate_tag', tag, index,
+-          text: `${fieldLabel(beginString, tag)} appears more than once` });
++          text: t('validate.duplicate', { label: fieldLabel(beginString, tag) }) });
+       }
+       seen.add(tag);
+     }
+diff --git a/test/logic-i18n.test.js b/test/logic-i18n.test.js
+new file mode 100644
+index 0000000..a6b3f94
+--- /dev/null
++++ b/test/logic-i18n.test.js
+@@ -0,0 +1,1019 @@
++import { expect, test, afterEach } from 'vitest';
++import { setLanguage } from '../src/i18n/index.js';
++import { analyse, analyseRecords } from '../src/analyse.js';
++import { buildMessage } from './helpers/fix.js';
++import { coreRecord } from '../src/core.js';
++import { createPieceReader } from '../src/pieces.js';
++import { executionKind } from '../src/execution.js';
++import { fixReader } from '../src/readers/fix.js';
++import { delimitedReader } from '../src/readers/delimited.js';
++import { checkMessage, splitMessages } from '../src/framing.js';
++import { decode } from '../src/decode.js';
++import { validate } from '../src/validate.js';
++import { readGroups } from '../src/groups.js';
++import fxl77DiagEsCatalog from '../src/i18n/es.js';
++import { sessions } from '../src/sessions.js';
++import { timeline } from '../src/timeline.js';
++import { orderBook } from '../src/orderbook.js';
++import { orderGroups } from '../src/orders.js';
++
++const logMessage = (type, seq, extra, delim = '|') => buildMessage([
++  [8, 'FIX.4.4'], [35, type], [49, 'A'], [56, 'B'], [34, seq], [52, '20260101-00:00:00'], ...extra,
++], { delim });
++const orderMessage = (side, seq, delim) => logMessage('D', seq, [
++  [11, `id${seq}`], [55, 'IBM'], [54, side], [38, '10'], [40, '1'], [60, '20260101-00:00:00'],
++], delim);
++
++test('test_analyse_switching_language_recreates_text_in_current_locale', () => {
++  const bad = logMessage('0', 4, []).replace(/10=\d{3}/, '10=999');
++  const log = orderMessage('Z', 1) + logMessage('0', 3, []) + bad;
++  const project = ({ decoded, errors, sessions, timeline }) => [
++    decoded[0].label, decoded[0].findings.find(f => f.tag === 54).text,
++    errors[0].text, sessions[0].heartbeat.note, timeline.find(e => e.name === 'SequenceGap').detail,
++    executionKind({ fields: [] }),
++  ];
++  const first = analyse(log);
++  expect(project(first)).toEqual([
++    'Message 1: NewOrderSingle', 'Side (54) has a value that is not in its code set',
++    `Message 3: CheckSum mismatch at position ${log.lastIndexOf('10=') + 1}`,
++    'No Logon in the log, so late heartbeats are not checked.', 'expected 2, received 3',
++    'ExecutionReport (no ExecType)',
++  ]);
++  try {
++    setLanguage('es');
++    expect(project(analyse(log))).toEqual([
++      'Mensaje 1: NewOrderSingle', 'Side (54) tiene un valor que no está en su conjunto de códigos',
++      `Mensaje 3: CheckSum no coincide en la posición ${log.lastIndexOf('10=') + 1}`,
++      'No hay Logon en el log, así que no se comprueba si hay retrasos en los Heartbeat.',
++      'se esperaba 2, se recibió 3', 'ExecutionReport (sin ExecType)',
++    ]);
++  } finally {
++    setLanguage('en');
++  }
++  expect(analyse(log)).toEqual(first);
++});
++
++test('test_coreRecord_spanish_unknown_enum_preserves_order_facts', () => {
++  const input = delim => orderMessage('Z', 1, delim) + orderMessage('1', 2, delim);
++  const read = () => {
++    const piece = createPieceReader();
++    const candidates = [...piece.push(new TextEncoder().encode(input('\x01'))).candidates, ...piece.end().candidates];
++    const records = candidates.map(coreRecord);
++    const pasted = analyse(input('|')).decoded;
++    const framed = analyseRecords(records, []).decoded;
++    const sides = result => result.map(row => row.order.shown.side);
++    expect(sides(pasted)).toEqual(['Z', 'Buy']);
++    expect(sides(framed)).toEqual(sides(pasted));
++    expect(framed.map(row => row.order)).toEqual(pasted.map(row => row.order));
++    return { records, pasted };
++  };
++  const en = read();
++  try {
++    setLanguage('es');
++    const es = read();
++    for (const [i, record] of es.records.entries()) {
++      const { label, findings, ...facts } = record;
++      const base = en.records[i];
++      expect(Object.keys(record)).toEqual(Object.keys(base));
++      expect(label).toBe(`Mensaje ${i + 1}: NewOrderSingle`);
++      expect(facts).toEqual(Object.fromEntries(Object.entries(base).filter(([key]) => !['label', 'findings'].includes(key))));
++      expect(findings.map(({ text, ...finding }) => finding)).toEqual(base.findings.map(({ text, ...finding }) => finding));
++    }
++    expect(es.pasted[0].fields.find(f => f.tag === 54).enumName).toBe('valor desconocido');
++    expect(es.records[0].findings.find(f => f.tag === 54).text).toBe('Side (54) tiene un valor que no está en su conjunto de códigos');
++  } finally {
++    setLanguage('en');
++  }
++});
++
++// Reader and framing fixtures.
++
++const fxl77Soh = '\x01';
++
++const fxl77AsBytes = text => Uint8Array.from(text, ch => ch.charCodeAt(0));
++
++function fxl77Message({ delim = fxl77Soh, value = 'test', final = true, badChecksum = false } = {}) {
++  const body = `35=0${fxl77Soh}34=1${fxl77Soh}58=${value}${fxl77Soh}`;
++  const wire = `8=FIX.4.4${fxl77Soh}9=${body.length}${fxl77Soh}${body}`;
++  const sum = Array.from(wire).reduce((total, ch) => total + ch.charCodeAt(0), 0);
++  const checksum = String((sum + Number(badChecksum)) % 256).padStart(3, '0');
++  return `${wire}10=${checksum}${final ? fxl77Soh : ''}`.replaceAll(fxl77Soh, delim);
++}
++
++// Each line is one malformed candidate, covering every framing problem entry.
++const fxl77FramingLines = [
++  `35=0${fxl77Soh}10=000${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}9=5${fxl77Soh}35=0${fxl77Soh}BROKEN${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}9=5${fxl77Soh}0=9${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}35=0${fxl77Soh}9=5${fxl77Soh}34=1${fxl77Soh}10=000${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}9=5${fxl77Soh}35=0${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}9=5${fxl77Soh}35=0${fxl77Soh}10=xx${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}9=abc${fxl77Soh}35=0${fxl77Soh}10=000${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}9=99${fxl77Soh}35=0${fxl77Soh}10=000${fxl77Soh}`,
++  `8=FIX.4.4${fxl77Soh}9=5${fxl77Soh}35=0${fxl77Soh}10=000${fxl77Soh}`,
++];
++const fxl77FramingText = fxl77FramingLines.join('\n');
++
++// Header aliases plus recognised kind/side words (raw input words stay untranslated)
++// and one row whose label cell is empty (the reader's fallback label).
++const fxl77DelimitedText = [
++  'time,type,clordid,orderid,symbol,side,orderqty,price,account,client,executor',
++  '20260101-10:00:00,new,C1,O1,ABC,1,10,100,ACC,DESK,EXCH',
++  '20260101-10:00:01,FILL,C1,O1,ABC,B,10,100,ACC,DESK,EXCH',
++  '20260101-10:00:02,,C2,O2,DEF,S,20,50,ACC,DESK,EXCH',
++  'broken,row',
++].join('\n');
++
++const fxl77BigFixText = (fxl77Message() + '\n').repeat(10_001);
++const fxl77WideDelimitedText = ['Symbol,Side,ClOrdId']
++  .concat(Array.from({ length: 10_001 }, (_, index) => `ABC,B,C${index}`)).join('\n');
++const fxl77PieceText = Array.from({ length: 6 }, () => fxl77Message()).join('\n') + '\n';
++const fxl77BadCard = fxl77Message({ badChecksum: true });
++
++function fxl77ReadPieces(text, widths) {
++  const bytes = fxl77AsBytes(text);
++  const reader = createPieceReader();
++  const candidates = [];
++  let offset = 0;
++  for (let index = 0; offset < bytes.length; index++) {
++    const end = offset + widths[index % widths.length];
++    const result = reader.push(bytes.subarray(offset, end));
++    expect(result.refused).toBeNull();
++    candidates.push(...result.candidates);
++    offset = end;
++  }
++  const last = reader.end();
++  expect(last.refused).toBeNull();
++  return candidates.concat(last.candidates);
++}
++
++function fxl77ReaderSnapshot() {
++  const fixNoun = fixReader.noun;
++  const delimitedNoun = delimitedReader.noun;
++  const fixRead = fixReader.read(fxl77Message());
++  const delimitedRead = delimitedReader.read(fxl77DelimitedText);
++  const framing = fixReader.read(fxl77FramingText).errors;
++  const fixLimit = fixReader.read(fxl77BigFixText).limit;
++  const delimitedLimit = delimitedReader.read(fxl77WideDelimitedText).limit;
++  const pieceRefusal = createPieceReader({ bytes: 1_000_000, messages: 5 }).push(fxl77AsBytes(fxl77PieceText));
++  let cardEmpty;
++  try { fixReader.readCard(new Uint8Array(0)); } catch (error) { cardEmpty = error.message; }
++  let cardBad;
++  try { fixReader.readCard(fxl77AsBytes(fxl77BadCard)); } catch (error) { cardBad = error.message; }
++  return {
++    fixName: fixReader.name,
++    fixNoun: [fixNoun[0], fixNoun[1]],
++    fixEmpty: fixReader.empty,
++    delimitedName: delimitedReader.name,
++    delimitedNoun: [delimitedNoun[0], delimitedNoun[1]],
++    delimitedEmpty: delimitedReader.empty,
++    fixFilters: fixRead.filters.map(filter => filter.label),
++    delimitedFilters: delimitedRead.filters.map(filter => filter.label),
++    delimitedLabels: delimitedRead.decoded.map(record => record.label),
++    delimitedKinds: delimitedRead.decoded.map(record => [record.order.kind, record.order.report, record.order.side]),
++    delimitedClOrdIds: delimitedRead.decoded.map(record => record.order.clOrdId),
++    delimitedHeads: delimitedRead.decoded.map(record => [record.head.from, record.head.to]),
++    delimitedErrors: delimitedRead.errors,
++    framingNumbers: framing.map(error => error.number),
++    framingRules: framing.map(error => error.rule),
++    framingPositions: framing.map(error => error.position),
++    framingTexts: framing.map(error => error.text),
++    cardEmpty,
++    cardBad,
++    fixLimit: { bytes: fixLimit.bytes, messages: fixLimit.messages, warning: fixLimit.warning },
++    delimitedLimit: {
++      bytes: delimitedLimit.bytes, messages: delimitedLimit.messages, warning: delimitedLimit.warning,
++    },
++    piece: {
++      bytes: pieceRefusal.refused.bytes, messages: pieceRefusal.refused.messages, warning: pieceRefusal.refused.warning,
++    },
++  };
++}
++
++// Pinned pre-change English (base cdfcefa) and the literal Spanish catalog result.
++const fxl77FramingRules = [
++  'no_begin_string', 'field_without_equals', 'bad_tag', 'header_order', 'missing_checksum',
++  'checksum_format', 'body_length', 'body_length', 'checksum',
++];
++const fxl77FramingPositions = [1, 33, 55, 70, 111, 131, 148, 177, 214];
++
++const fxl77Expected = {
++  en: {
++    fixName: 'FIX log',
++    fixNoun: ['message', 'messages'],
++    fixEmpty: 'No FIX messages found in the pasted text.',
++    delimitedName: 'Order history (delimited)',
++    delimitedNoun: ['row', 'rows'],
++    delimitedEmpty: 'No rows found in the pasted text.',
++    fixFilters: ['Account', 'SenderCompID', 'SenderSubID', 'TargetCompID', 'TargetSubID'],
++    delimitedFilters: ['Account', 'Client', 'Executor'],
++    delimitedLabels: ['new', 'FILL', 'Row'],
++    delimitedKinds: [['new', false, 'buy'], ['fill', true, 'buy'], ['other', false, 'sell']],
++    delimitedClOrdIds: ['C1', 'C1', 'C2'],
++    delimitedHeads: [['DESK', 'EXCH'], ['EXCH', 'DESK'], ['DESK', 'EXCH']],
++    delimitedErrors: [{ number: 4, position: null, rule: 'columns', text: 'Row 4: 2 values where the header has 11' }],
++    framingNumbers: [1, 2, 3, 4, 5, 6, 7, 8, 9],
++    framingRules: fxl77FramingRules,
++    framingPositions: fxl77FramingPositions,
++    framingTexts: [
++      'Message 1: no BeginString at position 1',
++      "Message 2: field without '=' at position 33",
++      "Message 3: bad tag '0' at position 55",
++      'Message 4: header order wrong at position 70',
++      'Message 5: missing CheckSum (tag 10) at position 111',
++      'Message 6: CheckSum format wrong at position 131',
++      'Message 7: BodyLength (9) not a number at position 148',
++      'Message 8: BodyLength (9) says 99, actual 5 at position 177',
++      'Message 9: CheckSum mismatch at position 214',
++    ],
++    cardEmpty: 'Could not reread the FIX message.',
++    cardBad: 'Message 1: CheckSum mismatch at position 34',
++    fixLimit: { bytes: 410041, messages: 10001, warning: 'Log has 410041 bytes and 10001 message candidates; split the log into smaller chunks.' },
++    delimitedLimit: { bytes: 118922, messages: 10001, warning: 'Text has 118922 bytes and 10001 rows; split it into smaller parts.' },
++    piece: { bytes: 246, messages: 6, warning: 'Log has 246 bytes and 6 message candidates; split the log into smaller chunks.' },
++  },
++  es: {
++    fixName: 'Log FIX',
++    fixNoun: ['mensaje', 'mensajes'],
++    fixEmpty: 'No se han encontrado mensajes FIX en el texto pegado.',
++    delimitedName: 'Historial de órdenes (formato delimitado)',
++    delimitedNoun: ['fila', 'filas'],
++    delimitedEmpty: 'No se han encontrado filas en el texto pegado.',
++    fixFilters: ['Account', 'SenderCompID', 'SenderSubID', 'TargetCompID', 'TargetSubID'],
++    delimitedFilters: ['Account', 'Cliente', 'Ejecutor'],
++    delimitedLabels: ['new', 'FILL', 'Fila'],
++    delimitedKinds: [['new', false, 'buy'], ['fill', true, 'buy'], ['other', false, 'sell']],
++    delimitedClOrdIds: ['C1', 'C1', 'C2'],
++    delimitedHeads: [['DESK', 'EXCH'], ['EXCH', 'DESK'], ['DESK', 'EXCH']],
++    delimitedErrors: [{ number: 4, position: null, rule: 'columns', text: 'Fila 4: 2 valores, pero la cabecera tiene 11' }],
++    framingNumbers: [1, 2, 3, 4, 5, 6, 7, 8, 9],
++    framingRules: fxl77FramingRules,
++    framingPositions: fxl77FramingPositions,
++    framingTexts: [
++      'Mensaje 1: sin BeginString en la posición 1',
++      "Mensaje 2: campo sin '=' en la posición 33",
++      "Mensaje 3: tag incorrecto '0' en la posición 55",
++      'Mensaje 4: orden de la cabecera incorrecto en la posición 70',
++      'Mensaje 5: falta CheckSum (tag 10) en la posición 111',
++      'Mensaje 6: formato de CheckSum incorrecto en la posición 131',
++      'Mensaje 7: BodyLength (9) no es un número en la posición 148',
++      'Mensaje 8: BodyLength (9) indica 99, la longitud real es 5 en la posición 177',
++      'Mensaje 9: CheckSum no coincide en la posición 214',
++    ],
++    cardEmpty: 'No se pudo volver a leer el mensaje FIX.',
++    cardBad: 'Mensaje 1: CheckSum no coincide en la posición 34',
++    fixLimit: { bytes: 410041, messages: 10001, warning: 'El log tiene 410041 bytes y 10001 posibles mensajes; divídalo en partes más pequeñas.' },
++    delimitedLimit: { bytes: 118922, messages: 10001, warning: 'El texto tiene 118922 bytes y 10001 filas; divídalo en partes más pequeñas.' },
++    piece: { bytes: 246, messages: 6, warning: 'El log tiene 246 bytes y 6 posibles mensajes; divídalo en partes más pequeñas.' },
++  },
++};
++
++test('test_log_readers_spanish_input_paths_render_catalog_text', () => {
++  const fixReference = fixReader;
++  const delimitedReference = delimitedReader;
++  try {
++    setLanguage('en');
++    expect(fxl77ReaderSnapshot()).toEqual(fxl77Expected.en);
++
++    setLanguage('es');
++    expect(fixReader).toBe(fixReference);
++    expect(delimitedReader).toBe(delimitedReference);
++    expect(fxl77ReaderSnapshot()).toEqual(fxl77Expected.es);
++
++    setLanguage('en');
++    expect(fxl77ReaderSnapshot()).toEqual(fxl77Expected.en);
++  } finally {
++    setLanguage('en');
++  }
++});
++
++test('test_createPieceReader_spanish_bad_checksum_uses_global_position', () => {
++  try {
++    setLanguage('es');
++    const bad = fxl77Message({ value: 'é', badChecksum: true });
++    // The third message's CheckSum field starts at log offset 239, so its one-based
++    // position is 240: a 209-byte consumed prefix plus the 30-byte field offset.
++    const prefixTarget = 239 - bad.indexOf('10=');
++    expect(bad.indexOf('10=')).toBe(30);
++    expect(prefixTarget).toBe(209);
++    const fixedPrefix = `log header\r\n${fxl77Message()}\r\n${fxl77Message()}\nlast: `;
++    expect(fixedPrefix.length).toBeLessThanOrEqual(prefixTarget);
++    const prefix = fixedPrefix + 'x'.repeat(prefixTarget - fixedPrefix.length);
++    const text = prefix + bad + '\n';
++
++    for (const widths of [[1], [4, 7], [text.length]]) {
++      const candidates = fxl77ReadPieces(text, widths);
++      expect(candidates.map(candidate => candidate.number)).toEqual([1, 2, 3]);
++      expect(candidates[2].offset).toBe(209);
++      expect(candidates.slice(0, 2).map(candidate => candidate.error)).toEqual([null, null]);
++      expect(candidates[2].error).toEqual({
++        number: 3,
++        position: 240,
++        rule: 'checksum',
++        text: 'Mensaje 3: CheckSum no coincide en la posición 240',
++      });
++    }
++  } finally {
++    setLanguage('en');
++  }
++});
++
++const fxl77DiagTime = '20260101-12:00:00';
++
++const fxl77DiagFill = (text, values) =>
++  text.replace(/\{(\w+)\}/g, (_, word) => String(values[word]));
++
++const fxl77DiagFinding = (rule, tag, index, text) => ({ rule, tag, index, text });
++const fxl77DiagRow = (depth = 0, entry = null, starts = false) => ({ depth, entry, starts });
++const fxl77DiagRoots = count => Array.from({ length: count }, () => fxl77DiagRow());
++const fxl77DiagField = (result, tag) => result.fields.find(field => field.tag === tag);
++
++function fxl77DiagFrame(type, body = [], version = 'FIX.4.4', { time = fxl77DiagTime } = {}) {
++  const wire = buildMessage([
++    [8, version], [35, type], [49, 'A'], [56, 'B'], [34, 1],
++    ...(time === null ? [] : [[52, time]]), ...body,
++  ]);
++  const [message] = splitMessages(wire);
++  expect(checkMessage(message, wire)).toBeNull();
++  return message;
++}
++
++afterEach(() => setLanguage('en'));
++
++test('test_fix_diagnostics_spanish_findings_fill_catalog_places', () => {
++  setLanguage('en');
++
++  // Decode fixtures: both supported versions, an unknown MsgType value, and an
++  // unsupported version whose fields have no dictionary entries.
++  const fxl77DiagDecodeFixtures = ['FIX.4.2', 'FIX.4.4'].map(version => ({
++    version,
++    message: fxl77DiagFrame('D', [[18, '1 ZZ'], [99999, 'raw']], version),
++  }));
++  const fxl77DiagUnknownTypeMessage = fxl77DiagFrame('ZZZ');
++  const fxl77DiagUnsupportedMessage = fxl77DiagFrame('A', [], 'FIX.5.0');
++
++  // Validate fixtures. NewOrderSingle needs a real Symbol in 4.2, so the field
++  // positions differ by version; the findings themselves are the same trio.
++  const fxl77DiagOrderBodies = {
++    'FIX.4.2': [
++      [11, 'C1'], [21, '1'], [55, 'ACME'], [54, '1'], [60, fxl77DiagTime],
++      [38, '1e3'], [40, 'Z'], [40, '2'],
++    ],
++    'FIX.4.4': [
++      [11, 'C1'], [54, '1'], [60, fxl77DiagTime], [38, '1e3'], [40, 'Z'], [40, '2'],
++    ],
++  };
++  const fxl77DiagOrderMessages = Object.fromEntries(
++    Object.entries(fxl77DiagOrderBodies).map(([version, body]) => [
++      version, fxl77DiagFrame('D', body, version),
++    ]),
++  );
++  const fxl77DiagEmptyAndUnknown = fxl77DiagFrame('0', [[112, ''], [4999, '']]);
++  const fxl77DiagMissingRequired = fxl77DiagFrame('0', [], 'FIX.4.4', { time: null });
++  const fxl77DiagDisallowedSymbol = fxl77DiagFrame('0', [[55, 'ACME']]);
++
++  const fxl77DiagOrderBase = [[11, 'C1'], [54, '1'], [60, fxl77DiagTime], [40, '2']];
++  const fxl77DiagGroupFirst = fxl77DiagFrame('D', [
++    ...fxl77DiagOrderBase, [453, 2], [448, 'P1'], [447, 'D'], [447, 'D'],
++  ]);
++  const fxl77DiagGroupCountOne = fxl77DiagFrame('D', [
++    ...fxl77DiagOrderBase, [453, 2], [448, 'P1'],
++  ]);
++  const fxl77DiagGroupCountOther = fxl77DiagFrame('D', [
++    ...fxl77DiagOrderBase, [453, 3], [448, 'P1'], [448, 'P2'],
++  ]);
++  const fxl77DiagGroupDuplicateCount = fxl77DiagFrame('D', [
++    ...fxl77DiagOrderBase, [453, 1], [448, 'P1'], [55, 'X'], [453, 1], [448, 'P2'], [448, 'P3'],
++  ]);
++  const fxl77DiagGroupOutside = fxl77DiagFrame('D', [
++    [453, 1], [448, 'P1'], [11, 'C1'], [447, 'D'], [54, '1'], [60, fxl77DiagTime], [40, '2'],
++  ]);
++  const fxl77DiagEntryRequired = fxl77DiagFrame('E', [
++    [66, 'L1'], [68, 2], [73, 2], [11, 'A'], [67, 1], [54, '1'], [11, 'B'], [55, 'X'],
++  ]);
++
++  // Direct readGroups fixtures: a 4.2 allocation group and a 4.4 party group.
++  const fxl77DiagGroups42Message = fxl77DiagFrame('D', [
++    [11, 'C1'], [21, '1'], [55, 'ACME'], [54, '1'], [60, fxl77DiagTime],
++    [78, 2], [79, 'A'], [80, 1],
++  ], 'FIX.4.2');
++  const fxl77DiagGroups44Message = fxl77DiagFrame('D', [
++    ...fxl77DiagOrderBase, [453, 2], [448, 'P1'], [447, 'D'],
++  ]);
++
++  // --- Pinned pre-change English -------------------------------------------
++  for (const { version, message } of fxl77DiagDecodeFixtures) {
++    const result = decode(message, '');
++    expect(result.supported, version).toBe(true);
++    expect(result.label, version).toBe('Message 1: NewOrderSingle');
++    expect(fxl77DiagField(result, 35), version).toEqual({
++      tag: 35, name: 'MsgType', value: 'D', enumName: 'NewOrderSingle', known: true,
++    });
++    expect(fxl77DiagField(result, 18), version).toEqual({
++      tag: 18, name: 'ExecInst', value: '1 ZZ', enumName: 'NotHeld, unknown value', known: true,
++    });
++    expect(fxl77DiagField(result, 99999), version).toEqual({
++      tag: 99999, name: 'Unknown tag 99999', value: 'raw', enumName: null, known: false,
++    });
++  }
++
++  const fxl77DiagUnknownTypeEn = decode(fxl77DiagUnknownTypeMessage, '');
++  expect(fxl77DiagUnknownTypeEn.label).toBe('Message 1: unknown value');
++  expect(fxl77DiagField(fxl77DiagUnknownTypeEn, 35).enumName).toBe('unknown value');
++
++  const fxl77DiagUnsupportedEn = decode(fxl77DiagUnsupportedMessage, '');
++  expect(fxl77DiagUnsupportedEn.supported).toBe(false);
++  expect(fxl77DiagUnsupportedEn.beginString).toBe('FIX.5.0');
++  expect(fxl77DiagUnsupportedEn.label).toBe('Message 1: unsupported version FIX.5.0');
++  expect(fxl77DiagUnsupportedEn.fields.map(field => field.name)).toEqual(
++    fxl77DiagUnsupportedMessage.fields.map(({ tag }) => `Unknown tag ${tag}`),
++  );
++  expect(
++    fxl77DiagUnsupportedEn.fields.every(field => field.known === false && field.enumName === null),
++  ).toBe(true);
++
++  expect(validate(fxl77DiagOrderMessages['FIX.4.2'])).toEqual([
++    fxl77DiagFinding('bad_format', 38, 12, 'OrderQty (38) does not have the form of Qty'),
++    fxl77DiagFinding('not_in_code_set', 40, 13, 'OrdType (40) has a value that is not in its code set'),
++    fxl77DiagFinding('duplicate_tag', 40, 14, 'OrdType (40) appears more than once'),
++  ]);
++  expect(validate(fxl77DiagOrderMessages['FIX.4.4'])).toEqual([
++    fxl77DiagFinding('bad_format', 38, 10, 'OrderQty (38) does not have the form of Qty'),
++    fxl77DiagFinding('not_in_code_set', 40, 11, 'OrdType (40) has a value that is not in its code set'),
++    fxl77DiagFinding('duplicate_tag', 40, 12, 'OrdType (40) appears more than once'),
++  ]);
++
++  expect(validate(fxl77DiagEmptyAndUnknown)).toEqual([
++    fxl77DiagFinding('empty_value', 112, 7, 'TestReqID (112) has no value'),
++    fxl77DiagFinding('not_in_message', 4999, 8, 'Unknown tag 4999 is not defined for Heartbeat in FIX.4.4'),
++    fxl77DiagFinding('empty_value', 4999, 8, 'Unknown tag 4999 has no value'),
++  ]);
++  expect(validate(fxl77DiagMissingRequired)).toEqual([
++    fxl77DiagFinding('required_missing', 52, null, 'SendingTime (52) is required in Heartbeat and is missing'),
++  ]);
++  expect(validate(fxl77DiagDisallowedSymbol)).toEqual([
++    fxl77DiagFinding('not_in_message', 55, 7, 'Symbol (55) is not defined for Heartbeat in FIX.4.4'),
++  ]);
++
++  expect(validate(fxl77DiagGroupFirst)).toEqual([
++    fxl77DiagFinding('group_first', 447, 14, 'A NoPartyIDs entry must start with PartyID (448)'),
++  ]);
++  expect(validate(fxl77DiagGroupCountOne)).toEqual([
++    fxl77DiagFinding('group_count', 453, 11, 'NoPartyIDs (453) says 2, 1 entry found'),
++  ]);
++  expect(validate(fxl77DiagGroupCountOther)).toEqual([
++    fxl77DiagFinding('group_count', 453, 11, 'NoPartyIDs (453) says 3, 2 entries found'),
++  ]);
++  expect(validate(fxl77DiagGroupDuplicateCount)).toEqual([
++    fxl77DiagFinding('duplicate_tag', 453, 14, 'NoPartyIDs (453) appears more than once'),
++    fxl77DiagFinding('group_count', 453, 14, 'NoPartyIDs (453) says 1, 2 entries found'),
++  ]);
++  expect(validate(fxl77DiagGroupOutside)).toEqual([
++    fxl77DiagFinding('group_outside', 447, 10, 'PartyIDSource (447) belongs to the NoPartyIDs group and appears outside it'),
++  ]);
++  expect(validate(fxl77DiagEntryRequired)).toEqual([
++    fxl77DiagFinding('required_missing', 394, null, 'BidType (394) is required in NewOrderList and is missing'),
++    fxl77DiagFinding('required_missing', 67, 13, 'ListSeqNo (67) is required in each NoOrders entry and is missing from entry 2'),
++    fxl77DiagFinding('required_missing', 54, 13, 'Side (54) is required in each NoOrders entry and is missing from entry 2'),
++  ]);
++
++  const fxl77DiagGroups42En = readGroups(fxl77DiagGroups42Message);
++  expect(fxl77DiagGroups42En.findings).toEqual([
++    fxl77DiagFinding('group_count', 78, 12, 'NoAllocs (78) says 2, 1 entry found'),
++  ]);
++  expect(fxl77DiagGroups42En.rows).toEqual([
++    ...fxl77DiagRoots(13), fxl77DiagRow(1, 1, true), fxl77DiagRow(1, 1), fxl77DiagRow(),
++  ]);
++
++  const fxl77DiagGroups44En = readGroups(fxl77DiagGroups44Message);
++  expect(fxl77DiagGroups44En.findings).toEqual([
++    fxl77DiagFinding('group_count', 453, 11, 'NoPartyIDs (453) says 2, 1 entry found'),
++  ]);
++  expect(fxl77DiagGroups44En.rows).toEqual([
++    ...fxl77DiagRoots(12), fxl77DiagRow(1, 1, true), fxl77DiagRow(1, 1), fxl77DiagRow(),
++  ]);
++
++  expect(readGroups(fxl77DiagUnsupportedMessage)).toEqual({
++    rows: fxl77DiagRoots(fxl77DiagUnsupportedMessage.fields.length),
++    findings: [],
++  });
++  expect(validate(fxl77DiagUnsupportedMessage)).toEqual([]);
++
++  // --- Spanish: every entry comes from the catalog, its places filled ------
++  setLanguage('es');
++
++  for (const { version, message } of fxl77DiagDecodeFixtures) {
++    const result = decode(message, '');
++    expect(result.label, version).toBe(fxl77DiagFill(fxl77DiagEsCatalog['decode.label'], {
++      number: 1, title: 'NewOrderSingle',
++    }));
++    expect(fxl77DiagField(result, 35), version).toEqual({
++      tag: 35, name: 'MsgType', value: 'D', enumName: 'NewOrderSingle', known: true,
++    });
++    expect(fxl77DiagField(result, 18), version).toEqual({
++      tag: 18,
++      name: 'ExecInst',
++      value: '1 ZZ',
++      enumName: ['NotHeld', fxl77DiagEsCatalog['decode.unknownValue']].join(', '),
++      known: true,
++    });
++    expect(fxl77DiagField(result, 99999), version).toEqual({
++      tag: 99999,
++      name: fxl77DiagFill(fxl77DiagEsCatalog['decode.unknownTag'], { tag: 99999 }),
++      value: 'raw',
++      enumName: null,
++      known: false,
++    });
++  }
++
++  const fxl77DiagUnknownTypeEs = decode(fxl77DiagUnknownTypeMessage, '');
++  expect(fxl77DiagUnknownTypeEs.label).toBe(
++    fxl77DiagFill(fxl77DiagEsCatalog['decode.label'], {
++      number: 1, title: fxl77DiagEsCatalog['decode.unknownValue'],
++    }),
++  );
++  expect(fxl77DiagField(fxl77DiagUnknownTypeEs, 35).enumName).toBe(
++    fxl77DiagEsCatalog['decode.unknownValue'],
++  );
++
++  const fxl77DiagUnsupportedEs = decode(fxl77DiagUnsupportedMessage, '');
++  expect(fxl77DiagUnsupportedEs.label).toBe(
++    fxl77DiagFill(fxl77DiagEsCatalog['decode.label'], {
++      number: 1,
++      title: fxl77DiagFill(fxl77DiagEsCatalog['decode.unsupported'], { version: 'FIX.5.0' }),
++    }),
++  );
++  expect(fxl77DiagUnsupportedEs.fields.map(field => field.name)).toEqual(
++    fxl77DiagUnsupportedMessage.fields.map(({ tag }) =>
++      fxl77DiagFill(fxl77DiagEsCatalog['decode.unknownTag'], { tag })),
++  );
++
++  const fxl77DiagOrderSpanish = (badIndex, codeIndex, duplicateIndex) => [
++    fxl77DiagFinding('bad_format', 38, badIndex,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.badFormat'], {
++        label: 'OrderQty (38)', type: 'Qty',
++      })),
++    fxl77DiagFinding('not_in_code_set', 40, codeIndex,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.notInCodeSet'], {
++        label: 'OrdType (40)',
++      })),
++    fxl77DiagFinding('duplicate_tag', 40, duplicateIndex,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.duplicate'], {
++        label: 'OrdType (40)',
++      })),
++  ];
++  expect(validate(fxl77DiagOrderMessages['FIX.4.2']))
++    .toEqual(fxl77DiagOrderSpanish(12, 13, 14));
++  expect(validate(fxl77DiagOrderMessages['FIX.4.4']))
++    .toEqual(fxl77DiagOrderSpanish(10, 11, 12));
++
++  const fxl77DiagUnknown4999 = fxl77DiagFill(
++    fxl77DiagEsCatalog['groups.unknownTag'], { tag: 4999 },
++  );
++  expect(validate(fxl77DiagEmptyAndUnknown)).toEqual([
++    fxl77DiagFinding('empty_value', 112, 7,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.emptyValue'], {
++        label: 'TestReqID (112)',
++      })),
++    fxl77DiagFinding('not_in_message', 4999, 8,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.notInMessage'], {
++        label: fxl77DiagUnknown4999, name: 'Heartbeat', version: 'FIX.4.4',
++      })),
++    fxl77DiagFinding('empty_value', 4999, 8,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.emptyValue'], {
++        label: fxl77DiagUnknown4999,
++      })),
++  ]);
++  expect(validate(fxl77DiagMissingRequired)).toEqual([
++    fxl77DiagFinding('required_missing', 52, null,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.required'], {
++        label: 'SendingTime (52)', name: 'Heartbeat',
++      })),
++  ]);
++  expect(validate(fxl77DiagDisallowedSymbol)).toEqual([
++    fxl77DiagFinding('not_in_message', 55, 7,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.notInMessage'], {
++        label: 'Symbol (55)', name: 'Heartbeat', version: 'FIX.4.4',
++      })),
++  ]);
++
++  expect(validate(fxl77DiagGroupFirst)).toEqual([
++    fxl77DiagFinding('group_first', 447, 14,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.first'], {
++        group: 'NoPartyIDs', label: 'PartyID (448)',
++      })),
++  ]);
++  expect(validate(fxl77DiagGroupCountOne)).toEqual([
++    fxl77DiagFinding('group_count', 453, 11,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.count.one'], {
++        label: 'NoPartyIDs (453)', value: 2, count: 1,
++      })),
++  ]);
++  expect(validate(fxl77DiagGroupCountOther)).toEqual([
++    fxl77DiagFinding('group_count', 453, 11,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.count.other'], {
++        label: 'NoPartyIDs (453)', value: 3, count: 2,
++      })),
++  ]);
++  expect(validate(fxl77DiagGroupDuplicateCount)).toEqual([
++    fxl77DiagFinding('duplicate_tag', 453, 14,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.duplicate'], {
++        label: 'NoPartyIDs (453)',
++      })),
++    fxl77DiagFinding('group_count', 453, 14,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.count.other'], {
++        label: 'NoPartyIDs (453)', value: 1, count: 2,
++      })),
++  ]);
++  expect(validate(fxl77DiagGroupOutside)).toEqual([
++    fxl77DiagFinding('group_outside', 447, 10,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.outside'], {
++        label: 'PartyIDSource (447)', group: 'NoPartyIDs',
++      })),
++  ]);
++  expect(validate(fxl77DiagEntryRequired)).toEqual([
++    fxl77DiagFinding('required_missing', 394, null,
++      fxl77DiagFill(fxl77DiagEsCatalog['validate.required'], {
++        label: 'BidType (394)', name: 'NewOrderList',
++      })),
++    fxl77DiagFinding('required_missing', 67, 13,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.requiredInEntry'], {
++        label: 'ListSeqNo (67)', group: 'NoOrders', entry: 2,
++      })),
++    fxl77DiagFinding('required_missing', 54, 13,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.requiredInEntry'], {
++        label: 'Side (54)', group: 'NoOrders', entry: 2,
++      })),
++  ]);
++
++  const fxl77DiagGroups42Es = readGroups(fxl77DiagGroups42Message);
++  expect(fxl77DiagGroups42Es.findings).toEqual([
++    fxl77DiagFinding('group_count', 78, 12,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.count.one'], {
++        label: 'NoAllocs (78)', value: 2, count: 1,
++      })),
++  ]);
++  expect(fxl77DiagGroups42Es.rows).toEqual(fxl77DiagGroups42En.rows);
++
++  const fxl77DiagGroups44Es = readGroups(fxl77DiagGroups44Message);
++  expect(fxl77DiagGroups44Es.findings).toEqual([
++    fxl77DiagFinding('group_count', 453, 11,
++      fxl77DiagFill(fxl77DiagEsCatalog['groups.count.one'], {
++        label: 'NoPartyIDs (453)', value: 2, count: 1,
++      })),
++  ]);
++  expect(fxl77DiagGroups44Es.rows).toEqual(fxl77DiagGroups44En.rows);
++
++  expect(readGroups(fxl77DiagUnsupportedMessage)).toEqual({
++    rows: fxl77DiagRoots(fxl77DiagUnsupportedMessage.fields.length),
++    findings: [],
++  });
++  expect(validate(fxl77DiagUnsupportedMessage)).toEqual([]);
++});
++
++// Session, timeline and order-book fixtures.
++
++const fxl77DetailsFields = entries => entries.map(([tag, value]) => ({ tag, value }));
++const fxl77DetailsEnd = (compId, subId = '', locationId = '') => ({ compId, subId, locationId });
++const fxl77DetailsKey = (version = 'FIX.4.4', a = 'A', b = 'B') => JSON.stringify([version, a, b]);
++
++function fxl77DetailsSession(number, {
++  version = 'FIX.4.4', a = fxl77DetailsEnd('A'), b = fxl77DetailsEnd('B'),
++  seq = '', type = '0', dup = '', time = '',
++} = {}) {
++  return {
++    number,
++    fields: fxl77DetailsFields([
++      [8, version], [49, a.compId], [50, a.subId], [142, a.locationId],
++      [56, b.compId], [57, b.subId], [143, b.locationId], [34, seq], [35, type], [43, dup], [52, time],
++    ].filter(([, value]) => value !== null)),
++  };
++}
++
++const fxl77DetailsNumbered = (...entries) => entries.map(([subId, seq], index) =>
++  fxl77DetailsSession(index + 1, { a: fxl77DetailsEnd('A', subId), b: fxl77DetailsEnd('B'), seq: String(seq) }));
++
++function fxl77DetailsLogon(number, interval, time = '20261130-10:00:00') {
++  const message = fxl77DetailsSession(number, { type: 'A', time });
++  message.fields.push({ tag: 108, value: interval });
++  return message;
++}
++
++function fxl77DetailsMessage(number, type, seq, extras = [], version = 'FIX.4.4', sender = 'BUY', target = 'SELL') {
++  return { number, fields: fxl77DetailsFields([[8, version], [35, type], [49, sender], [56, target], [34, seq], ...extras]) };
++}
++
++const fxl77DetailsRecord = (number, order, extra = {}) => ({
++  number, session: 1, repeats: null,
++  order: {
++    executor: 'venue', orderId: 'O1', counts: true, report: true, state: null, tif: null,
++    shown: { status: null, rejReason: null }, ...order,
++  },
++  ...extra,
++});
++
++const fxl77DetailsFill = (number, lastQty, lastPx, order = {}, extra = {}) => fxl77DetailsRecord(number, {
++  kind: 'fill', execId: `E${number}`, state: 'partiallyFilled', lastQty, lastPx, ...order,
++}, extra);
++
++const fxl77DetailsBook = decoded => orderBook(decoded, orderGroups(decoded));
++
++const fxl77DetailsChoiceLog = () => [
++  fxl77DetailsSession(1, { a: fxl77DetailsEnd('A', 'X'), b: fxl77DetailsEnd('B') }),
++  fxl77DetailsSession(2, { a: fxl77DetailsEnd('B'), b: fxl77DetailsEnd('A', 'X') }),
++];
++
++const fxl77DetailsLogonsDiffer = () => [
++  fxl77DetailsSession(1, { a: fxl77DetailsEnd('A', 'X'), b: fxl77DetailsEnd('B'), type: 'A', seq: '1' }),
++  fxl77DetailsSession(2, { a: fxl77DetailsEnd('A', 'Y'), b: fxl77DetailsEnd('B'), type: 'A', seq: '1' }),
++];
++
++const fxl77DetailsLogonsMatch = () => [
++  fxl77DetailsSession(1, { a: fxl77DetailsEnd('A', 'X'), b: fxl77DetailsEnd('B'), type: 'A', seq: '1' }),
++  fxl77DetailsSession(2, { a: fxl77DetailsEnd('B'), b: fxl77DetailsEnd('A', 'X'), type: 'A', seq: '1' }),
++  fxl77DetailsSession(3, { a: fxl77DetailsEnd('A', 'Y'), b: fxl77DetailsEnd('B'), seq: '1' }),
++];
++
++const fxl77DetailsHeartbeat = log => sessions(log).sessions[0].heartbeat;
++
++const fxl77DetailsRejectLog = () => [
++  fxl77DetailsMessage(1, 'A', 1),
++  fxl77DetailsMessage(2, 'A', 1, [], 'FIX.4.4', 'SELL', 'BUY'),
++  fxl77DetailsMessage(3, 'D', 2, [[11, 'C1']]),
++  fxl77DetailsMessage(4, '3', 2, [[45, 2], [371, 38], [373, 5], [58, 'bad qty']], 'FIX.4.4', 'SELL', 'BUY'),
++];
++
++const fxl77DetailsResendLog = () => [
++  fxl77DetailsMessage(1, '2', 1, [[7, 5], [16, 12]]),
++  fxl77DetailsMessage(2, '0', 5, [[43, 'Y']], 'FIX.4.4', 'SELL', 'BUY'),
++  fxl77DetailsMessage(3, '0', 6, [[43, 'Y']], 'FIX.4.4', 'SELL', 'BUY'),
++  fxl77DetailsMessage(4, '0', 7, [[43, 'Y']], 'FIX.4.4', 'SELL', 'BUY'),
++  fxl77DetailsMessage(5, '4', 8, [[123, 'Y'], [36, 10]], 'FIX.4.4', 'SELL', 'BUY'),
++  fxl77DetailsMessage(6, '0', 10, [[43, 'Y']], 'FIX.4.4', 'SELL', 'BUY'),
++];
++
++const fxl77DetailsRestartLog = () => [
++  fxl77DetailsMessage(1, '0', 3, [[52, '20260101-10:00:00']]),
++  fxl77DetailsMessage(2, 'A', 1, [[52, '20260102-10:00:00'], [141, 'Y']]),
++];
++
++const fxl77DetailsLateLog = () => [
++  fxl77DetailsMessage(1, 'A', 1, [[52, '20260101-10:00:00'], [108, '30']], 'FIX.4.4', 'BUY', 'BRK'),
++  fxl77DetailsMessage(2, '0', 2, [[52, '20260101-10:00:00']], 'FIX.4.4', 'BUY', 'BRK'),
++  fxl77DetailsMessage(3, '0', 3, [[52, '20260101-10:00:37']], 'FIX.4.4', 'BUY', 'BRK'),
++];
++
++const fxl77DetailsTestRequestLog = () => [
++  fxl77DetailsMessage(1, '1', 1, [[112, 'X']]),
++  fxl77DetailsMessage(2, '0', 1, [[112, 'X']], 'FIX.4.4', 'SELL', 'BUY'),
++  fxl77DetailsMessage(3, '1', 2),
++];
++
++const fxl77DetailsRestartedBook = () => fxl77DetailsBook([
++  fxl77DetailsRecord(1, { kind: 'new', report: false, orderQty: '100' }),
++  fxl77DetailsFill(2, '10', '10', { cumQty: '10', avgPx: '10' }),
++  fxl77DetailsFill(3, null, '10', { cumQty: '50', avgPx: '12.5' }),
++  fxl77DetailsFill(4, '10', '15', { cumQty: '70', avgPx: '14' }),
++]);
++
++const fxl77DetailsReferenceBook = () => fxl77DetailsBook([
++  fxl77DetailsFill(1, '10', '10', { cumQty: '10' }),
++  fxl77DetailsRecord(2, { kind: 'tradeCancel', execRefId: 'E9', execId: 'E2', cumQty: '10' }),
++]);
++
++const fxl77DetailsManyFillsBook = () => fxl77DetailsBook([
++  ...Array.from({ length: 12 }, (_, index) => fxl77DetailsFill(index + 1, '1', '1', { cumQty: String(index + 1) })),
++  fxl77DetailsRecord(13, { kind: 'other', state: 'partiallyFilled', cumQty: '13' }),
++]);
++
++function fxl77DetailsTerminal(tif, state, quantities) {
++  const rows = [fxl77DetailsRecord(1, { kind: 'new', report: false, orderQty: '100', tif })];
++  let cumulative = 0;
++  quantities.forEach((quantity, index) => {
++    cumulative += quantity;
++    rows.push(fxl77DetailsFill(index + 2, String(quantity), '10', { cumQty: String(cumulative) }));
++  });
++  const status = state === 'filled' ? 'Filled' : 'Cancelled';
++  rows.push(fxl77DetailsRecord(rows.length + 1, {
++    kind: 'other', state, cumQty: String(cumulative), shown: { status, rejReason: null },
++  }));
++  return fxl77DetailsBook(rows).orders[0].ended;
++}
++
++const fxl77DetailsNamesLog = () => [
++  fxl77DetailsMessage(1, 'A', 1, [[52, '20260101-10:00:00'], [108, '30']]),
++  fxl77DetailsMessage(2, '0', 2, [[52, '20260101-10:00:00']]),
++  fxl77DetailsMessage(3, '8', 3, [[52, '20260101-10:00:00'], [150, 'F'], [11, 'C1'], [37, 'O1'], [17, 'E1'],
++    [39, '2'], [55, 'ACME'], [54, '1'], [32, '100'], [31, '10'], [14, '100'], [151, '0'], [6, '10']]),
++  fxl77DetailsMessage(4, '8', 4, [[52, '20260101-10:00:00'], [150, 'Z'], [11, 'C1'], [37, 'O1'], [17, 'E2'], [39, '1']]),
++  fxl77DetailsMessage(5, '8', 5, [[52, '20260101-10:00:00'], [11, 'C1'], [37, 'O1'], [17, 'E3'], [39, '1']]),
++  fxl77DetailsMessage(6, '0', 8, [[52, '20260101-10:00:37']]),
++  fxl77DetailsMessage(7, '3', 1, [[45, 3], [371, 38], [373, 5]], 'FIX.4.4', 'SELL', 'BUY'),
++];
++
++const fxl77DetailsStatusBook = () => fxl77DetailsBook([
++  fxl77DetailsRecord(1, {
++    kind: 'other', state: 'cancelled', leavesQty: '5', shown: { status: 'Cancelled', rejReason: null },
++  }),
++]);
++
++test('test_fix_analysis_spanish_details_preserve_joins_and_log_text', () => {
++  setLanguage('en');
++  try {
++    // Pinned pre-change English for every fixture used below.
++    expect(sessions(fxl77DetailsChoiceLog(), { [fxl77DetailsKey()]: 'sub' }).pairs[0].text)
++      .toBe('You chose to separate this pair by SubID and LocationID.');
++    expect(sessions(fxl77DetailsChoiceLog(), { [fxl77DetailsKey()]: 'comp' }).pairs[0].text)
++      .toBe('You chose to read this pair as one session.');
++    expect(sessions(fxl77DetailsLogonsDiffer()).pairs[0].text)
++      .toBe('Logons of this pair carry different SubIDs or LocationIDs, so each is its own session.');
++    expect(sessions(fxl77DetailsLogonsMatch()).pairs[0].text)
++      .toBe('The Logons of this pair carry the same SubIDs and LocationIDs, so it is one session.');
++
++    const sequencePrefix = 'No Logon for this pair. Read as one session its sequence numbers break ';
++    expect(sessions(fxl77DetailsNumbered(['X', 1], ['Y', 1], ['X', 2], ['Y', 2])).pairs[0].text)
++      .toBe(`${sequencePrefix}2 times; read by SubID and LocationID, 0 times. So each is its own session.`);
++    expect(sessions(fxl77DetailsNumbered(['X', 1], ['Y', 2], ['X', 2])).pairs[0].text)
++      .toBe(`${sequencePrefix}1 time; read by SubID and LocationID, 0 times. So each is its own session.`);
++
++    expect(fxl77DetailsHeartbeat([fxl77DetailsSession(1)]))
++      .toEqual({ interval: null, note: 'No Logon in the log, so late heartbeats are not checked.' });
++    expect(fxl77DetailsHeartbeat([fxl77DetailsLogon(1, '0', null), fxl77DetailsLogon(2, 'abc', null), fxl77DetailsSession(3)]))
++      .toEqual({ interval: null, note: 'The Logon has no usable HeartBtInt (108), so late heartbeats are not checked.' });
++    expect(fxl77DetailsHeartbeat([fxl77DetailsLogon(1, '30'), fxl77DetailsSession(2, { seq: '2', time: null })]))
++      .toEqual({ interval: 30, note: '1 message has no readable SendingTime (52) and is not checked for late heartbeats.' });
++    expect(fxl77DetailsHeartbeat([
++      fxl77DetailsLogon(1, '30'), fxl77DetailsSession(2, { seq: '2', time: 'bad' }), fxl77DetailsSession(3, { seq: '3', time: null }),
++    ])).toEqual({ interval: 30, note: '2 messages have no readable SendingTime (52) and are not checked for late heartbeats.' });
++
++    const englishReject = timeline(fxl77DetailsRejectLog());
++    expect(englishReject.find(event => event.name === 'SessionReject').detail)
++      .toBe('rejects #3 (NewOrder); tag 38 OrderQty; reason: ValueIsIncorrect; bad qty');
++    expect(timeline([fxl77DetailsMessage(1, 'A', 1), fxl77DetailsMessage(2, 'A', 1, [], 'FIX.4.4', 'SELL', 'BUY'),
++      fxl77DetailsMessage(3, '3', 2, [[45, 99]], 'FIX.4.4', 'SELL', 'BUY')])
++      .find(event => event.name === 'SessionReject').detail)
++      .toBe('rejects number 99, which is not in this log');
++
++    expect(timeline(fxl77DetailsResendLog()).find(event => event.name === 'ResendRequest').detail)
++      .toBe('asked 5 to 12; resent 5-7, 10; gap-filled 8-9; not answered 11-12');
++    expect(timeline([fxl77DetailsMessage(1, '2', 1, [[7, 0], [16, 3]])])
++      .find(event => event.name === 'ResendRequest').detail)
++      .toBe('the range asked cannot be read');
++
++    const englishRestart = timeline(fxl77DetailsRestartLog());
++    expect(englishRestart.find(event => event.name === 'Logon').detail)
++      .toBe('restart; numbers back to 1; ResetSeqNumFlag set; daily reset');
++    expect(englishRestart.find(event => event.name === 'RestartWithoutLogout').detail)
++      .toBe("the session's last message, #1, was not a Logout");
++    expect(timeline([fxl77DetailsMessage(1, '0', 7), fxl77DetailsMessage(2, 'A', 8)])
++      .find(event => event.name === 'Logon').detail).toBe('restart; numbers continued');
++
++    expect(timeline([fxl77DetailsMessage(1, '0', 2), fxl77DetailsMessage(2, '0', 5)])
++      .find(event => event.name === 'SequenceGap').detail).toBe('expected 3, received 5');
++    expect(timeline(fxl77DetailsLateLog()).find(event => event.name === 'HeartbeatLate').detail)
++      .toBe('nothing from BUY between 10:00:00 and 10:00:37; the interval is 30 s');
++
++    const englishTests = timeline(fxl77DetailsTestRequestLog());
++    expect(englishTests.map(event => [event.number, event.name, event.detail])).toEqual([
++      [1, 'TestRequest', 'answered by #2'],
++      [2, 'Heartbeat', 'answers #1'],
++      [3, 'TestRequest', 'no TestReqID (112)'],
++    ]);
++
++    const englishRestarted = fxl77DetailsRestartedBook();
++    expect(englishRestarted.notes.get(3)).toEqual(['Not checked: this fill has no usable quantity or price.']);
++    expect(englishRestarted.findings.get(4)).toEqual([
++      { rule: 'cum_qty', tag: null, index: null,
++        text: 'CumQty is 70; the fills give 60 (#3 for 50, #4).', from: [3, 4] },
++      { rule: 'avg_px', tag: null, index: null,
++        text: 'AvgPx is 14; the fills give ≈12.91666667 (#3 for 50, #4).', from: [3, 4] },
++    ]);
++    expect(fxl77DetailsReferenceBook().notes.get(2))
++      .toEqual(['Not checked: it cancels or corrects an execution that is not in the log before it.']);
++    expect(fxl77DetailsManyFillsBook().findings.get(13))
++      .toContainEqual({ rule: 'cum_qty', tag: null, index: null,
++        text: 'CumQty is 13; the fills give 12 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 and 2 more).',
++        from: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
++    expect(fxl77DetailsTerminal('fok', 'filled', [100])).toBe('filled in full');
++    expect(fxl77DetailsTerminal('fok', 'cancelled', [40])).toBe('filled in part, the rest cancelled');
++    expect(fxl77DetailsTerminal('ioc', 'cancelled', [0])).toBe('cancelled without a fill');
++
++    setLanguage('es');
++
++    expect(sessions(fxl77DetailsChoiceLog(), { [fxl77DetailsKey()]: 'sub' }).pairs[0].text)
++      .toBe('Ha elegido separar este par por SubID y LocationID.');
++    expect(sessions(fxl77DetailsChoiceLog(), { [fxl77DetailsKey()]: 'comp' }).pairs[0].text)
++      .toBe('Ha elegido leer este par como una sola sesión.');
++    expect(sessions(fxl77DetailsLogonsDiffer()).pairs[0].text)
++      .toBe('Los Logon de este par llevan SubID o LocationID distintos, así que cada uno es una sesión propia.');
++    expect(sessions(fxl77DetailsLogonsMatch()).pairs[0].text)
++      .toBe('Los Logon de este par llevan los mismos SubID y LocationID, así que es una sola sesión.');
++
++    const sequenceSpanish = 'No hay Logon para este par. Leído como una sola sesión, la secuencia se interrumpe ';
++    expect(sessions(fxl77DetailsNumbered(['X', 1], ['Y', 1], ['X', 2], ['Y', 2])).pairs[0].text)
++      .toBe(`${sequenceSpanish}2 veces; separado por SubID y LocationID, 0 veces. Así que cada uno es una sesión propia.`);
++    expect(sessions(fxl77DetailsNumbered(['X', 1], ['Y', 2], ['X', 2])).pairs[0].text)
++      .toBe(`${sequenceSpanish}1 vez; separado por SubID y LocationID, 0 veces. Así que cada uno es una sesión propia.`);
++
++    expect(fxl77DetailsHeartbeat([fxl77DetailsSession(1)])).toEqual({
++      interval: null, note: 'No hay Logon en el log, así que no se comprueba si hay retrasos en los Heartbeat.',
++    });
++    expect(fxl77DetailsHeartbeat([fxl77DetailsLogon(1, '0', null), fxl77DetailsLogon(2, 'abc', null), fxl77DetailsSession(3)]))
++      .toEqual({ interval: null, note: 'El Logon no tiene un HeartBtInt (108) utilizable, así que no se comprueba si hay retrasos en los Heartbeat.' });
++    expect(fxl77DetailsHeartbeat([fxl77DetailsLogon(1, '30'), fxl77DetailsSession(2, { seq: '2', time: null })]))
++      .toEqual({ interval: 30, note: '1 mensaje no tiene un SendingTime (52) legible y queda fuera de la comprobación de retrasos en los Heartbeat.' });
++    expect(fxl77DetailsHeartbeat([
++      fxl77DetailsLogon(1, '30'), fxl77DetailsSession(2, { seq: '2', time: 'bad' }), fxl77DetailsSession(3, { seq: '3', time: null }),
++    ])).toEqual({ interval: 30, note: '2 mensajes no tienen un SendingTime (52) legible y quedan fuera de la comprobación de retrasos en los Heartbeat.' });
++
++    expect(timeline(fxl77DetailsRejectLog()).find(event => event.name === 'SessionReject').detail)
++      .toBe('rechaza #3 (NewOrder); tag 38 OrderQty; motivo: ValueIsIncorrect; bad qty');
++    expect(timeline([fxl77DetailsMessage(1, 'A', 1), fxl77DetailsMessage(2, 'A', 1, [], 'FIX.4.4', 'SELL', 'BUY'),
++      fxl77DetailsMessage(3, '3', 2, [[45, 99]], 'FIX.4.4', 'SELL', 'BUY')])
++      .find(event => event.name === 'SessionReject').detail)
++      .toBe('rechaza el mensaje número 99, que no está en este log');
++
++    expect(timeline(fxl77DetailsResendLog()).find(event => event.name === 'ResendRequest').detail)
++      .toBe('pidió de 5 a 12; reenviados 5-7, 10; cubiertos con GapFill 8-9; sin respuesta 11-12');
++    expect(timeline([fxl77DetailsMessage(1, '2', 1, [[7, 0], [16, 3]])])
++      .find(event => event.name === 'ResendRequest').detail)
++      .toBe('no se puede leer el rango solicitado');
++
++    const spanishRestart = timeline(fxl77DetailsRestartLog());
++    expect(spanishRestart.find(event => event.name === 'Logon').detail)
++      .toBe('reinicio; los números vuelven a 1; ResetSeqNumFlag activado; reinicio diario');
++    expect(spanishRestart.find(event => event.name === 'RestartWithoutLogout').detail)
++      .toBe('el último mensaje de la sesión, #1, no fue un Logout');
++    expect(timeline([fxl77DetailsMessage(1, '0', 7), fxl77DetailsMessage(2, 'A', 8)])
++      .find(event => event.name === 'Logon').detail).toBe('reinicio; los números continúan');
++
++    expect(timeline([fxl77DetailsMessage(1, '0', 2), fxl77DetailsMessage(2, '0', 5)])
++      .find(event => event.name === 'SequenceGap').detail).toBe('se esperaba 3, se recibió 5');
++    expect(timeline(fxl77DetailsLateLog()).find(event => event.name === 'HeartbeatLate').detail)
++      .toBe('ningún mensaje de BUY entre 10:00:00 y 10:00:37; el intervalo es de 30 s');
++
++    expect(timeline(fxl77DetailsTestRequestLog()).map(event => [event.number, event.name, event.detail])).toEqual([
++      [1, 'TestRequest', 'respondido por #2'],
++      [2, 'Heartbeat', 'responde a #1'],
++      [3, 'TestRequest', 'sin TestReqID (112)'],
++    ]);
++
++    const spanishRestarted = fxl77DetailsRestartedBook();
++    expect(spanishRestarted.notes.get(3))
++      .toEqual(['No comprobado: a esta ejecución le falta una cantidad o un precio utilizable.']);
++    expect(spanishRestarted.findings.get(4)).toEqual([
++      { rule: 'cum_qty', tag: null, index: null,
++        text: 'CumQty es 70; las ejecuciones dan 60 (#3 por 50, #4).', from: [3, 4] },
++      { rule: 'avg_px', tag: null, index: null,
++        text: 'AvgPx es 14; las ejecuciones dan ≈12.91666667 (#3 por 50, #4).', from: [3, 4] },
++    ]);
++    expect(fxl77DetailsReferenceBook().notes.get(2))
++      .toEqual(['No comprobado: cancela o corrige una ejecución que no aparece antes en el log.']);
++    expect(fxl77DetailsManyFillsBook().findings.get(13))
++      .toContainEqual({ rule: 'cum_qty', tag: null, index: null,
++        text: 'CumQty es 13; las ejecuciones dan 12 (#1, #2, #3, #4, #5, #6, #7, #8, #9, #10 y 2 más).',
++        from: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
++    expect(fxl77DetailsTerminal('fok', 'filled', [100])).toBe('ejecutada por completo');
++    expect(fxl77DetailsTerminal('fok', 'cancelled', [40])).toBe('ejecutada en parte, el resto cancelado');
++    expect(fxl77DetailsTerminal('ioc', 'cancelled', [0])).toBe('cancelada sin ejecución');
++  } finally {
++    setLanguage('en');
++  }
++});
++
++test('test_timeline_spanish_details_keep_fix_names_and_event_names', () => {
++  const shape = events => events.map(event => [event.number, event.name, event.kind, event.repeats]);
++  setLanguage('en');
++  try {
++    const english = timeline(fxl77DetailsNamesLog());
++    expect(shape(english)).toEqual([
++      [1, 'Logon', 'session', null],
++      [2, 'Heartbeat', 'session', null],
++      [3, 'Fill', 'order', null],
++      [4, 'ExecutionReport (ExecType Z)', 'order', null],
++      [5, 'ExecutionReport (no ExecType)', 'order', null],
++      [6, 'SequenceGap', 'session', null],
++      [6, 'HeartbeatLate', 'session', null],
++      [6, 'Heartbeat', 'session', null],
++      [7, 'SessionReject', 'session', null],
++    ]);
++    const englishReject = english.find(event => event.name === 'SessionReject').detail;
++    expect(englishReject).toBe('rejects #3 (Fill); tag 38 OrderQty; reason: ValueIsIncorrect');
++    const englishStatus = fxl77DetailsStatusBook().findings.get(1)[0].text;
++    expect(englishStatus).toBe('LeavesQty is 5; it is 0 for an order that is Cancelled.');
++
++    setLanguage('es');
++    const spanish = timeline(fxl77DetailsNamesLog());
++    expect(shape(spanish)).toEqual(shape(english));
++    const spanishReject = spanish.find(event => event.name === 'SessionReject').detail;
++    expect(spanishReject).toBe('rechaza #3 (Fill); tag 38 OrderQty; motivo: ValueIsIncorrect');
++    expect(spanishReject).toContain('#3 (Fill)');
++    expect(spanishReject).toContain('tag 38 OrderQty');
++    expect(spanishReject).toContain('ValueIsIncorrect');
++    expect(spanish.find(event => event.name === 'SequenceGap').detail).toBe('se esperaba 6, se recibió 8');
++    const spanishStatus = fxl77DetailsStatusBook().findings.get(1)[0].text;
++    expect(spanishStatus).toBe('LeavesQty es 5; es 0 para una orden con estado Cancelled.');
++  } finally {
++    setLanguage('en');
++  }
++});
+-- 
+2.43.0
+

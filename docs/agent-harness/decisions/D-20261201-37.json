@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-37",
+  "action": "release",
+  "repo": "recon-desk",
+  "key": "RCD-6",
+  "reason": "The runner holds the queue after RCD-6 for expected hidden tests not passing. The cause is known and handled: one failure was the reviewer's own test asking for a route of RCD-8 (corrected by D-20261201-34), the other three are faults of the product that the fix ticket RCD-6A corrects (loaded by D-20261201-35). No hidden test that passed before fails now (the runner names no regression). RCD-7 stays held by D-20261201-33 until RCD-6A has landed, so releasing lets only RCD-6A run."
+}

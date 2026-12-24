@@ -1,0 +1,7 @@
+{
+  "id": "D-20261202-1",
+  "action": "rerun_mutation",
+  "repo": "recon-desk",
+  "key": "RCD-9",
+  "reason": "RCD-9's mutation run counted 215 of 236 mutants as timeouts: mutmut started one worker per CPU core (16), each test session starts its own PostgreSQL, and too many at once missed mutmut's time limit. The kit with the worker limit (8ac9a702bcae84df6e1fbc6b070615dfad601ada, branch j33-review-steps, jobs J-20261202-2 and J-20261202-3) is deployed: Ubay Gonzalez, 2026-12-02, 'deployed', in answer to the request to run harness-deploy on that commit. No card runs: the queue is empty. Report-only; it changes nothing on the trusted repository."
+}

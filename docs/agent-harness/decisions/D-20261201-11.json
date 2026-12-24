@@ -1,0 +1,6 @@
+{
+  "id": "D-20261201-11",
+  "action": "release",
+  "key": "FXL-54",
+  "reason": "FXL-54 landed with the hidden suite at 780 of 780 on trusted main ce931f1. The six regressions the runner names are not failing tests: they are the names of five rounding tests of acc-pick and one of acc-trades that D-20261201-9 replaced on purpose (four decimals became exact figures to eight, PRD AC-045 as reworded on Ubay Gonzalez's answer of 2026-12-01, 'ok on recommended'). None of the six names is in the copies any more; the tests that replace them pass. Release the queue."
+}

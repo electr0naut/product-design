@@ -1,0 +1,8 @@
+{
+  "id": "D-20261202-16",
+  "action": "approve_test_edit",
+  "key": "FXL-65",
+  "head": "247a115f729cd6f2a10a7922e04a96a88827cc69",
+  "files": ["test/static-checks.test.js"],
+  "reason": "FXL-65-block-t_f5253e61-1: the fix pass put six existing calls of auditSource back to their one-argument form, as they are on base, and added five lines of new assertions to a test this ticket's own first pass added. That follows the review's proven finding F1 (the first pass had edited existing tests to pass a path). In the whole ticket's diff of this file no base line is changed or removed; the only change is two new tests. Gates passed at this head; the mutation run gave no result (stryker exit 1)."
+}

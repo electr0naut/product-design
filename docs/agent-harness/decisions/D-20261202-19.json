@@ -1,0 +1,6 @@
+{
+  "id": "D-20261202-19",
+  "action": "release",
+  "key": "FXL-65",
+  "reason": "The hold after FXL-65 is for four hidden tests the runner saw fail (see D-20261202-18). On the landed code at 247a115 all four pass alone and in a full run of the 900 tests in a throwaway container, so they are not regressions of the product; they were made steady and the copies refreshed by D-20261202-18. Note for the record: the mutation run of FXL-65 gave no result (stryker exit 1) and the gates passed without it."
+}

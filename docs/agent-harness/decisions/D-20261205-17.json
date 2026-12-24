@@ -1,0 +1,7 @@
+{
+  "id": "D-20261205-17",
+  "action": "refresh_copies",
+  "key": "FXL-73",
+  "commit": "8d53ac14fbed9b574a2bc144a39e08e768867918",
+  "reason": "acc-pick 'a thousand averages on a half at the ninth decimal' walks the trading summary 200 rows a page (design section 70), so on FXL-73's code it draws five pages (1.7 s in a throwaway container, 0.7 s before FXL-73) and the VM's hidden run, beside a Recon Desk card, most likely passed vitest's default five seconds. It now has 60 seconds, like the 450-message tests; no assertion changes. Passes 10 of 10 on the landed code (FXL-72 tree plus FXL-73.patch). No FIX Lens card runs (the queue holds after FXL-73; only RCD-13's planner runs, in the other repository)."
+}

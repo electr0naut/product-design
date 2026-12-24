@@ -1,0 +1,8 @@
+{
+  "id": "D-20261204-2",
+  "action": "load_tickets",
+  "key": "FXL-67",
+  "tickets": ["FXL-67", "FXL-68", "FXL-69"],
+  "commit": "e9616f53f3131f22a91f3f3e02fb874c256abdf3",
+  "reason": "Phase 3 step 2 (several files, rotation and gzip: US-021), from technical design sections 62 to 67, approved by Ubay Gonzalez on 2026-12-04 (\"approved\", to the draft and the seven decisions of section 67). FXL-67 blocked by FXL-66, FXL-68 by FXL-67, FXL-69 by FXL-68. Loaded after Claude's weekly window reset at 18:00 UTC. Changes no approved document."
+}

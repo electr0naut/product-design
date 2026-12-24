@@ -1,0 +1,6 @@
+{
+  "id": "D-20261202-14",
+  "action": "release",
+  "key": "FXL-64",
+  "reason": "The hold after FXL-64 is for two hidden tests the runner saw fail (see D-20261202-13). On the landed code at 1f47c58 both pass alone and in a full run of the 900 tests in a throwaway container, so they are not regressions of the product; the two tests were made steady and the copies refreshed by D-20261202-13. FXL-64's own hidden files pass (877 expected, 877 passed). Note for the record: the mutation run of FXL-64 gave no result (stryker exit 1) and the gates passed without it."
+}

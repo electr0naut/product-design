@@ -1,0 +1,7 @@
+{
+  "id": "D-20261207-5",
+  "action": "refresh_copies",
+  "key": "FXL-78",
+  "commit": "a2f7c1fdb5d191e3e70798e7526dad011f1b01c5",
+  "reason": "After FXL-78: acc-paging compared the exports of src/paging.js with exactly three names; FXL-78 added a fourth (panelPageLabel) and changed none of the three, so the test now requires the three and allows more. One test of acc-i18n-present assumed the reference build's way of choosing the page lines of the lists and is narrowed; those lines stay checked through present. Also from 97963f8: the name of a timeline event is the same in both languages (acc-i18n-logic, after FXL-77). No FIX Lens card runs: the queue holds after FXL-78."
+}

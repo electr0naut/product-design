@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-21",
+  "action": "hold",
+  "repo": "recon-desk",
+  "key": "RCD-4",
+  "reason": "The same pause as D-20261201-20, which was rejected because RCD-3 had already started: a stop between tickets so that a harness fix can be deployed while no card runs (RULES.md: the harness is never changed while a card that uses it is running). RCD-1 and RCD-2 landed with every gate green but no mutation result; the fix is kit commit ccaf9fb (J-20261201-5, proof 949 passed, 3 skipped; reviewed, identical to the reviewer's change). RCD-3 is running and finishes first. The hold is released once Ubay Gonzalez has deployed that commit."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "D-20261130-3",
+  "action": "load_tickets",
+  "key": "FXL-47",
+  "tickets": ["FXL-47"],
+  "commit": "f7cbb58eae963d10c2a654b623e962993ffe4a5e",
+  "reason": "v2.0 step 3b, the delimited reader (PRD US-019, AC-104; design sections 34, 37 and 42; section 42 approved by Ubay Gonzalez on 2026-11-30, 'approved'; the guessed columns of section 37 accepted by him on 2026-11-29, '2 yes for now'). FXL-47 is blocked by FXL-46, which is finished (606 of 625). The copies are refreshed from this commit by D-20261130-1."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "D-20261206-7",
+  "action": "unblock_once",
+  "repo": "fix-lens",
+  "key": "FXL-75",
+  "card": "t_754eb10f",
+  "reason": "FXL-75-block-t_754eb10f-1: the planner asked for leave to move the second loop's static assertions too, including the checks on src/present.js, while preserving the gzip behaviour assertions. The amended ticket (082afa2, in ticket.md by D-20261206-6) says exactly that. Let the planner card run once more. If it blocks again, report and stop."
+}

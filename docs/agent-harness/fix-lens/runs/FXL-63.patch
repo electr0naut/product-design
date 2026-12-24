@@ -1,0 +1,638 @@
+From c02bdc1050a92b39120a1b31c2207ee2b3f626c6 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 2 Dec 2026 19:11:25 +0100
+Subject: [PATCH] FXL-63 Analyse compact FIX core records
+
+---
+ src/analyse.js             |   5 +
+ src/core.js                | 104 +++++++++++++
+ src/execution.js           |   4 +-
+ src/facts.js               |  24 +--
+ src/readers/fix.js         |   6 +-
+ src/sessions.js            |  21 +--
+ src/timeline.js            |   7 +-
+ test/core.test.js          | 300 +++++++++++++++++++++++++++++++++++++
+ test/static-checks.test.js |   2 +-
+ 9 files changed, 436 insertions(+), 37 deletions(-)
+ create mode 100644 src/core.js
+ create mode 100644 test/core.test.js
+
+diff --git a/src/analyse.js b/src/analyse.js
+index 0e19f3b..3803f70 100644
+--- a/src/analyse.js
++++ b/src/analyse.js
+@@ -59,6 +59,11 @@ export function analyse(text, options = {}, readerId) {
+   return withOrders(readerFor(text, readerId).read(text, options));
+ }
+ 
++export function analyseRecords(records, errors, options = {}) {
++  const reader = READERS.find(reader => reader.id === 'fix');
++  return withOrders(reader.readRecords(records, errors, options));
++}
++
+ export function reanalyse(result, options = {}) {
+   const reader = READERS.find(reader => reader.id === result.reader.id);
+   if (!reader?.reread) return result;
+diff --git a/src/core.js b/src/core.js
+new file mode 100644
+index 0000000..1358a0e
+--- /dev/null
++++ b/src/core.js
+@@ -0,0 +1,104 @@
++import { decode } from './decode.js';
++import { validate } from './validate.js';
++
++export const KEPT_TAGS = Object.freeze([
++  1, 6, 7, 8, 11, 14, 16, 17, 19, 20, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 43, 44, 45, 49, 50, 52, 54,
++  55, 56, 57, 58, 59, 60, 103, 108, 112, 122, 123, 141, 142, 143, 150, 151, 371, 372, 373, 380, 790,
++]);
++
++const slots = new Map(KEPT_TAGS.map((tag, index) => [tag, index]));
++const emptyFindings = Object.freeze([]);
++const nonAscii = /[^\x00-\x7f]/;
++const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
++const encoder = new TextEncoder();
++const orderIdTags = new Set([11, 37, 41]);
++
++/** Interpret the piece reader's one-character-per-byte values, without lossy decoding. */
++export function textOf(value) {
++  if (!nonAscii.test(value)) return value;
++  const bytes = new Uint8Array(value.length);
++  for (let i = 0; i < value.length; i++) bytes[i] = value.charCodeAt(i);
++  try {
++    return utf8.decode(bytes);
++  } catch {
++    return value;
++  }
++}
++
++const fieldOf = (message, tag) => message.fields.find(field => field.tag === tag);
++const fieldText = fields => JSON.stringify(fields.map(({ tag, value }) => [tag, value]));
++const hex = word => (word >>> 0).toString(16).padStart(8, '0');
++
++// Two 64-bit FNV-1a passes, in opposite byte orders with distinct starting states.
++// Split each state into 32-bit words. The prime is 2^40 + 435; low * 435 fits
++// exactly in a JS number, so its upper bits give the carry into the high word.
++function digest(text) {
++  const bytes = nonAscii.test(text) ? encoder.encode(text) : null;
++  const length = bytes?.length ?? text.length;
++  let hi = 0xcbf29ce4, lo = 0x84222325;
++  let reverseHi = 0x6c62272e, reverseLo = 0x07bb0142;
++  for (let i = 0; i < length; i++) {
++    const j = length - 1 - i;
++    lo = (lo ^ (bytes ? bytes[i] : text.charCodeAt(i))) >>> 0;
++    reverseLo = (reverseLo ^ (bytes ? bytes[j] : text.charCodeAt(j))) >>> 0;
++    const forwardProduct = lo * 435;
++    const reverseProduct = reverseLo * 435;
++    hi = (Math.imul(hi, 435) + (lo << 8) + Math.floor(forwardProduct / 0x100000000)) | 0;
++    reverseHi = (Math.imul(reverseHi, 435) + (reverseLo << 8) + Math.floor(reverseProduct / 0x100000000)) | 0;
++    lo = forwardProduct | 0;
++    reverseLo = reverseProduct | 0;
++  }
++  return hex(hi) + hex(lo) + hex(reverseHi) + hex(reverseLo);
++}
++
++/** Keep only the data that later FIX analysis needs. */
++export function coreRecord({ number, offset, length, line, fields }) {
++  const candidate = { number, fields: fields.map(({ tag, value }) => {
++    const text = textOf(value);
++    // Kept substrings must not pin the piece reader's entire backing string.
++    return { tag, value: text === value && text.length > 12 && slots.has(tag) ? text.split('').join('') : text };
++  }) };
++  const decoded = decode(candidate);
++  const findings = validate(candidate);
++  const values = [];
++  let meanings;
++  for (const { tag, value, enumName } of decoded.fields) {
++    const slot = slots.get(tag);
++    if (slot === undefined || values[slot] !== undefined) continue;
++    values[slot] = value;
++    if (enumName !== null && enumName !== 'unknown value') (meanings ??= [])[slot] = enumName;
++  }
++  const { label, beginString, supported } = decoded;
++  return {
++    number, offset, length, line, label, beginString, supported, values, meanings,
++    findings: findings.length ? findings : emptyFindings,
++    identity: digest(fieldText(candidate.fields)),
++  };
++}
++
++export function valueOf(message, tag) {
++  if (!Object.hasOwn(message, 'identity')) return fieldOf(message, tag)?.value ?? null;
++  const slot = slots.get(tag);
++  if (slot === undefined) throw new Error(`Tag ${tag} is not kept in FIX core records`);
++  return message.values[slot] ?? null;
++}
++
++export function identityOf(message) {
++  return message.identity ?? fieldText(message.fields);
++}
++
++export function shownValueOf(message, tag) {
++  if (Object.hasOwn(message, 'identity')) return message.meanings?.[slots.get(tag)] ?? valueOf(message, tag);
++  const field = fieldOf(message, tag);
++  return field?.enumName && field.enumName !== 'unknown value' ? field.enumName : field?.value ?? null;
++}
++
++/** Details for paste display only, not retained in core records. */
++export function linkedFields(message) {
++  if (Object.hasOwn(message, 'identity')) return {};
++  return { fields: message.fields.map(field => {
++    const { tag, value } = field;
++    const identifier = orderIdTags.has(tag) && value !== '' && !(tag === 37 && value === 'NONE');
++    return identifier && field.link !== true ? { ...field, link: true } : field;
++  }) };
++}
+diff --git a/src/execution.js b/src/execution.js
+index 6b719a8..50c49ef 100644
+--- a/src/execution.js
++++ b/src/execution.js
+@@ -1,6 +1,8 @@
++import { valueOf } from './core.js';
++
+ /** Classify a FIX ExecutionReport using the first raw value of each tag. */
+ export function executionKind(message) {
+-  const value = tag => message.fields.find(field => field.tag === tag)?.value ?? null;
++  const value = tag => valueOf(message, tag);
+   const version = value(8);
+   const execType = value(150);
+ 
+diff --git a/src/facts.js b/src/facts.js
+index a30f835..5b43791 100644
+--- a/src/facts.js
++++ b/src/facts.js
+@@ -1,4 +1,5 @@
+ import { executionKind } from './execution.js';
++import { linkedFields, shownValueOf, valueOf } from './core.js';
+ 
+ const orderIdTags = [11, 37, 41];
+ const requestKinds = new Map([
+@@ -22,15 +23,8 @@ const timeInForce = new Map([['3', 'ioc'], ['4', 'fok']]);
+ 
+ /** Project the reader-neutral facts of a decoded FIX message without mutating it. */
+ export function facts(message) {
+-  const first = new Map();
+-  for (const field of message.fields) {
+-    if (!first.has(field.tag)) first.set(field.tag, field);
+-  }
+-  const value = tag => first.get(tag)?.value ?? null;
+-  const shown = tag => {
+-    const field = first.get(tag);
+-    return field?.enumName && field.enumName !== 'unknown value' ? field.enumName : field?.value ?? null;
+-  };
++  const value = tag => valueOf(message, tag);
++  const shown = tag => shownValueOf(message, tag);
+   const time = value(52);
+   const from = value(49);
+   const to = value(56);
+@@ -39,19 +33,15 @@ export function facts(message) {
+   const filterValues = {
+     account, senderCompId: from, senderSubId: value(50), targetCompId: to, targetSubId: value(57),
+   };
+-  const fields = message.fields.map(field => {
+-    const { tag, value } = field;
+-    const identifier = orderIdTags.includes(tag) && value !== '' && !(tag === 37 && value === 'NONE');
+-    return identifier && field.link !== true ? { ...field, link: true } : field;
+-  });
++  const links = linkedFields(message);
+ 
+   const type = value(35);
+   const report = type === '8';
+   // Logon, Heartbeat and Reject never describe an order, even if they carry identifiers.
+   const sessionOnly = type === 'A' || type === '0' || type === '3';
+   const orderWithoutIds = report || type === 'D' || type === 'H';
+-  if (sessionOnly || (!orderWithoutIds && !orderIdTags.some(tag => first.has(tag)))) {
+-    return { head, order: null, filterValues, fields };
++  if (sessionOnly || (!orderWithoutIds && !orderIdTags.some(tag => value(tag) !== null))) {
++    return { head, order: null, filterValues, ...links };
+   }
+ 
+   const reversed = report || type === '9';
+@@ -70,5 +60,5 @@ export function facts(message) {
+     shown: { side: shown(54), type: shown(40), status: shown(39), rejReason: shown(103) },
+     counts: message.supported === true && (message.repeats === null || message.repeats === undefined),
+   };
+-  return { head, order, filterValues, fields };
++  return { head, order, filterValues, ...links };
+ }
+diff --git a/src/readers/fix.js b/src/readers/fix.js
+index 8e96dd1..1ca5d18 100644
+--- a/src/readers/fix.js
++++ b/src/readers/fix.js
+@@ -42,6 +42,10 @@ function read(text, chosen) {
+   return reread({ ok: true, limit, messages, errors, decoded, ...metadata }, chosen);
+ }
+ 
++function readRecords(records, errors, chosen) {
++  return reread({ ok: true, messages: records, errors, decoded: records, ...readerMetadata() }, chosen);
++}
++
+ const sessionCounts = {
+   SequenceGap: 'gaps', SequenceTooLow: 'tooLow', ResendRequest: 'resends',
+   SessionReject: 'rejects', BusinessReject: 'rejects',
+@@ -88,4 +92,4 @@ function detect(text) {
+   return 0;
+ }
+ 
+-export const fixReader = { ...reader, detect, read, reread };
++export const fixReader = { ...reader, detect, read, readRecords, reread };
+diff --git a/src/sessions.js b/src/sessions.js
+index 3d9274c..9199182 100644
+--- a/src/sessions.js
++++ b/src/sessions.js
+@@ -1,16 +1,9 @@
+ import { buildTimeline } from './timeline.js';
++import { identityOf, valueOf } from './core.js';
+ 
+-const sessionTags = new Set([8, 49, 50, 142, 56, 57, 143, 34, 35, 43, 52]);
+-
+-// A structured key preserves field order, duplicate tags and checksum without delimiter collisions.
+-export const fieldIdentity = fields => JSON.stringify(fields.map(({ tag, value }) => [tag, value]));
+-
+-function readMessage({ number, fields }) {
+-  const values = new Map();
+-  for (const { tag, value } of fields) {
+-    if (sessionTags.has(tag) && !values.has(tag)) values.set(tag, value);
+-  }
+-  const value = tag => values.get(tag) ?? '';
++function readMessage(message) {
++  const { number } = message;
++  const value = tag => valueOf(message, tag) ?? '';
+   const end = (comp, sub, loc) => ({ compId: value(comp), subId: value(sub), locationId: value(loc) });
+   const sender = end(49, 50, 142);
+   const target = end(56, 57, 143);
+@@ -19,7 +12,7 @@ function readMessage({ number, fields }) {
+   const beginString = value(8);
+   const compIds = [sender.compId, target.compId];
+   return {
+-    number, fields, sender, target, senderKey, beginString, compIds,
++    number, message, sender, target, senderKey, beginString, compIds,
+     pairKey: JSON.stringify([beginString, ...[...compIds].sort()]),
+     fullKey: JSON.stringify([senderKey, targetKey].sort()),
+     seq: value(34), logon: value(35) === 'A', possDup: value(43) === 'Y', time: value(52),
+@@ -38,10 +31,10 @@ function sequenceBreaks(messages) {
+   const subStreams = new Map();
+   const breaks = { comp: 0, sub: 0 };
+   const seen = new Set();
+-  for (const { seq, possDup, sender, senderKey, fullKey, fields } of messages) {
++  for (const { seq, possDup, sender, senderKey, fullKey, message } of messages) {
+     if (possDup || seq === '' || /\D/.test(seq)) continue;
+     // Identical fields imply the same endpoints under either candidate rule.
+-    const key = fieldIdentity(fields);
++    const key = identityOf(message);
+     if (seen.has(key)) continue;
+     seen.add(key);
+     const number = BigInt(seq);
+diff --git a/src/timeline.js b/src/timeline.js
+index 3655754..ec0647e 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -1,6 +1,7 @@
+ import { enumName, lookup } from './dictionary.js';
+ import { executionKind } from './execution.js';
+-import { composeSessions, fieldIdentity } from './sessions.js';
++import { composeSessions } from './sessions.js';
++import { identityOf, valueOf } from './core.js';
+ 
+ // Keep timeline labels independent of dictionary enum names.
+ const SESSION_NAMES = {
+@@ -212,7 +213,7 @@ export function buildTimeline(messages, found) {
+     return streams.get(key);
+   }
+   for (const message of messages) {
+-    const value = tag => message.fields.find(field => field.tag === tag)?.value ?? null;
++    const value = tag => valueOf(message, tag);
+     const type = value(35);
+     const seqNum = value(34);
+     const { session, direction } = found.of.get(message.number);
+@@ -222,7 +223,7 @@ export function buildTimeline(messages, found) {
+     };
+     const isGapFill = type === '4' && value(123) === 'Y';
+     const stream = streamFor(session, direction);
+-    const identity = fieldIdentity(message.fields);
++    const identity = identityOf(message);
+     let repeats = stream.firstByFields.get(identity) ?? null;
+     let detail = null;
+ 
+diff --git a/test/core.test.js b/test/core.test.js
+new file mode 100644
+index 0000000..00a90ef
+--- /dev/null
++++ b/test/core.test.js
+@@ -0,0 +1,300 @@
++import { beforeEach, expect, test } from 'vitest';
++import { serialize } from 'node:v8';
++import * as analysis from '../src/analyse.js';
++import { createPieceReader } from '../src/pieces.js';
++import { orderGroups } from '../src/orders.js';
++import { applyFilters, filterOptions } from '../src/filters.js';
++import { leftOutFills, tradeSummary } from '../src/summary.js';
++import { buildMessage } from './helpers/fix.js';
++
++const loadCore = import.meta.glob('../src/core.js')['../src/core.js'];
++let core;
++beforeEach(async () => {
++  expect(loadCore, 'core record module').toBeTypeOf('function');
++  core = await loadCore();
++});
++
++const encoder = new TextEncoder();
++const time = '20260101-12:00:00';
++function frame(type, seq, body = [], { from = 'A', to = 'B', version = 'FIX.4.4', delim = '|' } = {}) {
++  return buildMessage([[8, version], [35, type], [34, seq], [49, from], [56, to], [52, time], ...body], { delim });
++}
++
++function candidates(bytes, size = 8192) {
++  const reader = createPieceReader();
++  const result = [];
++  function collect(batch) {
++    if (batch.refused) throw new Error(batch.refused.warning);
++    for (const candidate of batch.candidates) result.push(candidate);
++  }
++  for (let i = 0; i < bytes.length; i += size) collect(reader.push(bytes.subarray(i, i + size)));
++  collect(reader.end());
++  return result;
++}
++
++function inputs(log, size, bytes = encoder.encode(log)) {
++  const records = [], errors = [];
++  for (const candidate of candidates(bytes, size)) {
++    if (candidate.error) errors.push(candidate.error);
++    else records.push(core.coreRecord(candidate));
++  }
++  return { records, errors };
++}
++
++function cleanCandidate(log) {
++  const [candidate] = candidates(encoder.encode(log));
++  expect(candidate.error).toBeNull();
++  return candidate;
++}
++
++const pick = (obj, keys) => Object.fromEntries(keys.split(' ').filter(k => Object.hasOwn(obj, k)).map(k => [k, obj[k]]));
++const annotations = message => pick(message,
++  'number label beginString supported findings session direction repeats head order filterValues notes also answer answers');
++function projection(result, filters) {
++  const { decoded } = result;
++  const shown = applyFilters(decoded, filters);
++  const visible = new Set(shown.map(m => m.number));
++  return {
++    ...pick(result, 'ok reader has sessions pairs timeline orders errors filters'),
++    decoded: decoded.map(annotations), filtered: shown.map(annotations), choices: filterOptions(decoded),
++    groups: orderGroups(decoded), summary: tradeSummary(decoded), filteredSummary: tradeSummary(decoded, visible),
++    leftOut: leftOutFills(decoded), filteredLeftOut: leftOutFills(decoded, visible),
++  };
++}
++
++const terms = (id, account = 'desk') => [[11, id], [1, account], [54, 1], [60, time], [55, 'ACME'], [38, 100], [40, 2]];
++function report(seq, clOrdId, execType, status, body = [], endpoints = { from: 'B', to: 'A' }) {
++  return frame('8', seq, [[11, clOrdId], [37, 'O1'], [17, `E${seq}`], [150, execType], [39, status], [54, 1], ...body], endpoints);
++}
++
++function mixedLog() {
++  const fill = report(3, 'C1', 'F', 2, [[32, 10], [31, 10], [14, 30], [6, 14], [151, 60]]);
++  return [
++    'transport noise', '8=FIX.4.4|9=broken|35=0|10=000|',
++    frame('A', 1, [[98, 0], [108, 30]]),
++    frame('D', 3, [...terms('C1'), [59, 4], [453, 3], [448, 'P1'], [447, 'D'], [447, 'D']]),
++    report(1, 'C1', 0, 0, [[14, 0], [6, 0], [151, 100]]),
++    report(2, 'C1', 'F', 1, [[32, 20], [31, 10], [14, 40], [6, 10], [151, 80]]),
++    fill,
++    frame('0', 1, [[112, ''], [55, 'disallowed'], [34, 1]], { from: 'X', to: 'Y' }),
++    fill,
++    frame('G', 4, [[41, 'C1'], ...terms('C2')]),
++    report(4, 'C2', 5, 5, [[41, 'C1'], [14, 30], [6, 10], [151, 70]]),
++    frame('F', 5, [[11, 'C3'], [41, 'C2'], [54, 1], [60, time]]),
++    frame('9', 5, [[11, 'C3'], [41, 'C2'], [37, 'O1'], [39, 1], [434, 1]], { from: 'B', to: 'A' }),
++    frame('F', 6, [[11, 'C4'], [41, 'C2'], [54, 1], [60, time]]),
++    report(6, 'C4', 4, 4, [[41, 'C2'], [14, 30], [6, 10], [151, 0]]),
++    frame('D', 2, [[453, 1], [448, 'P1'], [38, '1e3'], [447, 'D'], [40, 'Z']], { from: 'X', to: 'Y' }),
++    report(1, 'other', 'F', 1, [[32, '1e3'], [31, 10]], { from: 'Y', to: 'X' }),
++    frame('0', 3, [], { from: 'X', to: 'Y', version: 'FIX.5.0' }),
++  ].join('\n');
++}
++
++test('test_analyseRecords_mixed_generated_log_matches_paste_analysis', () => {
++  const log = mixedLog();
++  const pasted = analysis.analyse(log);
++  expect(pasted.sessions.filter(s => s.beginString === 'FIX.4.4')).toHaveLength(2);
++  expect(pasted.errors).toHaveLength(1);
++  expect(leftOutFills(pasted.decoded)).toBe(1);
++  expect(pasted.decoded.some(m => !m.supported)).toBe(true);
++  expect(pasted.decoded.some(m => m.repeats !== null)).toBe(true);
++  expect(pasted.timeline.some(e => e.name === 'SequenceGap')).toBe(true);
++  const kinds = new Set(pasted.decoded.map(m => m.order?.kind));
++  for (const kind of ['new', 'fill', 'replaceRequest', 'replaced', 'cancelRequest', 'cancelReject', 'cancelled']) {
++    expect(kinds.has(kind), kind).toBe(true);
++  }
++  const rules = new Set(pasted.decoded.flatMap(m => m.findings.map(f => f.rule)));
++  for (const rule of ['required_missing', 'empty_value', 'bad_format', 'not_in_code_set', 'duplicate_tag',
++    'not_in_message', 'group_count', 'group_first', 'group_outside', 'cum_qty', 'avg_px', 'cum_down',
++    'leaves_qty', 'status_qty', 'fok_partial']) expect(rules.has(rule), rule).toBe(true);
++  const choice = { account: 'desk', senderCompId: 'B', findings: true };
++  expect(applyFilters(pasted.decoded, choice).length).toBeGreaterThan(0);
++  for (const size of [1, 23, 8192]) {
++    const { records, errors } = inputs(log, size);
++    expect(projection(analysis.analyseRecords(records, errors), choice)).toEqual(projection(pasted, choice));
++  }
++});
++
++function deepFreeze(value) {
++  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
++    for (const child of Object.values(value)) deepFreeze(child);
++    Object.freeze(value);
++  }
++  return value;
++}
++
++test('test_reanalyse_core_records_session_rule_round_trip_preserves_inputs', () => {
++  const log = [mixedLog(), frame('H', 7, [[11, 'C2'], [50, 'desk-a'], [790, 'S1']]),
++    report(7, 'C2', 'I', 4, [[790, 'S1'], [14, 30], [6, 10], [151, 0]], { from: 'B', to: 'A' }),
++    frame('0', 8, [[50, 'desk-b']])].join('\n');
++  const { records, errors } = deepFreeze(inputs(log, 45));
++  const pair = JSON.stringify(['FIX.4.4', 'A', 'B']);
++  const comp = { [pair]: 'comp' }, sub = { [pair]: 'sub' };
++  const first = deepFreeze(analysis.analyseRecords(records, errors, comp));
++  const second = deepFreeze(analysis.reanalyse(first, sub));
++  const back = analysis.reanalyse(second, comp);
++  expect(second.sessions.length).toBeGreaterThan(first.sessions.length);
++  const request = first.decoded.find(m => m.order?.kind === 'statusRequest');
++  expect(request.answer).toBeTypeOf('number');
++  expect(first.decoded.find(m => m.number === request.answer)?.answers).toBe(request.number);
++  for (const [result, rules] of [[first, comp], [second, sub], [back, comp]]) {
++    expect(projection(result, { session: 1 })).toEqual(projection(analysis.analyse(log, rules), { session: 1 }));
++  }
++  expect(analysis.analyseRecords(records, errors, comp)).toEqual(first);
++});
++
++function singleByteFrame(text) {
++  const [begin, , ...rest] = text.slice(0, -1).split('|');
++  const body = rest.slice(0, -1).join('\x01') + '\x01';
++  const prefix = `${begin}\x019=${body.length}\x01${body}`;
++  const sum = Array.from(prefix).reduce((total, ch) => total + ch.charCodeAt(0), 0);
++  return `${prefix}10=${String(sum % 256).padStart(3, '0')}\x01`;
++}
++
++test('test_analyseRecords_utf8_and_single_byte_logs_match_paste_text', () => {
++  const messages = [frame('D', 1, terms('órder', 'dépt'), { from: 'Clïent' }),
++    report(1, 'órder', 'F', 2, [[32, 100], [31, 10], [14, 100], [151, 0], [6, 10], [58, 'fé']], { from: 'B', to: 'Clïent' })];
++  const utf8 = messages.join('\n');
++  const latin1 = messages.map(singleByteFrame).join('\n');
++  for (const [log, bytes] of [[utf8, encoder.encode(utf8)], [latin1, Buffer.from(latin1, 'latin1')]]) {
++    const choice = { account: 'dépt' };
++    const pasted = analysis.analyse(log);
++    expect(pasted.errors).toEqual([]);
++    expect(pasted.orders).toHaveLength(1);
++    expect(filterOptions(pasted.decoded).senderCompId).toContain('Clïent');
++    const { records, errors } = inputs(log, 1, bytes);
++    expect(projection(analysis.analyseRecords(records, errors), choice)).toEqual(projection(pasted, choice));
++  }
++});
++
++test('test_coreRecord_custom_fields_do_not_expand_record_storage', () => {
++  expect(core.KEPT_TAGS).toEqual([1, 6, 7, 8, 11, 14, 16, 17, 19, 20, 31, 32, 34, 35, 36, 37, 38, 39, 40,
++    41, 43, 44, 45, 49, 50, 52, 54, 55, 56, 57, 58, 59, 60, 103, 108, 112, 122, 123, 141, 142, 143, 150,
++    151, 371, 372, 373, 380, 790]);
++  expect(Object.isFrozen(core.KEPT_TAGS)).toBe(true);
++  const base = core.coreRecord(cleanCandidate(frame('0', 1)));
++  const extra = Array.from({ length: 300 }, (_, i) => [5001 + i, 'x'.repeat(60)]);
++  const [prior, candidate] = candidates(encoder.encode(`noise\n${frame('0', 1)}\n${frame('0', 2, extra)}`));
++  expect(candidate.error).toBeNull();
++  const large = core.coreRecord(candidate);
++  expect(serialize(large).length - serialize(base).length).toBeLessThanOrEqual(64);
++  const { decoded } = analysis.analyseRecords([core.coreRecord(prior), large], []);
++  for (const record of [large, decoded[1]]) {
++    expect(record).toMatchObject(pick(candidate, 'number offset length line'));
++    expect(record).not.toHaveProperty('fields');
++    expect(record).not.toHaveProperty('groups');
++  }
++});
++
++test('test_valueOf_core_and_pasted_messages_return_first_values', () => {
++  const log = frame('D', 1, [[11, 'first'], [11, 'second'], [1, ''], [1, 'later'], [5001, 'custom'], [453, 0]]);
++  const record = core.coreRecord(cleanCandidate(log));
++  const [pasted] = analysis.analyse(log).decoded;
++  for (const message of [record, pasted]) {
++    expect(core.valueOf(message, 11)).toBe('first');
++    expect(core.valueOf(message, 1)).toBe('');
++    expect(core.valueOf(message, 17)).toBeNull();
++  }
++  for (const tag of [5001, 9, 10, 453, 0]) expect(() => core.valueOf(record, tag)).toThrow(String(tag));
++  for (const [tag, value] of [[5001, 'custom'], [9, pasted.fields[1].value], [10, pasted.fields.at(-1).value], [453, '0'], [0, null]]) {
++    expect(core.valueOf(pasted, tag)).toBe(value);
++  }
++});
++
++test('test_identityOf_field_order_and_values_define_core_identity', () => {
++  const fields = [[112, 'x'], [5001, 'a'], [5002, 'b']];
++  const identity = log => core.identityOf(core.coreRecord(cleanCandidate(log)));
++  const log = frame('0', 1, fields);
++  const original = identity(log);
++  expect(original).toMatch(/^[a-f0-9]{32}$/);
++  for (const delim of ['\x01', '^A', '<SOH>']) expect(identity(`log line\n${frame('0', 1, fields, { delim })}`)).toBe(original);
++  const distinct = [log, frame('0', 1, [fields[0], fields[2], fields[1]]), frame('0', 1, [fields[0], [5001, 'b'], fields[2]]),
++    frame('0', 1, [fields[0], [5003, 'a'], fields[2]]), frame('0', 1, [...fields, fields[1]]), frame('0', 1, fields.slice(0, 2)),
++    frame('0', 1, [[112, 'x '], ...fields.slice(1)]), frame('0', 1, fields, { version: 'FIX.4.2' })];
++  expect(new Set(distinct.map(identity)).size).toBe(distinct.length);
++  const [pasted] = analysis.analyse(log).decoded;
++  expect(core.identityOf(pasted)).toBe(JSON.stringify(pasted.fields.map(({ tag, value }) => [tag, value])));
++});
++
++let bulkCandidates;
++function sixtyThousandCandidates() {
++  bulkCandidates ??= candidates(encoder.encode(Array.from({ length: 60_000 }, (_, i) => frame('0', i + 1)).join('\n')));
++  if (bulkCandidates.some(c => c.error)) throw new Error('Invalid bulk FIX fixture');
++  return bulkCandidates;
++}
++
++test('test_identityOf_sixty_thousand_distinct_messages_have_unique_halves', () => {
++  const digests = sixtyThousandCandidates().map(c => core.identityOf(core.coreRecord(c)));
++  const prefixes = new Set(), suffixes = new Set();
++  let equalHalves = 0;
++  for (const id of digests) {
++    prefixes.add(id.slice(0, 16));
++    suffixes.add(id.slice(16));
++    if (id.slice(0, 16) === id.slice(16)) equalHalves++;
++  }
++  expect([new Set(digests).size, prefixes.size, suffixes.size, equalHalves]).toEqual([60_000, 60_000, 60_000, 0]);
++}, 15_000);
++
++test('test_coreRecord_messages_without_findings_share_empty_list', () => {
++  const { records } = inputs([frame('0', 1), frame('0', 2)].join('\n'));
++  expect(records[0].findings).toEqual([]);
++  expect(records[1].findings).toBe(records[0].findings);
++});
++
++test('test_analyseRecords_nonadjacent_duplicate_links_to_first_message', () => {
++  const fill = report(1, 'C1', 'F', 2, [[32, 100], [31, 10], [14, 100], [6, 10], [151, 0]]);
++  const log = [frame('D', 1, terms('C1')), fill, frame('0', 2), frame('0', 2, [], { from: 'B', to: 'A' }), fill].join('\n');
++  const { records, errors } = inputs(log, 13);
++  const result = analysis.analyseRecords(records, errors);
++  expect(projection(result, {})).toEqual(projection(analysis.analyse(log), {}));
++  expect(result.decoded[4]).toMatchObject({ repeats: 2, order: { counts: false } });
++  expect(result.timeline.find(e => e.number === 5)).toMatchObject({ repeats: 2 });
++  expect(result.orders[0].filled).toBe('100');
++});
++
++test('test_textOf_invalid_utf8_preserves_whole_byte_value', () => {
++  for (const [bytes, text] of [['plain ASCII', 'plain ASCII'], ['\xc3\xa9\xe2\x82\xac', 'é€'],
++    ['\xe9', 'é'], ['\xc3', 'Ã'], ['\xc3\xa9\xff', 'Ã©ÿ'], ['\xef\xbb\xbfA', '\ufeffA']]) {
++    expect(core.textOf(bytes)).toBe(text);
++  }
++});
++
++test('test_coreRecord_sixty_thousand_records_build_in_a_few_seconds', () => {
++  const framed = sixtyThousandCandidates();
++  framed.slice(0, 1000).map(core.coreRecord);
++  const start = performance.now();
++  const records = framed.map(core.coreRecord);
++  const elapsed = performance.now() - start;
++  expect(records).toHaveLength(60_000);
++  expect(elapsed, 'construction in milliseconds').toBeLessThan(5000);
++}, 15_000);
++
++test('test_analyseRecords_twenty_thousand_messages_meets_paste_time_ratio', () => {
++  const frames = Array.from({ length: 5000 }, (_, i) => {
++    const seq = 2 * i + 1;
++    return [frame('D', seq, terms(`C${i}`)),
++      frame('8', seq, [[11, `C${i}`], [37, `O${i}`], [17, `E${i}`], [150, 'F'], [39, 2], [54, 1],
++        [32, 100], [31, 10], [14, 100], [151, 0], [6, 10]], { from: 'B', to: 'A' }),
++      frame('0', seq + 1), frame('0', seq + 1, [], { from: 'B', to: 'A' })].join('\n');
++  });
++  const { records, errors } = inputs(frames.join('\n'));
++  expect(errors).toEqual([]);
++  const paste = frames.slice(0, 2500).join('\n');
++  const tasks = [() => analysis.analyse(paste), () => analysis.analyseRecords(records, errors)];
++  for (const [i, task] of tasks.entries()) {
++    const result = task();
++    expect(result.ok).toBe(true);
++    expect(result.decoded).toHaveLength(i ? 20_000 : 10_000);
++    expect(result.orders).toHaveLength(i ? 5000 : 2500);
++  }
++  const timings = [[], []];
++  for (let i = 0; i < 3; i++) {
++    for (const j of [i % 2, 1 - i % 2]) {
++      const start = performance.now();
++      tasks[j]();
++      timings[j].push(performance.now() - start);
++    }
++  }
++  const [pasteMs, recordMs] = timings.map(values => values.sort((a, b) => a - b)[1]);
++  expect(recordMs, `median milliseconds: record ${recordMs}, paste ${pasteMs}`).toBeLessThanOrEqual(pasteMs * 5);
++}, 30_000);
+diff --git a/test/static-checks.test.js b/test/static-checks.test.js
+index 95c9d5a..7b17668 100644
+--- a/test/static-checks.test.js
++++ b/test/static-checks.test.js
+@@ -226,7 +226,7 @@ test('test_static_checks_delimited_reader_and_registry_respect_import_boundaries
+ 
+ test('test_static_checks_fix_modules_do_not_import_reader_core_or_page', () => {
+   const fixModules = ['framing', 'decode', 'dictionary', 'dictionary/fix42', 'dictionary/fix44',
+-    'groups', 'validate', 'sessions', 'timeline', 'facts', 'execution', 'limits', 'decimal'];
++    'groups', 'validate', 'core', 'sessions', 'timeline', 'facts', 'execution', 'limits', 'decimal'];
+   const allowed = fixModules.map(name => new URL(`../src/${name}.js`, import.meta.url).href);
+   for (const file of [...fixModules.map(name => `src/${name}.js`), 'src/readers/fix.js']) {
+     for (const specifier of moduleSpecifiers(file)) {
+-- 
+2.43.0
+

@@ -1,0 +1,7 @@
+{
+  "id": "D-20261201-30",
+  "action": "hold",
+  "repo": "recon-desk",
+  "key": "RCD-6",
+  "reason": "Ubay Gonzalez answered the researched model change list on 2026-12-01 with 'lets try it'. The first change is one Codex sign-in in the root Hermes profile shared by planner and implementer, which changes live profiles; RULES.md forbids that while a card that uses them is running. RCD-5 is in its summary stage and finishes first. The hold is released once the sign-in is done and a check shows a call answering on gpt-6.2-sol."
+}

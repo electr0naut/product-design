@@ -1,0 +1,317 @@
+From df6139ad5f06e90eac72b6e93a0609bfe7e9e6ed Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Mon, 7 Dec 2026 16:32:38 +0100
+Subject: [PATCH] FXL-80 Build a deterministic static release folder
+
+---
+ test/build-release.test.js | 204 +++++++++++++++++++++++++++++++++++++
+ tools/build-release.mjs    |  86 ++++++++++++++++
+ 2 files changed, 290 insertions(+)
+ create mode 100644 test/build-release.test.js
+ create mode 100644 tools/build-release.mjs
+
+diff --git a/test/build-release.test.js b/test/build-release.test.js
+new file mode 100644
+index 0000000..5e5064e
+--- /dev/null
++++ b/test/build-release.test.js
+@@ -0,0 +1,204 @@
++import { spawnSync } from 'node:child_process';
++import { createHash } from 'node:crypto';
++import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { createRequire } from 'node:module';
++import { tmpdir } from 'node:os';
++import { join, relative, sep } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { JSDOM } from 'jsdom';
++import { afterEach, expect, test } from 'vitest';
++
++const repo = fileURLToPath(new URL('../', import.meta.url));
++const cli = join(repo, 'tools/build-release.mjs');
++const require = createRequire(import.meta.url);
++const tempDirs = [];
++const entryTags = [
++  ['styles.css', '<link rel="stylesheet" href="styles.css">'],
++  ['src/main.js', '<script type="module" src="src/main.js">'],
++];
++
++async function loadBuilder() {
++  // Keep the tests collectable when overlaid on the base, where the builder is absent.
++  const load = import.meta.glob('../tools/build-release.mjs')['../tools/build-release.mjs'];
++  expect(load, 'release builder module').toBeTypeOf('function');
++  return load();
++}
++
++function tempDir() {
++  const dir = mkdtempSync(join(tmpdir(), 'fix-lens-release-'));
++  tempDirs.push(dir);
++  return dir;
++}
++
++afterEach(() => {
++  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
++});
++
++function inventory(dir) {
++  const result = new Map();
++  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
++    const path = join(entry.parentPath, entry.name);
++    const key = relative(dir, path).split(sep).join('/');
++    if (entry.isFile()) result.set(key, readFileSync(path));
++    else if (entry.isDirectory()) result.set(`${key}/`, null);
++    else throw new Error(`Unexpected entry: ${key}`);
++  }
++  return result;
++}
++
++function filePaths(entries) {
++  return [...entries.keys()].filter((path) => !path.endsWith('/')).sort();
++}
++
++async function build() {
++  const { buildRelease } = await loadBuilder();
++  const out = join(tempDir(), 'release');
++  return { out, count: buildRelease(out) };
++}
++
++function copyFixture() {
++  const dir = tempDir();
++  mkdirSync(join(dir, 'tools'));
++  for (const path of ['tools/build-release.mjs', 'index.html', 'styles.css', 'src']) {
++    cpSync(join(repo, path), join(dir, path), { recursive: true });
++  }
++  return dir;
++}
++
++function runCli(cwd, ...args) {
++  const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' });
++  expect(result.error).toBeUndefined();
++  expect(result.signal).toBeNull();
++  return result;
++}
++
++function assertCliSuccess(cwd, dest) {
++  const result = runCli(cwd, dest);
++  expect(result.status, result.stderr).toBe(0);
++  const files = inventory(join(cwd, dest));
++  expect(result.stdout).toBe(`${filePaths(files).length} files written to ${dest}\n`);
++  return files;
++}
++
++test('test_buildRelease_fresh_output_contains_exact_files_and_count', async () => {
++  const { out, count } = await build();
++  const source = inventory(join(repo, 'src'));
++  const expected = new Map([...source].map(([path, bytes]) => [`src/${path}`, bytes]));
++  expected.set('src/', null);
++  expected.set('styles.css', readFileSync(join(repo, 'styles.css')));
++  expect(expected.get('src/dictionary/LICENSE')).toBeInstanceOf(Buffer);
++  expect(expected.get('src/dictionary/SOURCE.md')).toBeInstanceOf(Buffer);
++  const actual = inventory(out);
++  expect([...actual.keys()].sort()).toEqual([
++    ...expected.keys(), 'index.html', '404.html', '_headers', 'SHA256SUMS',
++  ].sort());
++  expect(count).toBe(filePaths(actual).length);
++  for (const [path, bytes] of expected) expect(actual.get(path), path).toEqual(bytes);
++});
++
++test('test_buildRelease_not_found_page_contains_only_plain_notice', async () => {
++  const { out } = await build();
++  const { window } = new JSDOM(readFileSync(join(out, '404.html'), 'utf8'));
++  try {
++    expect(window.document.body.textContent.trim()).toBe('Not found.');
++    expect(window.document.querySelectorAll('script, style, link, img, image')).toHaveLength(0);
++  } finally {
++    window.close();
++  }
++});
++
++test('test_buildRelease_expected_entry_tags_get_only_matching_integrity_attributes', async () => {
++  const { out } = await build();
++  let html = readFileSync(join(out, 'index.html'), 'latin1');
++  expect(html.match(/\bintegrity\s*=/g)).toHaveLength(2);
++  for (const [asset, tag] of entryTags) {
++    const hash = createHash('sha384').update(readFileSync(join(out, asset))).digest('base64');
++    const stamped = `${tag.slice(0, -1)} integrity="sha384-${hash}">`;
++    expect(html).toContain(stamped);
++    html = html.replace(stamped, tag);
++  }
++  expect(Buffer.from(html, 'latin1')).toEqual(readFileSync(join(repo, 'index.html')));
++});
++
++test('test_buildRelease_missing_or_duplicate_entry_tags_throw', async () => {
++  await loadBuilder();
++  const control = copyFixture();
++  expect(require(join(control, 'tools/build-release.mjs')).buildRelease(join(control, 'release'))).toBeGreaterThan(0);
++  const html = readFileSync(join(control, 'index.html'), 'utf8');
++  for (const [, tag] of entryTags) {
++    for (const replacement of ['', `${tag}\n${tag}`]) {
++      const fixture = copyFixture();
++      writeFileSync(join(fixture, 'index.html'), html.replace(tag, replacement));
++      const { buildRelease } = require(join(fixture, 'tools/build-release.mjs'));
++      expect(() => buildRelease(join(fixture, 'release'))).toThrow();
++    }
++  }
++});
++
++test('test_buildRelease_manifest_lists_each_other_file_with_sorted_sha256', async () => {
++  const { out } = await build();
++  const files = inventory(out);
++  const expected = filePaths(files).filter((path) => path !== 'SHA256SUMS').map((path) => {
++    const hash = createHash('sha256').update(files.get(path)).digest('hex');
++    return `${hash}  ${path}\n`;
++  }).join('');
++  expect(files.get('SHA256SUMS')).toEqual(Buffer.from(expected));
++});
++
++test('test_buildRelease_headers_export_matches_exact_emitted_block', async () => {
++  const { HEADERS } = await loadBuilder();
++  const { out } = await build();
++  const expected = [
++    ['Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"],
++    ['Strict-Transport-Security', 'max-age=31536000; includeSubDomains'],
++    ['X-Content-Type-Options', 'nosniff'],
++    ['X-Frame-Options', 'DENY'],
++    ['Referrer-Policy', 'no-referrer'],
++    ['Permissions-Policy', 'accelerometer=(), autoplay=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()'],
++    ['Cross-Origin-Opener-Policy', 'same-origin'],
++    ['Cross-Origin-Embedder-Policy', 'require-corp'],
++    ['Cross-Origin-Resource-Policy', 'same-origin'],
++  ];
++  expect(HEADERS).toEqual(expected);
++  const lines = expected.map(([name, value]) => `  ${name}: ${value}\n`).join('');
++  expect(readFileSync(join(out, '_headers'))).toEqual(Buffer.from(`/*\n${lines}`));
++});
++
++test('test_buildRelease_cli_distinct_destinations_have_identical_bytes', () => {
++  const first = assertCliSuccess(tempDir(), 'first release');
++  const second = assertCliSuccess(tempDir(), './second');
++  expect(second).toEqual(first);
++});
++
++test('test_buildRelease_cli_existing_destination_is_refused_without_changes', () => {
++  assertCliSuccess(tempDir(), 'control');
++  const cwd = tempDir();
++  const out = join(cwd, 'existing');
++  mkdirSync(join(out, 'nested'), { recursive: true });
++  writeFileSync(join(out, 'index.html'), 'sentinel');
++  writeFileSync(join(out, 'nested', 'data'), Buffer.from([0, 0xff]));
++  const before = inventory(cwd);
++  expect(runCli(cwd, 'existing').status).not.toBe(0);
++  expect(inventory(cwd)).toEqual(before);
++});
++
++test('test_buildRelease_cli_missing_destination_is_refused_without_changes', () => {
++  assertCliSuccess(tempDir(), 'control');
++  const cwd = tempDir();
++  writeFileSync(join(cwd, 'sentinel'), 'keep');
++  const before = inventory(cwd);
++  expect(runCli(cwd).status).not.toBe(0);
++  expect(inventory(cwd)).toEqual(before);
++});
++
++test('test_buildRelease_success_leaves_repository_entry_page_unchanged', async () => {
++  await loadBuilder();
++  const fixture = copyFixture();
++  const entry = join(fixture, 'index.html');
++  const before = readFileSync(entry);
++  const { buildRelease } = require(join(fixture, 'tools/build-release.mjs'));
++  expect(buildRelease(join(fixture, 'release'))).toBeGreaterThan(0);
++  const after = readFileSync(entry);
++  expect(after).toEqual(before);
++  expect(after.toString('utf8')).not.toMatch(/\bintegrity\s*=/);
++});
+diff --git a/tools/build-release.mjs b/tools/build-release.mjs
+new file mode 100644
+index 0000000..004453f
+--- /dev/null
++++ b/tools/build-release.mjs
+@@ -0,0 +1,86 @@
++import { createHash } from 'node:crypto';
++import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { dirname, join, resolve } from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const repo = fileURLToPath(new URL('../', import.meta.url));
++const entryTags = [
++  ['styles.css', '<link rel="stylesheet" href="styles.css">'],
++  ['src/main.js', '<script type="module" src="src/main.js">'],
++];
++const notFound = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Not found</title></head><body>Not found.</body></html>\n';
++
++export const HEADERS = [
++  ['Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"],
++  ['Strict-Transport-Security', 'max-age=31536000; includeSubDomains'],
++  ['X-Content-Type-Options', 'nosniff'],
++  ['X-Frame-Options', 'DENY'],
++  ['Referrer-Policy', 'no-referrer'],
++  ['Permissions-Policy', 'accelerometer=(), autoplay=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()'],
++  ['Cross-Origin-Opener-Policy', 'same-origin'],
++  ['Cross-Origin-Embedder-Policy', 'require-corp'],
++  ['Cross-Origin-Resource-Policy', 'same-origin'],
++];
++
++function readRepoFile(path) {
++  const file = join(repo, path);
++  if (!lstatSync(file).isFile()) throw new Error(`Not a regular source file: ${path}`);
++  return readFileSync(file);
++}
++
++function addSourceFiles(files, dir) {
++  const source = join(repo, dir);
++  if (!lstatSync(source).isDirectory()) throw new Error(`Not a source directory: ${dir}`);
++  for (const entry of readdirSync(source, { withFileTypes: true })) {
++    const path = `${dir}/${entry.name}`;
++    if (entry.isDirectory()) addSourceFiles(files, path);
++    else files.set(path, readRepoFile(path));
++  }
++}
++
++function releasePage(files) {
++  // Latin-1 maps each byte to one character, preserving all bytes outside the two edits.
++  let page = readRepoFile('index.html').toString('latin1');
++  for (const [asset, tag] of entryTags) {
++    const parts = page.split(tag);
++    if (parts.length !== 2) throw new Error(`Expected exactly one ${tag} in index.html`);
++    const hash = createHash('sha384').update(files.get(asset)).digest('base64');
++    page = parts.join(`${tag.slice(0, -1)} integrity="sha384-${hash}">`);
++  }
++  return Buffer.from(page, 'latin1');
++}
++
++export function buildRelease(out) {
++  if (typeof out !== 'string' || out.length === 0) throw new Error('Usage: node tools/build-release.mjs <new folder>');
++  const dest = resolve(out);
++  const files = new Map([['styles.css', readRepoFile('styles.css')]]);
++  addSourceFiles(files, 'src');
++  files.set('index.html', releasePage(files));
++  files.set('404.html', notFound);
++  files.set('_headers', ['/*\n', ...HEADERS.map(([name, value]) => `  ${name}: ${value}\n`)].join(''));
++  const manifest = [...files.keys()].sort().map((path) => {
++    const hash = createHash('sha256').update(files.get(path)).digest('hex');
++    return `${hash}  ${path}\n`;
++  }).join('');
++  files.set('SHA256SUMS', manifest);
++
++  // Non-recursive creation refuses any existing destination before writing a file.
++  mkdirSync(dest);
++  for (const [path, bytes] of files) {
++    const file = join(dest, path);
++    mkdirSync(dirname(file), { recursive: true });
++    writeFileSync(file, bytes, { flag: 'wx' });
++  }
++  return files.size;
++}
++
++if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
++  try {
++    const out = process.argv[2];
++    const count = buildRelease(out);
++    process.stdout.write(`${count} files written to ${out}\n`);
++  } catch (error) {
++    process.stderr.write(`${error.message}\n`);
++    process.exitCode = 1;
++  }
++}
+-- 
+2.43.0
+

@@ -1,0 +1,6 @@
+{
+  "id": "D-20261129-3",
+  "action": "rerun_mutation",
+  "key": "FXL-30",
+  "reason": "The mutation run of FXL-30 hit the 300 second cap before it wrote a report (STATE.md: 'mutation run errored (report-only, no result)'), so FXL-30 has no mutation result. The board is idle: every loaded ticket is finished. Report-only; it changes nothing on the trusted repository."
+}

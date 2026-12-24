@@ -1,0 +1,11 @@
+{
+  "id": "D-20261201-35",
+  "action": "load_tickets",
+  "repo": "recon-desk",
+  "key": "RCD-6A",
+  "tickets": [
+    "RCD-6A"
+  ],
+  "commit": "229d242ddfc18c375b8bb6f755a9266f4072a293",
+  "reason": "Fix ticket for three faults the hidden suite found once RCD-6 made them reachable over HTTP: csvfile.py and the CHECK of migration 0002 refuse side SELL_SHORT, which the PRD's format table allows; the broker rule in csvfile.py and in the executions filter refuses the underscore the table allows; and csvfile.COLUMNS has ref_exec_id last, so a record's first rejection is not chosen in the order of the format table as design section 4 says. Confirmed in a throwaway container on the landed RCD-6 build; with the three corrected there (and the CHECK aside) the product's own tests still pass. The ticket restores the approved PRD and design and changes neither. It is blocked by RCD-6 and ranked before RCD-7, which D-20261201-33 holds."
+}

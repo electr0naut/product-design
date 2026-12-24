@@ -1,0 +1,10 @@
+{
+  "id": "D-20261209-5",
+  "action": "retire_hidden",
+  "repo": "fix-lens",
+  "key": "FXL-85",
+  "tests": [
+    "test/acc-keep.test.js > Close file keeps the worker: the next file goes to the same one"
+  ],
+  "reason": "FXL-85 changes this rule on purpose (technical design section 84, PRD AC-198, agreed by Ubay Gonzalez on 2026-12-08): Close file ends the worker and a new one is started at once. The copy of acc-keep refreshed by D-20261209-4 no longer holds a test of this name, so it would count as a regression."
+}

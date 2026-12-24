@@ -1,0 +1,7 @@
+{
+  "id": "D-20261208-1",
+  "action": "refresh_copies",
+  "key": "FXL-81",
+  "commit": "4f29a8226db269f4e7082cab7584ed883a47e1bf",
+  "reason": "The hidden tests of the fix round of the security gate are added at this commit: acc-safe-text, acc-caps, acc-duplicates, acc-reading, acc-headers-meta, acc-worker-life and acc-review-small, each failing before its ticket and passing at it and after, and acc-i18n now pins the 264 entries of the catalogue after FXL-81. The whole hidden suite was run on a reference build of the six tickets on FXL-80's landed tree: 84 files, 1,184 tests, none failed. Edited copies of other existing hidden tests are not in this commit; each is put in place when its ticket is loaded. No FIX Lens card runs: the queue is empty."
+}

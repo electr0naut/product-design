@@ -1,0 +1,388 @@
+From c8c0f7a5c604c0fc8aa218e5877181a1ef9f859e Mon Sep 17 00:00:00 2001
+From: implementer <implementer@local>
+Date: Tue, 1 Dec 2026 23:54:05 +0100
+Subject: [PATCH 1/2] RCD-6A: accept SELL_SHORT and underscores in brokers,
+ check the format's column order
+
+- new migration 0003_side_values.sql replaces the executions.side CHECK with
+  one listing BUY, SELL and SELL_SHORT; 0002_loads.sql is untouched.
+- csvfile.COLUMNS follows the format table, so ref_exec_id is checked before
+  order_id/side/... and HEADER_MISSING_COLUMN/HEADER_DUPLICATE_COLUMN list
+  their columns in that order.
+- one BROKER rule ([A-Z0-9_]{1,16}) in csvfile, imported by api/executions.
+---
+ src/recondesk/api/executions.py               |  7 +-
+ src/recondesk/csvfile.py                      |  8 +--
+ src/recondesk/migrations/0003_side_values.sql |  5 ++
+ tests/test_csvfile.py                         | 72 +++++++++++++++++++
+ tests/test_executions.py                      | 26 ++++++-
+ tests/test_loads_post.py                      | 31 +++++++-
+ tests/test_migrate.py                         | 52 ++++++++++++--
+ 7 files changed, 185 insertions(+), 16 deletions(-)
+ create mode 100644 src/recondesk/migrations/0003_side_values.sql
+
+diff --git a/src/recondesk/api/executions.py b/src/recondesk/api/executions.py
+index cf78d92..d26fbe5 100644
+--- a/src/recondesk/api/executions.py
++++ b/src/recondesk/api/executions.py
+@@ -2,7 +2,6 @@
+ 
+ from __future__ import annotations
+ 
+-import re
+ from datetime import date
+ from typing import Any
+ 
+@@ -11,6 +10,7 @@ from fastapi import APIRouter, Depends, Request
+ from recondesk import db, values
+ from recondesk.api import paging
+ from recondesk.auth import authenticate
++from recondesk.csvfile import BROKER
+ from recondesk.errors import PARAMETER_INVALID, ApiError
+ 
+ router = APIRouter()
+@@ -18,9 +18,6 @@ router = APIRouter()
+ #: The sources an execution may come from (section 6).
+ SOURCES = frozenset({"broker", "internal"})
+ 
+-#: A broker name, as the file format's rule states it (section 4).
+-BROKER = re.compile(r"[A-Z0-9]{1,16}")
+-
+ #: The columns read from ``executions``, in the order of the answer's fields.
+ COLUMNS = (
+     "id, source, broker, trade_date, exec_id, order_id, side, symbol,"
+@@ -70,7 +67,7 @@ def _source(raw: str | None) -> str | None:
+ def _broker(raw: str | None) -> str | None:
+     """The broker filter, or the 422 naming it when it breaks the format's rule."""
+     if raw is not None and BROKER.fullmatch(raw) is None:
+-        raise _invalid("broker", "broker must be 1 to 16 uppercase letters or digits.")
++        raise _invalid("broker", "broker must be 1 to 16 uppercase letters, digits or underscores.")
+     return raw
+ 
+ 
+diff --git a/src/recondesk/csvfile.py b/src/recondesk/csvfile.py
+index 55d1b3c..e6bbbf9 100644
+--- a/src/recondesk/csvfile.py
++++ b/src/recondesk/csvfile.py
+@@ -41,6 +41,7 @@ COLUMNS = (
+     "broker",
+     "trade_date",
+     "exec_id",
++    "ref_exec_id",
+     "order_id",
+     "side",
+     "symbol",
+@@ -48,12 +49,11 @@ COLUMNS = (
+     "price",
+     "currency",
+     "executed_at",
+-    "ref_exec_id",
+ )
+ 
+ _RECORD_TYPES = frozenset({"NEW", "CORRECT", "CANCEL"})
+-_SIDES = frozenset({"BUY", "SELL"})
+-_BROKER = re.compile(r"[A-Z0-9]{1,16}")
++_SIDES = frozenset({"BUY", "SELL", "SELL_SHORT"})
++BROKER = re.compile(r"[A-Z0-9_]{1,16}")
+ _CURRENCY = re.compile(r"[A-Z]{3}")
+ 
+ _EXEC_ID_MAX = 64
+@@ -243,7 +243,7 @@ def _validate(line: int, values: dict[str, str]) -> tuple[Rejection | None, Reco
+ def _valid(column: str, value: str) -> bool:
+     """Whether a non-empty value of a ``NEW`` record obeys its column's rule."""
+     if column == "broker":
+-        return _BROKER.fullmatch(value) is not None
++        return BROKER.fullmatch(value) is not None
+     if column == "trade_date":
+         return parse_date(value) is not None
+     if column == "exec_id":
+diff --git a/src/recondesk/migrations/0003_side_values.sql b/src/recondesk/migrations/0003_side_values.sql
+new file mode 100644
+index 0000000..870193e
+--- /dev/null
++++ b/src/recondesk/migrations/0003_side_values.sql
+@@ -0,0 +1,5 @@
++-- The file format allows BUY, SELL and SELL_SHORT. 0002 listed only the first two, and a
++-- migration that has landed is never edited, so the CHECK is replaced here.
++ALTER TABLE executions DROP CONSTRAINT executions_side_check;
++ALTER TABLE executions ADD CONSTRAINT executions_side_check
++    CHECK (side IN ('BUY', 'SELL', 'SELL_SHORT'));
+diff --git a/tests/test_csvfile.py b/tests/test_csvfile.py
+index e878825..7cc5e6b 100644
+--- a/tests/test_csvfile.py
++++ b/tests/test_csvfile.py
+@@ -366,3 +366,75 @@ def test_csvfile_source_no_forbidden_imports() -> None:
+         else:
+             continue
+         assert not (names & forbidden), node.lineno
++
++
++def test_read_sell_short_is_accepted() -> None:
++    result = read(_file([_row(side="SELL_SHORT")]))
++    assert result.rejections == []
++    assert [record.side for record in result.records] == ["SELL_SHORT"]
++
++    for side in ("BUY", "SELL"):
++        accepted = read(_file([_row(side=side)]))
++        assert accepted.rejections == []
++        assert [record.side for record in accepted.records] == [side]
++
++    for side in ("Buy", "SHORT", "sell_short"):
++        rejection = _only_rejection(_file([_row(side=side)]))
++        assert (rejection.column, rejection.code) == ("side", "INVALID_VALUE"), side
++
++
++def test_read_broker_accepts_underscore_and_rejects_invalid() -> None:
++    for broker in ("B_9", "A" * 15 + "_"):
++        assert len(broker) <= 16
++        result = read(_file([_row(broker=broker)]))
++        assert result.rejections == [], broker
++        assert result.records[0].broker == broker
++
++    for broker in ("brk-1", "brk_1", "_" * 17, "A" * 16 + "_"):
++        rejection = _only_rejection(_file([_row(broker=broker)]))
++        assert (rejection.column, rejection.code) == ("broker", "INVALID_VALUE"), broker
++
++
++def test_read_new_ref_exec_id_non_empty_then_empty_quantity_reports_ref_exec_id() -> None:
++    result = read(_file([_row(ref_exec_id="E0", quantity="")]))
++    assert result.records == []
++    assert [(item.column, item.code, item.line) for item in result.rejections] == [
++        ("ref_exec_id", "MUST_BE_EMPTY", 2)
++    ]
++
++    # exec_id comes before ref_exec_id, so a record at fault in both names exec_id.
++    earlier = read(_file([_row(exec_id="", ref_exec_id="E0")]))
++    assert earlier.records == []
++    assert [(item.column, item.code, item.line) for item in earlier.rejections] == [
++        ("exec_id", "REQUIRED", 2)
++    ]
++
++
++def test_read_new_ref_exec_id_non_empty_then_bad_side_reports_ref_exec_id() -> None:
++    result = read(_file([_row(ref_exec_id="E0", side="Buy")]))
++    assert result.records == []
++    assert [(item.column, item.code, item.line) for item in result.rejections] == [
++        ("ref_exec_id", "MUST_BE_EMPTY", 2)
++    ]
++
++
++def test_read_header_missing_ref_exec_id_and_side_lists_format_order() -> None:
++    assert list(csvfile.COLUMNS) == [
++        "record_type",
++        "broker",
++        "trade_date",
++        "exec_id",
++        "ref_exec_id",
++        "order_id",
++        "side",
++        "symbol",
++        "quantity",
++        "price",
++        "currency",
++        "executed_at",
++    ]
++    columns = [column for column in COLUMNS if column not in ("ref_exec_id", "side")]
++    row = _row()
++    values = [row[column] for column in columns]
++    error = _rejected_code(_file([values], columns), "HEADER_MISSING_COLUMN")
++    assert error.details["columns"] == ["ref_exec_id", "side"]
+diff --git a/tests/test_executions.py b/tests/test_executions.py
+index 7c76058..b4e9ef9 100644
+--- a/tests/test_executions.py
++++ b/tests/test_executions.py
+@@ -230,4 +230,28 @@ def test_executions_viewer_can_read(client: TestClient):
+     _seed(client)
+     answer = client.get(EXECUTIONS_URL, auth=VIEWER)
+     assert answer.status_code == 200
+-    assert answer.json()["total"] == 6
+\ No newline at end of file
++    assert answer.json()["total"] == 6
++
++
++def test_executions_filter_broker_with_underscore_returns_200(client: TestClient):
++    rows = [
++        _row(broker="B_9", exec_id="E-1", order_id="O-1"),
++        _row(broker="B_9", exec_id="E-2", order_id="O-2", trade_date="2026-12-02"),
++        _row(broker="BRK1", exec_id="E-3", order_id="O-3"),
++    ]
++    assert _post(client, rows).status_code == 201
++
++    answer = client.get(EXECUTIONS_URL, params={"broker": "B_9"}, auth=OPERATOR)
++    assert answer.status_code == 200
++    body = answer.json()
++    assert body["total"] == 2
++    assert [(item["broker"], item["exec_id"]) for item in body["items"]] == [
++        ("B_9", "E-1"),
++        ("B_9", "E-2"),
++    ]
++
++    invalid = client.get(EXECUTIONS_URL, params={"broker": "b-1"}, auth=OPERATOR)
++    assert invalid.status_code == 422
++    error = invalid.json()["error"]
++    assert error["code"] == "PARAMETER_INVALID"
++    assert error["details"]["parameter"] == "broker"
+diff --git a/tests/test_loads_post.py b/tests/test_loads_post.py
+index 37525ba..aa945c3 100644
+--- a/tests/test_loads_post.py
++++ b/tests/test_loads_post.py
+@@ -404,4 +404,33 @@ def test_loads_post_body_over_max_bytes_returns_413_file_too_large(
+     answer = _post(client, b"x" * 101)
+     assert answer.status_code == 413
+     assert answer.json()["error"]["code"] == "FILE_TOO_LARGE"
+-    assert _count(database_url, "loads") == 0
+\ No newline at end of file
++    assert _count(database_url, "loads") == 0
++
++
++def test_loads_post_sell_short_stored_and_returned_by_executions(
++    client: TestClient, database_url: str
++):
++    rows = [
++        _row(exec_id="E-1", side="SELL_SHORT"),
++        _row(exec_id="E-2", order_id="O-2", side="SELL"),
++    ]
++    answer = _post(client, _text(rows))
++    assert answer.status_code == 201
++    load = answer.json()
++    assert (load["accepted"], load["repeats"], load["rejected"]) == (2, 0, 0)
++
++    stored = _rows(database_url, "SELECT exec_id, side FROM executions ORDER BY exec_id")
++    assert [tuple(row) for row in stored] == [("E-1", "SELL_SHORT"), ("E-2", "SELL")]
++
++    listed = client.get("/api/v1/executions", auth=OPERATOR)
++    assert listed.status_code == 200
++    assert {item["exec_id"]: item["side"] for item in listed.json()["items"]} == {
++        "E-1": "SELL_SHORT",
++        "E-2": "SELL",
++    }
++
++    rejected = _post(client, _text([_row(exec_id="E-3", side="SHORT")]))
++    assert rejected.status_code == 201
++    assert (rejected.json()["accepted"], rejected.json()["rejected"]) == (0, 1)
++    codes = _rows(database_url, "SELECT code FROM load_rejections")
++    assert [row[0] for row in codes] == ["INVALID_VALUE"]
+diff --git a/tests/test_migrate.py b/tests/test_migrate.py
+index b8d5f4a..8239cb6 100644
+--- a/tests/test_migrate.py
++++ b/tests/test_migrate.py
+@@ -21,6 +21,21 @@ def _table_exists(database_url: str, name: str) -> bool:
+         return conn.execute("SELECT to_regclass(%s)", (name,)).fetchone()[0] is not None
+ 
+ 
++def _insert_execution(database_url: str, side: str, exec_id: str = "E-1") -> None:
++    """Store one execution of a given side, with the load it belongs to."""
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        load_id = conn.execute(
++            "INSERT INTO loads (source, loaded_by) VALUES ('broker', 'tester') RETURNING id"
++        ).fetchone()[0]
++        conn.execute(
++            "INSERT INTO executions (source, broker, trade_date, exec_id, order_id, side,"
++            " symbol, quantity, price, currency, executed_at, load_id)"
++            " VALUES ('broker', 'B1', '2026-02-03', %s, 'O-1', %s, 'AAPL', 100, 72.5, 'USD',"
++            " '2026-02-03T14:30:00Z', %s)",
++            (exec_id, side, load_id),
++        )
++
++
+ def _write_migrations(directory: Path, files: dict[str, str]) -> Path:
+     for name, statement in files.items():
+         (directory / name).write_text(statement, encoding="utf-8")
+@@ -32,15 +47,15 @@ def test_current_on_empty_database_is_zero(database_url: str):
+ 
+ 
+ def test_upgrade_applies_version_one(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2]
+-    assert _versions(database_url) == [1, 2]
+-    assert migrate.current(database_url) == 2
++    assert migrate.upgrade(database_url) == [1, 2, 3]
++    assert _versions(database_url) == [1, 2, 3]
++    assert migrate.current(database_url) == 3
+ 
+ 
+ def test_upgrade_idempotent_second_call_returns_empty(database_url: str):
+-    assert migrate.upgrade(database_url) == [1, 2]
++    assert migrate.upgrade(database_url) == [1, 2, 3]
+     assert migrate.upgrade(database_url) == []
+-    assert _versions(database_url) == [1, 2]
++    assert _versions(database_url) == [1, 2, 3]
+ 
+ 
+ def test_failed_migration_leaves_no_trace(tmp_path: Path, database_url: str):
+@@ -96,3 +111,30 @@ def test_invalid_filename_raises_before_any_apply(tmp_path: Path, database_url:
+     assert not _table_exists(database_url, "should_not_exist")
+     assert not _table_exists(database_url, "also_not_created")
+     assert migrate.current(database_url) == 0
++
++
++def test_upgrade_from_v2_to_v3_keeps_sell_and_accepts_sell_short(
++    tmp_path: Path, database_url: str
++):
++    real = migrate.DEFAULT_MIGRATIONS_DIR
++    for name in ("0001_schema_migrations.sql", "0002_loads.sql"):
++        (tmp_path / name).write_bytes((real / name).read_bytes())
++    assert migrate.upgrade(database_url, tmp_path) == [1, 2]
++
++    _insert_execution(database_url, "SELL")
++    assert migrate.upgrade(database_url) == [3]
++    assert migrate.current(database_url) == 3
++    assert _versions(database_url) == [1, 2, 3]
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        kept = conn.execute("SELECT exec_id, side FROM executions").fetchall()
++    assert [tuple(row) for row in kept] == [("E-1", "SELL")]
++
++    _insert_execution(database_url, "SELL_SHORT", exec_id="E-2")
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        stored = conn.execute("SELECT exec_id, side FROM executions ORDER BY exec_id").fetchall()
++    assert [tuple(row) for row in stored] == [("E-1", "SELL"), ("E-2", "SELL_SHORT")]
++
++    with pytest.raises(psycopg.errors.CheckViolation):
++        _insert_execution(database_url, "HOLD", exec_id="E-3")
++    with psycopg.connect(database_url, autocommit=True) as conn:
++        assert conn.execute("SELECT count(*) FROM executions").fetchone()[0] == 2
+-- 
+2.43.0
+
+
+From 46a2228e923491eaf532af0dde41d6d240095d71 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@local>
+Date: Wed, 2 Dec 2026 00:07:25 +0100
+Subject: [PATCH 2/2] RCD-6A fix 1: an AC7 test that pins csvfile's imports and
+ the shared broker rule
+
+---
+ tests/test_csvfile.py | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/tests/test_csvfile.py b/tests/test_csvfile.py
+index 7cc5e6b..68b7315 100644
+--- a/tests/test_csvfile.py
++++ b/tests/test_csvfile.py
+@@ -438,3 +438,24 @@ def test_read_header_missing_ref_exec_id_and_side_lists_format_order() -> None:
+     values = [row[column] for column in columns]
+     error = _rejected_code(_file([values], columns), "HEADER_MISSING_COLUMN")
+     assert error.details["columns"] == ["ref_exec_id", "side"]
++
++
++def test_csvfile_source_stays_pure_and_owns_the_broker_rule() -> None:
++    # AC7: the reader imports neither psycopg nor fastapi, and the one broker rule
++    # lives here so api/executions.py can take it without the reader reaching into
++    # the database or the web layer. On the base commit the rule was private
++    # (_BROKER) and the route carried a second copy, so the half that pins the
++    # shared rule here is what the base fails.
++    source = Path(csvfile.__file__).read_text(encoding="utf-8")
++    roots: set[str] = set()
++    for node in ast.walk(ast.parse(source)):
++        if isinstance(node, ast.Import):
++            roots |= {alias.name.split(".")[0] for alias in node.names}
++        elif isinstance(node, ast.ImportFrom):
++            roots.add((node.module or "").split(".")[0])
++    assert not (roots & {"psycopg", "fastapi"})
++
++    assert csvfile.BROKER.fullmatch("B_9") is not None
++    assert csvfile.BROKER.fullmatch("A" * 15 + "_") is not None
++    assert csvfile.BROKER.fullmatch("brk-1") is None
++    assert csvfile.BROKER.fullmatch("A" * 17) is None
+-- 
+2.43.0
+

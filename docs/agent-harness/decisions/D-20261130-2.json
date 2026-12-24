@@ -1,0 +1,9 @@
+{
+  "id": "D-20261130-2",
+  "action": "retire_hidden",
+  "key": "FXL-47",
+  "tests": [
+    "test/acc-readers.test.js > the layers: analyse reaches the readers through readers/index only"
+  ],
+  "reason": "acceptance/README.md (v2.0, step 3b, the delimited reader): replaced on purpose for FXL-47, in the same file, by 'the layers: analyse reaches the readers through readers/index, which imports the two readers'. The old test expected readers/index to import the FIX reader alone, which FXL-47 changes (design section 42, approved by Ubay Gonzalez on 2026-11-30, 'approved'). The replacement fails until FXL-47 and passes on the reviewer's build (625 of 625). Filed together with the refresh D-20261130-1."
+}

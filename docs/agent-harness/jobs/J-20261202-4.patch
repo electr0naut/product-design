@@ -1,0 +1,38 @@
+diff --git a/harness.host.toml b/harness.host.toml
+index 5b1f63e..c89f9b7 100644
+--- a/harness.host.toml
++++ b/harness.host.toml
+@@ -27,6 +27,16 @@ allowed_tools = [
+   "Bash(ls *)",
+ ]
+ 
++# Refuting and proving decide whether a ticket is blocked, so they run on a named model version at
++# high effort, not on whatever the `sonnet` alias points to that day.
++[claude.steps.refute]
++model = "claude-sonnet-5-5"
++effort = "high"
++
++[claude.steps.prove]
++model = "claude-sonnet-5-5"
++effort = "high"
++
+ [commands]
+ lint = "/srv/lab/agent-harness/.venv/bin/ruff check ."
+ typecheck = ""
+diff --git a/tests/test_config_files.py b/tests/test_config_files.py
+index b8fed2c..8ac3737 100644
+--- a/tests/test_config_files.py
++++ b/tests/test_config_files.py
+@@ -90,3 +90,12 @@ def test_fix_lens_review_card_budget_leaves_room_for_the_proofs():
+     cfg = tomllib.loads((KIT / "eval/fix-lens/harness.fixlens.toml").read_text())
+     assert cfg["review"]["max_usd_per_card"] == 5.0
+     assert "spec_budget_usd" not in cfg["review"]  # the spec budget keeps its default
++
++
++def test_host_config_pins_the_model_and_effort_of_refuting_and_proving():
++    from harness import reviewer
++
++    host = tomllib.loads((KIT / "harness.host.toml").read_text())
++    pinned = {"model": "claude-sonnet-5-5", "effort": "high"}
++    assert reviewer.step_settings(host, "refute") == pinned
++    assert reviewer.step_settings(host, "prove") == pinned

@@ -1,0 +1,6 @@
+{
+  "id": "D-20261129-20",
+  "action": "release",
+  "key": "FXL-45",
+  "reason": "FXL-45 landed with 593 of 606; gates passed, no fix pass, no regression. The hold was for one expected hidden test, 'the layers: orders, summary, filters, paging and the page look up no FIX field' in acc-reader-page.test.js (19 of 20). The test was wrong, not the product: it flagged 'if (field.tag != null)' in src/render.js, which only asks whether a field has a tag so that the tag cell stays empty (ticket FXL-45, AC7). The test is corrected in 30a89a60d50c and the host copies are refreshed by D-20261129-19 (applied); with the corrected test the reviewer's references and the landed form pass 20 of 20, and a comparison of a tag with a number still fails it. One review note for a follow-up ticket, not a reason to hold: the empty text is chosen from a count that includes malformed entries. Let the queue go on."
+}

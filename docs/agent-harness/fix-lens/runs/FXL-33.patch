@@ -1,0 +1,46 @@
+From 5aedeac27d1548d36be7fe2ca7af649f849fa408 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 03:51:59 +0100
+Subject: [PATCH] FXL-33: Accept a single space in uncoded char fields
+
+---
+ src/validate.js       |  2 +-
+ test/validate.test.js | 12 ++++++++++++
+ 2 files changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/src/validate.js b/src/validate.js
+index aa32df6..9c5fab1 100644
+--- a/src/validate.js
++++ b/src/validate.js
+@@ -45,7 +45,7 @@ function hasForm(kind, value) {
+     case 'float':
+       return isDecimal(value);
+     case 'char':
+-      return value !== ' ' && /^.$/u.test(value);
++      return /^.$/u.test(value);
+     case 'Boolean':
+       return value === 'Y' || value === 'N';
+     case 'UTCTimestamp':
+diff --git a/test/validate.test.js b/test/validate.test.js
+index ddac870..3e48be5 100644
+--- a/test/validate.test.js
++++ b/test/validate.test.js
+@@ -278,3 +278,15 @@ test('test_validate_mixed_ten_thousand_messages_finishes_under_half_second', ()
+   expect(findings.every(list => list.some(f => f.rule === 'required_missing' && f.tag === 52))).toBe(true);
+   expect(elapsed).toBeLessThan(500);
+ });
++
++test('test_checkValue_single_space_accepts_uncoded_char', () => {
++  for (const version of [fix44, fix42]) {
++    expect.soft(checkValue(version, 206, ' '), `${version} OptAttribute with one space`).toBeNull();
++    expectValues(version, 206, ['A', '7', 'é'], null);
++    expectValues(version, 206, ['  ', 'AB'], 'bad_format');
++    expectValues(version, 206, [''], 'empty_value');
++  }
++  expectValues(fix44, 38, ['1 0'], 'bad_format');
++  expectValues(fix44, 67, [' 5'], 'bad_format');
++  expectValues(fix44, 18, [' '], 'bad_format');
++});
+-- 
+2.43.0
+

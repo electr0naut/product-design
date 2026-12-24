@@ -1,0 +1,314 @@
+From 2c02db31856c215542143402b5264a997ab41b96 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Sun, 29 Nov 2026 15:49:31 +0100
+Subject: [PATCH] FXL-41 Match resend requests to timeline answers
+
+---
+ src/timeline.js       |  98 +++++++++++++++++++++++++++--
+ test/timeline.test.js | 141 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 233 insertions(+), 6 deletions(-)
+
+diff --git a/src/timeline.js b/src/timeline.js
+index dc6d60a..b915a93 100644
+--- a/src/timeline.js
++++ b/src/timeline.js
+@@ -15,6 +15,75 @@ function integer(value) {
+   return !value || /\D/.test(value) ? null : BigInt(value);
+ }
+ 
++// Work with inclusive runs, never with one entry per requested number.
++function mergeRuns(runs) {
++  runs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
++  const merged = [];
++  for (const [from, to] of runs) {
++    const last = merged[merged.length - 1];
++    if (!last || from > last[1] + 1n) merged.push([from, to]);
++    else if (to > last[1]) last[1] = to;
++  }
++  return merged;
++}
++
++// Both inputs are sorted, merged runs. Retain a cut if it may span the next run too.
++function subtractRuns(runs, cuts) {
++  const remaining = [];
++  let i = 0;
++  for (const [from, to] of runs) {
++    let cursor = from;
++    while (i < cuts.length && cuts[i][0] <= to) {
++      const [start, end] = cuts[i];
++      if (end >= cursor) {
++        if (start > cursor) remaining.push([cursor, start - 1n]);
++        cursor = end + 1n;
++      }
++      if (end >= to) break;
++      i += 1;
++    }
++    if (cursor <= to) remaining.push([cursor, to]);
++  }
++  return remaining;
++}
++
++function queueRequest(event, begin, end, version, opposite) {
++  if (begin === null || begin <= 0n || end === null || (end > 0n && end < begin)) {
++    event.detail = 'the range asked cannot be read';
++    return;
++  }
++  const latest = end === 0n || (end === 999999n && version === 'FIX.4.2');
++  const to = latest ? (opposite.highest > begin ? opposite.highest : begin) : end;
++  opposite.pending.push({ event, begin, end, to, latest, resents: [], fills: [] });
++}
++
++function finishRequests(stream) {
++  const numbers = runs => runs.map(([from, to]) => [Number(from), Number(to)]);
++  for (const { event, begin, end, to, latest, resents, fills } of stream.pending) {
++    const resent = mergeRuns(resents);
++    const gapFilled = subtractRuns(mergeRuns(fills), resent);
++    const unanswered = subtractRuns(subtractRuns([[begin, to]], resent), gapFilled);
++    const parts = [`asked ${begin} to ${latest ? `the latest (${to})` : to}`];
++    for (const [label, runs] of [['resent', resent], ['gap-filled', gapFilled], ['not answered', unanswered]]) {
++      if (runs.length) parts.push(`${label} ${runs.map(([lo, hi]) => lo === hi ? `${lo}` : `${lo}-${hi}`).join(', ')}`);
++    }
++    event.detail = parts.join('; ');
++    event.resend = {
++      begin: Number(begin), end: Number(end), to: Number(to),
++      resent: numbers(resent), gapFilled: numbers(gapFilled), unanswered: numbers(unanswered),
++    };
++  }
++  stream.pending.length = 0;
++}
++
++function recordAnswer(pending, seq, last, isGapFill) {
++  for (const request of pending) {
++    if (seq < request.begin || seq > request.to) continue;
++    if (isGapFill) request.fills.push([seq, last < request.to ? last : request.to]);
++    else request.resents.push([seq, seq]);
++  }
++}
++
+ /** Build ordered FIX events with sequence state local to each session and direction. */
+ export function timeline(messages, found = sessions(messages)) {
+   return buildTimeline(messages, found).events;
+@@ -25,6 +94,13 @@ export function buildTimeline(messages, found) {
+   const events = [];
+   const repeatsByNumber = new Map();
+   const streams = new Map();
++  function streamFor(session, direction) {
++    const key = `${session}:${direction}`;
++    if (!streams.has(key)) {
++      streams.set(key, { expected: undefined, carried: new Map(), firstByFields: new Map(), highest: 0n, pending: [] });
++    }
++    return streams.get(key);
++  }
+   for (const message of messages) {
+     const value = tag => message.fields.find(field => field.tag === tag)?.value ?? null;
+     const type = value(35);
+@@ -35,9 +111,7 @@ export function buildTimeline(messages, found) {
+       clOrdId: null, orderId: null, origClOrdId: null, execRefId: null, session, repeats: null,
+     };
+     const isGapFill = type === '4' && value(123) === 'Y';
+-    const key = `${session}:${direction}`;
+-    if (!streams.has(key)) streams.set(key, { expected: undefined, carried: new Map(), firstByFields: new Map() });
+-    const stream = streams.get(key);
++    const stream = streamFor(session, direction);
+     const identity = fieldIdentity(message.fields);
+     let repeats = stream.firstByFields.get(identity) ?? null;
+     let detail = null;
+@@ -51,7 +125,14 @@ export function buildTimeline(messages, found) {
+       if (!possDup && type === 'A' && (seq === 1n || value(141) === 'Y')) {
+         if (seen) stream.expected = 1n;
+         stream.carried.clear();
++        stream.highest = 0n;
++        finishRequests(stream);
+       }
++      if (!possDup && seq > stream.highest) stream.highest = seq;
++      const next = type === '4' ? integer(value(36)) : null;
++      // Non-identical resends still answer a request even if sequence tracking links them to an earlier frame.
++      if (isGapFill && next !== null && next > seq) recordAnswer(stream.pending, seq, next - 1n, true);
++      else if (type !== '4' && possDup) recordAnswer(stream.pending, seq, seq, false);
+       const { expected, carried } = stream;
+       const compare = seen && (type !== '4' || isGapFill);
+       const sequenceEvent = (name, detail) => events.push({ ...common, kind: 'session', name, detail });
+@@ -65,7 +146,6 @@ export function buildTimeline(messages, found) {
+         }
+       } else {
+         if (compare && seq > expected) sequenceEvent('SequenceGap', `expected ${expected}, received ${seq}`);
+-        const next = type === '4' ? integer(value(36)) : null;
+         if (next === null || next <= 0n) {
+           stream.expected = seq + 1n;
+         } else if (!seen || next > expected) {
+@@ -85,15 +165,21 @@ export function buildTimeline(messages, found) {
+     else if (isOrder) name = ORDER_NAMES[type];
+     else if (Object.hasOwn(SESSION_NAMES, type)) name = SESSION_NAMES[type];
+     if (name !== null) {
+-      events.push({
++      const event = {
+         ...common, kind: isOrder ? 'order' : 'session', name,
+         clOrdId: isOrder ? value(11) : null,
+         orderId: isOrder ? value(37) : null,
+         origClOrdId: isOrder ? value(41) : null,
+         execRefId: name === 'TradeCancel' || name === 'TradeCorrect' ? value(19) : null,
+         detail, repeats,
+-      });
++      };
++      if (type === '2' && repeats === null) {
++        const opposite = streamFor(session, direction === 'ab' ? 'ba' : 'ab');
++        queueRequest(event, integer(value(7)), integer(value(16)), value(8), opposite);
++      }
++      events.push(event);
+     }
+   }
++  for (const stream of streams.values()) finishRequests(stream);
+   return { events, repeatsByNumber };
+ }
+diff --git a/test/timeline.test.js b/test/timeline.test.js
+index 01bd869..b1a7b09 100644
+--- a/test/timeline.test.js
++++ b/test/timeline.test.js
+@@ -593,3 +593,144 @@ test("test_timeline_logon_copy_does_not_restart_but_changed_time_does", () => {
+   ]);
+   expect(trace(logon)).toEqual([...prefix, [3, "Logon", null, 1], [4, "Heartbeat", null, null]]);
+ });
++
++
++const ask = (seq, begin, end, extras = [], version = "FIX.4.2") =>
++  ["2", seq, [...(begin === null ? [] : [[7, begin]]), ...(end === null ? [] : [[16, end]]), ...extras], version];
++const reverse = ([type, seq, extras, version]) => [type, seq, extras, version, "SELL", "BUY"];
++const answer = (seq, extras = []) => reverse(["0", seq, [...possDup, ...extras]]);
++const gapFill = (seq, next, extras = []) => reverse(["4", seq,
++  [[123, "Y"], ...(next === null ? [] : [[36, next]]), ...extras]]);
++const requestAt = (events, number) => events.find(e => e.name === "ResendRequest" && e.number === number);
++
++test("test_timeline_resend_consecutive_answers_merge", () => {
++  const events = timeline(messages([reverse(["0", 2]), ask(1, 2, 4, laterTime), answer(2), answer(3), answer(4)]));
++  const request = requestAt(events, 2);
++  expect(request).toEqual({
++    number: 2, sendingTime: laterTime[0][1], sender: "BUY", target: "SELL", seqNum: "1",
++    clOrdId: null, orderId: null, origClOrdId: null, execRefId: null, session: 1, repeats: null,
++    kind: "session", name: "ResendRequest", detail: "asked 2 to 4; resent 2-4",
++    resend: { begin: 2, end: 4, to: 4, resent: [[2, 4]], gapFilled: [], unanswered: [] },
++  });
++  expect(events.find(e => e.number === 3 && e.name === "Heartbeat").repeats).toBe(1);
++  for (const event of events.filter(e => e !== request)) expect(event).not.toHaveProperty("resend");
++});
++
++test("test_timeline_resend_mixed_answers_format_all_runs", () => {
++  const events = timeline(messages([ask(1, 5, 12), answer(5), answer(6), answer(7), gapFill(8, 10), answer(10)]));
++  expect(requestAt(events, 1)).toMatchObject({
++    detail: "asked 5 to 12; resent 5-7, 10; gap-filled 8-9; not answered 11-12",
++    resend: { resent: [[5, 7], [10, 10]], gapFilled: [[8, 9]], unanswered: [[11, 12]] },
++  });
++});
++
++test("test_timeline_resend_without_answers_keeps_entire_range", () => {
++  const events = timeline(messages([ask(1, 2, 4), ask(2, 3, 3), reverse(["0", 3, [[43, "N"]]])]));
++  expect(requestAt(events, 1).resend).toEqual({ begin: 2, end: 4, to: 4, resent: [], gapFilled: [], unanswered: [[2, 4]] });
++  expect(requestAt(events, 2)).toMatchObject({ detail: "asked 3 to 3; not answered 3", resend: { unanswered: [[3, 3]] } });
++});
++
++test("test_timeline_resend_eligible_gap_fills_clip_and_merge", () => {
++  const events = timeline(messages([ask(1, 5, 9), gapFill(4, 6), gapFill(6, 8), gapFill(8, 20, possDup), gapFill(10, 12)]));
++  expect(requestAt(events, 1).resend).toMatchObject({ resent: [], gapFilled: [[6, 9]], unanswered: [[5, 5]] });
++});
++
++test("test_timeline_resend_invalid_gap_fills_cover_nothing", () => {
++  const invalid = [null, "", "X", 0, -1, 2.5, 11, 10];
++  const events = timeline(messages([
++    ask(1, 5, 20), ...invalid.map((next, i) => gapFill(5 + i, next, possDup)),
++    reverse(["4", 13, [...possDup, [123, "N"], [36, 21]]]),
++  ]));
++  expect(requestAt(events, 1).resend).toMatchObject({ resent: [], gapFilled: [], unanswered: [[5, 20]] });
++});
++
++test("test_timeline_resend_overlap_counts_only_as_resent", () => {
++  const events = timeline(messages([ask(1, 5, 10), gapFill(5, 11), answer(8), answer(7)]));
++  expect(requestAt(events, 1).resend).toMatchObject({ resent: [[7, 8]], gapFilled: [[5, 6], [9, 10]], unanswered: [] });
++});
++
++test("test_timeline_resend_latest_uses_opposite_epoch_maximum", () => {
++  const events = timeline(messages([
++    reverse(["0", 50]), reverse(["A", 1]), reverse(["0", 2]), gapFill(7, 100),
++    reverse(["0", 3]), answer(90), ["0", 60], ask(61, 3, 0), reverse(["0", 8]), reverse(["0", 9]),
++  ]));
++  expect(requestAt(events, 8)).toMatchObject({
++    detail: "asked 3 to the latest (7); not answered 3-7",
++    resend: { begin: 3, end: 0, to: 7, resent: [], gapFilled: [], unanswered: [[3, 7]] },
++  });
++});
++
++test("test_timeline_resend_latest_without_higher_sequence_uses_begin", () => {
++  for (const prior of [[], [reverse(["0", 2])]]) {
++    const events = timeline(messages([...prior, ask(1, 3, 0)]));
++    expect(requestAt(events, prior.length + 1)).toMatchObject({
++      detail: "asked 3 to the latest (3); not answered 3", resend: { to: 3, unanswered: [[3, 3]] },
++    });
++  }
++});
++
++test("test_timeline_resend_sentinel_depends_on_fix_version", () => {
++  for (const [version, to, description] of [["FIX.4.2", 7, "the latest (7)"], ["FIX.4.4", 999999, "999999"]]) {
++    const events = timeline(messages([reverse(["0", 7, [], version]), ask(1, 3, 999999, [], version)]));
++    expect(requestAt(events, 2)).toMatchObject({
++      detail: `asked 3 to ${description}; not answered 3-${to}`,
++      resend: { begin: 3, end: 999999, to, unanswered: [[3, to]] },
++    });
++  }
++});
++
++test("test_timeline_resend_unreadable_ranges_omit_resend_key", () => {
++  const invalid = [null, "", "X", -1, 2.5];
++  for (const [begin, end] of [...invalid.map(x => [x, 4]), ...invalid.map(x => [2, x]), [0, 4], [4, 3]]) {
++    const request = requestAt(timeline(messages([ask(1, begin, end), answer(3)])), 1);
++    expect(request.detail).toBe("the range asked cannot be read");
++    expect(request).not.toHaveProperty("resend");
++  }
++});
++
++test("test_timeline_resend_outside_answer_window_stays_unanswered", () => {
++  const before = answer(2);
++  const events = timeline(messages([
++    before, ask(1, 2, 6, laterTime), ["0", 3, possDup], ["0", 4, possDup, "FIX.4.2", "OTHER", "BUY"],
++    before, answer(5, [[52, "20260101-12:00:00"]]),
++  ]));
++  expect(requestAt(events, 2).resend).toMatchObject({ resent: [[5, 5]], gapFilled: [], unanswered: [[2, 4], [6, 6]] });
++});
++
++test("test_timeline_resend_overlapping_requests_share_eligible_answers", () => {
++  const events = timeline(messages([ask(1, 2, 4), answer(2), ask(2, 2, 4), answer(3)]));
++  expect(requestAt(events, 1).resend).toMatchObject({ resent: [[2, 3]], unanswered: [[4, 4]] });
++  expect(requestAt(events, 3).resend).toMatchObject({ resent: [[3, 3]], unanswered: [[2, 2], [4, 4]] });
++});
++
++test("test_timeline_resend_opposite_requests_match_distinct_streams", () => {
++  const events = timeline(messages([ask(1, 2, 4), reverse(ask(1, 2, 4)), ["0", 2, possDup], answer(4)]));
++  expect(requestAt(events, 1).resend).toMatchObject({ resent: [[4, 4]], unanswered: [[2, 3]] });
++  expect(requestAt(events, 2).resend).toMatchObject({ resent: [[2, 2]], unanswered: [[3, 4]] });
++});
++
++test("test_timeline_resend_restart_ends_only_opposite_answer_window", () => {
++  const logon = reverse(["A", 1]);
++  const events = timeline(messages([
++    logon, ask(7, 2, 4), ["A", 1], reverse(["A", 1, possDup]), logon,
++    answer(2), reverse(["A", 1, laterTime]), answer(3),
++  ]));
++  expect(requestAt(events, 2).resend).toMatchObject({ resent: [[2, 2]], unanswered: [[3, 4]] });
++});
++
++test("test_timeline_resend_identical_request_is_not_matched_twice", () => {
++  const original = ask(1, 2, 2);
++  const events = timeline(messages([original, original, answer(2)]));
++  expect(requestAt(events, 1).resend).toMatchObject({ resent: [[2, 2]], unanswered: [] });
++  const copy = requestAt(events, 2);
++  expect(copy).toMatchObject({ detail: null, repeats: 1 });
++  expect(copy).not.toHaveProperty("resend");
++});
++
++test("test_timeline_resend_million_sequences_stay_in_three_runs", () => {
++  const events = timeline(messages([ask(1, 1, 1000000), answer(500000)]));
++  expect(requestAt(events, 1).resend).toEqual({
++    begin: 1, end: 1000000, to: 1000000, resent: [[500000, 500000]], gapFilled: [],
++    unanswered: [[1, 499999], [500001, 1000000]],
++  });
++});
+-- 
+2.43.0
+

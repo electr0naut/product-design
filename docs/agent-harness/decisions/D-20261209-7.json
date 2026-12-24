@@ -1,0 +1,10 @@
+{
+  "id": "D-20261209-7",
+  "action": "load_tickets",
+  "key": "FXL-86",
+  "tickets": [
+    "FXL-86"
+  ],
+  "commit": "acff894c0300c4efeb0b163e7a9d9fcfb21a5d72",
+  "reason": "Sixth and last ticket of the fix round of the security gate (technical design section 85, PRD v3.2), blocked by FXL-85, which is finished with no regression (1,175 of 1,184 on the runner; the reviewer's own run of the whole hidden suite on the landed code gives the same count, the 9 failing tests all being acc-review-small, which is FXL-86). Limits and permitted test edits agreed by Ubay Gonzalez on 2026-12-08. No hidden copy changes for this ticket. Nothing is held."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "D-20261206-2",
+  "action": "refresh_copies",
+  "key": "FXL-74",
+  "commit": "0582b5b7150bfa7224dcc58c3a7b10980290ac55",
+  "reason": "At FXL-74's landing two older hidden tests failed on the VM: acc-orderbook '9,000 fills of one order are read in under 1 second' and acc-orders-page 'on the last page of the list First and Previous work and Next and Last do not'. Both pass on the landed code (FXL-73 tree plus FXL-74.patch) in a throwaway container, three runs each and in a full run, with the same times as before FXL-74 (0.53 to 0.70 s and 0.2 s). FXL-74 changes neither the order book nor the list pager's buttons. The first test now times the fastest of three reads against the same 1 second limit; both get 60 seconds, like the other large-input tests. No assertion is loosened. No FIX Lens card runs (the queue holds after FXL-74)."
+}

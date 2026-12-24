@@ -1,0 +1,1244 @@
+From 3643e9cba15ad698ff39ca29637c52a6cb93dda9 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 9 Dec 2026 21:29:16 +0100
+Subject: [PATCH 1/2] FXL-84: bound file and paste reading and handle gzip
+ members
+
+---
+ src/filework.js             | 199 ++++++++++++++++++++++++----------
+ src/framing.js              |  69 ++++++------
+ src/limits.js               |  33 +++++-
+ src/main.js                 |  18 ++--
+ src/pieces.js               |  30 ++++--
+ src/readers/fix.js          |   6 +-
+ test/filepage.test.js       |   2 +-
+ test/filework.test.js       |  12 +--
+ test/fxl84-counting.test.js |  39 +++++++
+ test/fxl84-filepage.test.js |  87 +++++++++++++++
+ test/fxl84-filework.test.js | 126 ++++++++++++++++++++++
+ test/fxl84-gzip.test.js     | 209 ++++++++++++++++++++++++++++++++++++
+ test/pieces.test.js         |   4 +-
+ 13 files changed, 709 insertions(+), 125 deletions(-)
+ create mode 100644 test/fxl84-counting.test.js
+ create mode 100644 test/fxl84-filepage.test.js
+ create mode 100644 test/fxl84-filework.test.js
+ create mode 100644 test/fxl84-gzip.test.js
+
+diff --git a/src/filework.js b/src/filework.js
+index 8e779a5..592c7d5 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -1,4 +1,4 @@
+-import { createPieceReader, PIECE_BYTES } from './pieces.js';
++import { createPieceReader, FILE_LIMITS, PIECE_BYTES } from './pieces.js';
+ import { coreRecord, valueOf } from './core.js';
+ import { analyseRecords, readRecordCard, reanalyse } from './analyse.js';
+ import { fileMatcher, fileSearch, prepareView } from './present.js';
+@@ -21,6 +21,8 @@ function binaryReason(prefix, name) {
+   return prefix.includes(0) ? t('filework.notText', { name: shownText(name) }) : null;
+ }
+ 
++class ProtocolError extends Error {}
++
+ class DamagedGzip extends Error {
+   constructor(file) {
+     super(t('filework.damaged', { name: shownText(file.name) }));
+@@ -29,64 +31,136 @@ class DamagedGzip extends Error {
+ }
+ 
+ function gzipInput(file, prefix) {
+-  let input = prefix;
+-  let cursor = 0;
+   let storedRead = prefix.length;
+-  let readFailure;
+-  const stored = new ReadableStream({
+-    async pull(controller) {
+-      if (cursor === input.length) {
+-        if (storedRead === file.size) {
+-          controller.close();
+-          return;
++  let carry;
++  let finished = false;
++
++  async function* storedPieces() {
++    let input = prefix;
++    for (;;) {
++      // Hold a possible split magic byte until we can feed it with its lookahead.
++      let limit = input.length;
++      const hold = storedRead < file.size && input[limit - 1] === 0x1f;
++      if (hold) limit--;
++      for (let start = 0; start < limit;) {
++        let end = Math.min(limit, start + GZIP_FEED_BYTES);
++        const segment = input.subarray(start, end);
++        for (let next = segment.indexOf(0x1f, 1); next >= 0; next = segment.indexOf(0x1f, next + 1)) {
++          if (input[start + next + 1] === 0x8b) {
++            end = start + next;
++            break;
++          }
+         }
+-        const end = Math.min(file.size, (Math.floor(storedRead / PIECE_BYTES) + 1) * PIECE_BYTES);
++        yield input.subarray(start, end);
++        start = end;
++      }
++      if (storedRead === file.size) return;
++      const end = Math.min(file.size, (Math.floor(storedRead / PIECE_BYTES) + 1) * PIECE_BYTES);
++      input = await readBytes(file, storedRead, end);
++      storedRead = end;
++      if (hold) {
++        const joined = new Uint8Array(input.length + 1);
++        joined[0] = 0x1f;
++        joined.set(input, 1);
++        input = joined;
++      }
++    }
++  }
++
++  async function* inflate() {
++    let reader;
++    let writer;
++    let pending;
++    let produced;
++    let fed;
++    let trailer;
++    function startMember() {
++      const stream = new DecompressionStream('gzip');
++      reader = stream.readable.getReader();
++      writer = stream.writable.getWriter();
++      pending = null;
++      produced = fed = trailer = 0;
++    }
++    async function stopMember() {
++      try { await reader.cancel(); }
++      catch { /* An errored stream is already stopped. */ }
++      finally {
++        reader.releaseLock();
++        writer.releaseLock();
++        reader = null;
++      }
++    }
++    // Read while a write is in flight, including when its output backpressures
++    // the writer. Keep a single outstanding read when a write has no output.
++    async function* drain(write, closing = false) {
++      const written = write.then(() => null, error => ({ error }));
++      for (;;) {
++        pending ??= reader.read().then(result => ({ result }), error => ({ error }));
++        const next = closing ? await pending : await Promise.race([pending, written]);
++        if (next === null) return;
++        if ('error' in next) throw next.error;
++        pending = null;
++        if (next.result.done) break;
++        produced = (produced + next.result.value.length) >>> 0;
++        if (next.result.value.length) yield next.result.value;
++      }
++      const failure = await written;
++      if (failure) throw failure.error;
++    }
++    function invalidGzip(error) {
++      return error instanceof TypeError || error?.code === 'Z_DATA_ERROR' || error?.code === 'Z_BUF_ERROR';
++    }
++    function checkDamage(error) {
++      if (!invalidGzip(error)) throw error;
++      throw new DamagedGzip(file);
++    }
++    try {
++      startMember();
++      for await (const piece of storedPieces()) {
++        const before = produced;
+         try {
+-          input = await readBytes(file, storedRead, end);
++          yield* drain(writer.write(piece));
+         } catch (error) {
+-          // Keep file I/O failures distinct from native header, data and trailer errors.
+-          readFailure = new Error(String(error?.message ?? error));
+-          controller.error(readFailure);
+-          return;
++          // Single-member engines reject the first write of the next member.
++          // Accept that boundary only with a complete preceding ISIZE and no
++          // output from the rejected write. False magic within data just passes.
++          if (!invalidGzip(error) || fed < 8 || piece[0] !== 0x1f || piece[1] !== 0x8b ||
++              trailer !== produced || before !== produced) checkDamage(error);
++          await stopMember();
++          startMember();
++          try { yield* drain(writer.write(piece)); }
++          catch (retryError) { checkDamage(retryError); }
+         }
+-        storedRead = end;
+-        cursor = 0;
++        fed += piece.length;
++        for (const byte of piece.subarray(-4)) trailer = ((trailer >>> 8) | (byte << 24)) >>> 0;
+       }
+-      const end = Math.min(input.length, cursor + GZIP_FEED_BYTES);
+-      controller.enqueue(input.subarray(cursor, end));
+-      cursor = end;
+-    },
+-  }, { highWaterMark: 0 });
+-  const output = stored.pipeThrough(new DecompressionStream('gzip')).getReader();
+-  let carry = null;
+-  let finished = false;
++      try { yield* drain(writer.close(), true); }
++      catch (error) { checkDamage(error); }
++    } finally {
++      if (reader) await stopMember();
++    }
++  }
++
++  const expanded = inflate();
+   return {
+     get storedRead() { return storedRead; },
+     async take(max = PIECE_BYTES) {
+       if (finished) return null;
+       if (!carry?.length) {
+-        try {
+-          do {
+-            const { done, value } = await output.read();
+-            if (done) {
+-              finished = true;
+-              return null;
+-            }
+-            carry = value;
+-          } while (!carry.length);
+-        } catch (error) {
+-          if (readFailure && error === readFailure) throw error;
+-          throw new DamagedGzip(file);
++        const { done, value } = await expanded.next();
++        if (done) {
++          finished = true;
++          return null;
+         }
++        carry = value;
+       }
+       const piece = carry.subarray(0, max);
+       carry = piece.length < carry.length ? carry.subarray(piece.length) : null;
+       return piece;
+     },
+     async close() {
+-      try { await output.cancel(); }
+-      catch { /* An errored stream is already stopped. */ }
+-      finally { output.releaseLock(); }
++      carry = null;
++      await expanded.return();
+     },
+   };
+ }
+@@ -233,8 +307,9 @@ function isPermutation(order, count) {
+   return true;
+ }
+ 
+-export function createFileWork(post, { now = () => performance.now() } = {}) {
++export function createFileWork(post, { now = () => performance.now(), limits = FILE_LIMITS } = {}) {
+   let current = null;
++  let openLanguage;
+   let queue = Promise.resolve();
+   let viewBatch;
+ 
+@@ -251,11 +326,14 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+ 
+   async function open(input, language) {
+     // Every open, including a failing one, selects the language before any read.
+-    setLanguage(language);
++    openLanguage = language;
++    setLanguage(openLanguage);
+     current = null;
+-    if (!Array.isArray(input) || !input.length) throw new Error(t('filework.openOne'));
++    if (!Array.isArray(input) || !input.length) throw new ProtocolError(t('filework.openOne'));
+     const { files, duplicates } = uniqueFiles(input);
+     const inputs = [];
++    let keptBytes = 0;
++    const multi = files.length > 1;
+     try {
+       for (const file of files) {
+         let prefix = await readBytes(file, 0, Math.min(SNIFF_BYTES, file.size));
+@@ -272,16 +350,22 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+           post({ type: 'refused', reason, file: file.name, bytes: file.size, messages: 0 });
+           return;
+         }
+-      }
+-      if (inputs.length > 1) {
+-        for (const source of inputs) {
+-          const { file, gzip } = source;
+-          const prefix = gzip ? await probeGzip(source, PIECE_BYTES)
+-            : await readBytes(file, 0, Math.min(PIECE_BYTES, file.size));
++        if (multi) {
++          if (source.gzip) {
++            prefix = await probeGzip(source, PIECE_BYTES);
++            keptBytes += prefix.length;
++            if (keptBytes > limits.bytes) {
++              const bytes = keptBytes;
++              const messages = 0;
++              post({ type: 'refused', reason: t('pieces.tooLarge', { bytes, messages }),
++                file: t('filework.files', { count: files.length }), bytes, messages });
++              return;
++            }
++          } else prefix = await readBytes(file, 0, Math.min(PIECE_BYTES, file.size));
+           source.instant = firstInstant(prefix);
+         }
+-        inputs.sort(compareSources);
+       }
++      if (multi) inputs.sort(compareSources);
+       await scan(inputs, duplicates);
+     } catch (error) {
+       if (!(error instanceof DamagedGzip)) throw error;
+@@ -301,7 +385,7 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     const multi = sources.length > 1;
+     const set = { name: multi ? t('filework.files', { count: sources.length }) : sources[0].file.name,
+       bytes, duplicates, sources };
+-    const reader = createPieceReader();
++    const reader = createPieceReader(limits);
+     const records = [];
+     const errors = [];
+     const locations = multi ? new Map() : null;
+@@ -477,13 +561,13 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     const type = message?.type;
+     if (type === 'open') return open(message.files, message.language);
+     if (type !== 'view' && type !== 'rules' && type !== 'order') {
+-      throw new Error(t('filework.unknownType', { type: String(type) }));
++      throw new ProtocolError(t('filework.unknownType', { type: String(type) }));
+     }
+-    if (!current) throw new Error(t('filework.notReady'));
++    if (!current) throw new ProtocolError(t('filework.notReady'));
+ 
+     const { set, result, messages } = current;
+     if (type === 'order') {
+-      if (!isPermutation(message.order, set.sources.length)) throw new Error(t('filework.badOrder'));
++      if (!isPermutation(message.order, set.sources.length)) throw new ProtocolError(t('filework.badOrder'));
+       return scan(message.order.map(index => set.sources[index]), set.duplicates);
+     }
+     if (type === 'rules') {
+@@ -505,11 +589,14 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     } else viewBatch = undefined;
+     queue = queue.then(async () => {
+       try {
++        setLanguage(openLanguage);
+         await work(message, request);
+       } catch (error) {
+         if (request?.batch.coalescing && request.batch.latest !== request) return;
+         const tagged = request?.query || request?.batch.coalescing;
+-        post({ type: 'failed', text: String(error?.message ?? error), ...(tagged ? { id: message.id } : {}) });
++        setLanguage(openLanguage);
++        const text = error instanceof ProtocolError ? error.message : t('filework.unexpected');
++        post({ type: 'failed', text, ...(tagged ? { id: message.id } : {}) });
+       } finally {
+         if (request && request.batch.latest === request) {
+           request.batch.latest = undefined;
+diff --git a/src/framing.js b/src/framing.js
+index d2fc298..aedbc34 100644
+--- a/src/framing.js
++++ b/src/framing.js
+@@ -10,14 +10,6 @@ const isDigitAt = (text, i) => {
+ const isTag = tag => /^[1-9][0-9]{0,8}$/.test(tag);
+ const isChecksum = field => /^10=[0-9]{3}$/.test(field);
+ 
+-function findMessageStart(text, from) {
+-  let start = text.indexOf("8=FIX", from);
+-  while (start !== -1 && isDigitAt(text, start - 1)) {
+-    start = text.indexOf("8=FIX", start + 1);
+-  }
+-  return start;
+-}
+-
+ function detectDelimiter(text, start, limit) {
+   for (let i = start; i < limit && !isLineEnd(text[i]); i++) {
+     if (text[i] === SOH || text[i] === "|") return text[i];
+@@ -102,37 +94,50 @@ function isHeadlessLine(text, start, end) {
+ }
+ 
+ /** Return candidates in discovery order, with exclusive ends and original offsets. */
+-export function splitMessages(text) {
+-  if (typeof text !== "string" || text.length === 0) return [];
++export function splitMessages(text, most = Infinity) {
++  if (typeof text !== "string" || text.length === 0 || most <= 0) return [];
++  // For large stretches of ordinary log text neither kind of candidate is
++  // possible without one of these markers. Native searches skip those runs.
++  if (text.length > 65_536 && !text.includes("8=FIX") && !text.includes("10=")) return [];
+   const candidates = [];
+   const addCandidate = (start, end, fields) => {
+     candidates.push({ number: candidates.length + 1, start, end, fields });
+   };
+ 
+-  // Cache the next normal start across lines without candidates.
+-  let start = findMessageStart(text, 0);
+-  for (let lineStart = 0; lineStart < text.length;) {
+-    let lineEnd = lineStart;
+-    while (lineEnd < text.length && !isLineEnd(text[lineEnd])) lineEnd++;
+-
+-    if (start !== -1 && start < lineEnd) {
+-      do {
+-        const { pieces, end } = scanCandidate(text, start, text.length);
+-        const fields = [];
+-        for (const { field, equals, position } of pieces) {
+-          const tag = field.slice(0, equals);
+-          if (equals !== -1 && isTag(tag)) {
+-            fields.push({ tag: Number(tag), value: field.slice(equals + 1), position });
+-          }
++  // Scan starts and line ends together so reaching the cap does not require
++  // first finding the end of a long line or the start of another message.
++  const markers = /8=FIX|\r\n?|\n/g;
++  let lineStart = 0;
++  let framedLine = false;
++  for (let match; (match = markers.exec(text));) {
++    const start = match.index;
++    if (match[0] === "8=FIX") {
++      if (isDigitAt(text, start - 1)) continue;
++      const { pieces, end } = scanCandidate(text, start, text.length);
++      const fields = [];
++      for (const { field, equals, position } of pieces) {
++        const tag = field.slice(0, equals);
++        if (equals !== -1 && isTag(tag)) {
++          fields.push({ tag: Number(tag), value: field.slice(equals + 1), position });
+         }
+-        addCandidate(start, end, fields);
+-        start = findMessageStart(text, end);
+-      } while (start !== -1 && start < lineEnd);
+-    } else if (isHeadlessLine(text, lineStart, lineEnd)) {
+-      addCandidate(lineStart, lineEnd, []);
++      }
++      addCandidate(start, end, fields);
++      if (candidates.length >= most) return candidates;
++      markers.lastIndex = end;
++      // A bare checksum can consume the line break itself.
++      framedLine = !isLineEnd(text[end - 1]);
++      if (!framedLine) lineStart = end;
++    } else {
++      if (!framedLine && isHeadlessLine(text, lineStart, start)) {
++        addCandidate(lineStart, start, []);
++        if (candidates.length >= most) return candidates;
++      }
++      lineStart = markers.lastIndex;
++      framedLine = false;
+     }
+-
+-    lineStart = lineEnd + (text[lineEnd] === "\r" && text[lineEnd + 1] === "\n" ? 2 : 1);
++  }
++  if (!framedLine && lineStart < text.length && isHeadlessLine(text, lineStart, text.length)) {
++    addCandidate(lineStart, text.length, []);
+   }
+   return candidates;
+ }
+diff --git a/src/limits.js b/src/limits.js
+index b61f914..d5a6083 100644
+--- a/src/limits.js
++++ b/src/limits.js
+@@ -1,13 +1,36 @@
+ import { t } from './i18n/index.js';
+ import { splitMessages } from "./framing.js";
+ 
+-/** Measure a pasted log before processing it further. */
+-export function checkLimits(text) {
+-  const bytes = new TextEncoder().encode(text).length;
+-  const messages = splitMessages(text).length;
++function utf8Length(text) {
++  // Like TextEncoder, use three bytes for an unpaired surrogate (U+FFFD).
++  let bytes = text.length;
++  for (let i = 0; i < text.length; i++) {
++    const code = text.charCodeAt(i);
++    if (code < 0x80) continue;
++    if (code < 0x800) bytes++;
++    else {
++      bytes += 2;
++      if (code >= 0xd800 && code <= 0xdbff) {
++        const next = text.charCodeAt(i + 1);
++        if (next >= 0xdc00 && next <= 0xdfff) i++;
++      }
++    }
++  }
++  return bytes;
++}
++
++/** Frame a pasted log once for both the limit and the reader. */
++export function framePaste(text) {
++  const bytes = utf8Length(text === undefined ? '' : String(text));
++  const candidates = splitMessages(text, 10_001);
++  const messages = candidates.length;
+   const ok = bytes <= 10_485_760 && messages <= 10_000;
+   const warning = ok
+     ? null
+     : t('limits.tooLarge', { bytes, messages });
+-  return { ok, bytes, messages, warning };
++  return { limit: { ok, bytes, messages, warning }, candidates: ok ? candidates : [] };
++}
++
++export function checkLimits(text) {
++  return framePaste(text).limit;
+ }
+diff --git a/src/main.js b/src/main.js
+index f6e8b51..51e15e3 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -200,10 +200,8 @@ orderSort.addEventListener('change', () => updateOrderList('orderSort', orderSor
+ orderFind.addEventListener('input', () => updateOrderList('orderFind', orderFind));
+ 
+ function decodePaste(text) {
+-  if (!retryButton.hidden) {
+-    clearRetry();
+-    clearNote();
+-  }
++  clearRetry();
++  clearNote();
+   sessionRules = {};
+   submittedPaste = text;
+   result = analyse(text);
+@@ -346,10 +344,10 @@ function send(message) {
+   pending.push(request);
+   try {
+     worker.postMessage(message);
+-  } catch (error) {
++  } catch {
+     pending.pop();
+     emptyPage();
+-    note(error.message);
++    note(t('main.unexpected'));
+   }
+ }
+ function onAnswer(answer) {
+@@ -422,11 +420,11 @@ function startWorker() {
+   current.addEventListener('message', event => {
+     if (current === worker) onAnswer(event.data);
+   });
+-  current.addEventListener('error', event => {
++  current.addEventListener('error', () => {
+     if (current !== worker) return;
+     endWorker();
+     emptyPage();
+-    note(event.message);
++    note(t('main.unexpected'));
+   });
+   return current;
+ }
+@@ -447,9 +445,9 @@ function openFiles(files) {
+   try {
+     worker ??= startWorker();
+     send(language() === 'es' ? { type: 'open', files: selected, language: 'es' } : { type: 'open', files: selected });
+-  } catch (error) {
++  } catch {
+     emptyPage();
+-    note(error.message);
++    note(t('main.unexpected'));
+   }
+ }
+ 
+diff --git a/src/pieces.js b/src/pieces.js
+index 7bb7a10..3caf1a0 100644
+--- a/src/pieces.js
++++ b/src/pieces.js
+@@ -4,6 +4,7 @@ import { checkMessage, splitMessages } from './framing.js';
+ export const PIECE_BYTES = 4_194_304;
+ export const FILE_LIMITS = { bytes: 1_073_741_824, messages: 500_000 };
+ 
++const LINE_LIMIT = 268_435_456;
+ const LF = 0x0a;
+ const CR = 0x0d;
+ const CONVERSION_BYTES = 8192;
+@@ -54,13 +55,13 @@ export function createPieceReader(limits = FILE_LIMITS) {
+   let line = 1;
+   let bytes = 0;
+   let messages = 0;
++  let lineBytes = 0;
+   let refusal = null;
+ 
+-  function refuse() {
++  function refuse(warning = t('pieces.tooLarge', { bytes, messages })) {
+     pending = new Uint8Array(0);
+     pendingLength = 0;
+     pendingCR = -1;
+-    const warning = t('pieces.tooLarge', { bytes, messages });
+     refusal = { candidates: [], refused: { bytes, messages, warning } };
+     return refusal;
+   }
+@@ -68,7 +69,7 @@ export function createPieceReader(limits = FILE_LIMITS) {
+   function retain(suffix) {
+     const size = pendingLength + suffix.length;
+     if (size > pending.length) {
+-      const grown = new Uint8Array(Math.max(size, Math.min(maxBytes, pending.length * 2)));
++      const grown = new Uint8Array(Math.max(size, Math.min(maxBytes, Math.max(LINE_LIMIT + 1, pending.length), pending.length * 2)));
+       grown.set(pending.subarray(0, pendingLength));
+       pending = grown;
+     }
+@@ -79,14 +80,10 @@ export function createPieceReader(limits = FILE_LIMITS) {
+   function frame(parts) {
+     const candidates = [];
+     for (const text of framingTexts(parts)) {
+-      const framed = splitMessages(text);
++      const framed = splitMessages(text, maxMessages - messages + 1);
+       const firstNumber = messages + 1;
+       messages += framed.length;
+-      // Still count every candidate in this call, but don't keep a refused batch.
+-      if (messages > maxMessages) {
+-        candidates.length = 0;
+-        continue;
+-      }
++      if (messages > maxMessages) return [];
+ 
+       let cursor = 0;
+       let lineStart = 0;
+@@ -126,8 +123,21 @@ export function createPieceReader(limits = FILE_LIMITS) {
+     bytes += piece.length;
+     if (bytes > maxBytes) return refuse();
+ 
++    if (lineBytes + piece.length > LINE_LIMIT) {
++      // Only a potentially overflowing piece needs a forward scan. A break
++      // exactly at the limit is allowed, even across piece boundaries.
++      let run = lineBytes;
++      for (const byte of piece) {
++        if (byte === LF || byte === CR) run = 0;
++        else if (++run > LINE_LIMIT) return refuse(t('pieces.lineTooLong', { limit: '268,435,456' }));
++      }
++    }
+     const lf = piece.lastIndexOf(LF);
+-    const cr = piece.length > 1 ? piece.lastIndexOf(CR, piece.length - 2) : -1;
++    const lastBreakCR = piece.lastIndexOf(CR);
++    const lastBreak = Math.max(lf, lastBreakCR);
++    lineBytes = lastBreak < 0 ? lineBytes + piece.length : piece.length - lastBreak - 1;
++    const cr = lastBreakCR < piece.length - 1 ? lastBreakCR
++      : piece.length > 1 ? piece.lastIndexOf(CR, piece.length - 2) : -1;
+     let lastCR = pendingCR;
+     if (cr >= 0) lastCR = pendingLength + cr;
+     else if (piece.length && pending[pendingLength - 1] === CR) lastCR = pendingLength - 1;
+diff --git a/src/readers/fix.js b/src/readers/fix.js
+index c63ff24..6c6c348 100644
+--- a/src/readers/fix.js
++++ b/src/readers/fix.js
+@@ -1,5 +1,5 @@
+ import { t, tn } from '../i18n/index.js';
+-import { checkLimits } from '../limits.js';
++import { framePaste } from '../limits.js';
+ import { splitMessages, checkMessage } from '../framing.js';
+ import { decode } from '../decode.js';
+ import { readGroups } from '../groups.js';
+@@ -24,14 +24,14 @@ function readerMetadata() {
+ }
+ 
+ function read(text, chosen) {
+-  const limit = checkLimits(text);
++  const { limit, candidates } = framePaste(text);
+   const metadata = readerMetadata();
+   if (!limit.ok) {
+     return { ok: false, limit, messages: [], errors: [], decoded: [], timeline: [], pairs: [], sessions: [], ...metadata };
+   }
+   const messages = [];
+   const errors = [];
+-  for (const candidate of splitMessages(text)) {
++  for (const candidate of candidates) {
+     const error = checkMessage(candidate, text);
+     if (error) errors.push(error);
+     else messages.push(candidate);
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index c898f70..e9b4a22 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -446,7 +446,7 @@ test('test_filepage_worker_error_displays_message_and_recreates_worker', async (
+   worker.error(message);
+   emptyPage();
+   expect(get('#file-note').hidden).toBe(false);
+-  expect(get('#file-note').textContent).toBe(message);
++  expect(get('#file-note').textContent).toBe('FIX Lens could not read the log because of an unexpected error.');
+   expect(get('#file-note').children).toHaveLength(0);
+   expect(worker.terminate).toHaveBeenCalledOnce();
+   expect(choose(file())).not.toBe(worker);
+diff --git a/test/filework.test.js b/test/filework.test.js
+index 89e2cce..61244cc 100644
+--- a/test/filework.test.js
++++ b/test/filework.test.js
+@@ -255,7 +255,7 @@ test('test_open_nine_hundred_thousand_candidates_stops_at_reader_refusal', async
+   await work.open(file);
+   const pushes = Math.ceil(500_001 * line.length / PIECE_BYTES);
+   const bytes = pushes * PIECE_BYTES;
+-  const messages = Math.floor(bytes / line.length);
++  const messages = 500_001;
+   expect(work.answers).toEqual([progress(file, 'Reading', 0, 0), { type: 'refused',
+     file: file.name, bytes, messages, reason: `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.` }]);
+   expect(file.reads).toEqual([[0, 65536], ...Array.from({ length: pushes }, (_, i) => [i * PIECE_BYTES, (i + 1) * PIECE_BYTES])]);
+@@ -317,8 +317,8 @@ test('test_handle_invalid_or_failed_work_resolves_and_recovers', async () => {
+     const broken = fileOf(order(1), 'broken.log', n => { if (n === read) throw new Error(`bad read ${read}`); });
+     if (read === 3) {
+       await work.open(broken);
+-      await failed({ type: 'view', id: 21 }, 'bad read 3');
+-    } else await failed({ type: 'open', files: [broken] }, `bad read ${read}`,
++      await failed({ type: 'view', id: 21 }, 'unexpected error');
++    } else await failed({ type: 'open', files: [broken] }, 'unexpected error',
+       read === 2 ? [progress(broken, 'Reading', 0, 0)] : []);
+   }
+   await work.open(file);
+@@ -733,7 +733,7 @@ test('test_open_aggregate_candidate_limit_refuses_at_crossing', async () => {
+   const a = repeated('a.log');
+   const b = repeated('b.log');
+   await openSet(work, [b, a]);
+-  aggregateRefusal(work, a.size + PIECE_BYTES, 400_000 + Math.floor(PIECE_BYTES / line.length));
++  aggregateRefusal(work, a.size + PIECE_BYTES, 500_001);
+   expect(b.reads.every(([, end]) => end <= PIECE_BYTES)).toBe(true);
+ }, 30_000);
+ 
+@@ -956,7 +956,7 @@ test('test_open_gzip_slice_error_posts_failed_with_read_text', async () => {
+   const work = harness();
+   await work.open(log);
+   expect(work.answers.filter(answer => answer.type !== 'progress')).toEqual([
+-    { type: 'failed', text: 'camera storage disconnected' },
++    { type: 'failed', text: 'FIX Lens could not read the log because of an unexpected error.' },
+   ]);
+ });
+ 
+@@ -1005,7 +1005,7 @@ test('test_open_gzip_candidate_limit_refuses_before_input_ends', async () => {
+   const { bytes, messages } = earlyGzipRefusal(work, log, '2 files');
+   expect(messages).toBeGreaterThan(3000);
+   expect(bytes).toBeLessThanOrEqual(prefix.length + plain.size);
+-  expect(messages).toBe(2 + Math.floor((bytes - plain.size - timed(2, t1).length - 1) / line.length));
++  expect(messages).toBe(3001);
+ });
+ 
+ 
+diff --git a/test/fxl84-counting.test.js b/test/fxl84-counting.test.js
+new file mode 100644
+index 0000000..c44a459
+--- /dev/null
++++ b/test/fxl84-counting.test.js
+@@ -0,0 +1,39 @@
++import { expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { splitMessages } from '../src/framing.js';
++import { checkLimits } from '../src/limits.js';
++import { createPieceReader } from '../src/pieces.js';
++import { buildMessage } from './helpers/fix.js';
++
++const row = buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1]]) + '\n';
++const limits = { bytes: 1_000_000, messages: 5 };
++const rows = n => new TextEncoder().encode(row.repeat(n));
++
++test('test_piece_reader_sixth_candidate_refuses_at_five_limit', () => {
++  expect(splitMessages(row.repeat(10), 6)).toEqual(splitMessages(row.repeat(10)).slice(0, 6));
++  const reader = createPieceReader(limits);
++  expect(reader.push(rows(3)).candidates).toHaveLength(3);
++  const result = reader.push(rows(10));
++  const bytes = row.length * 13;
++  expect(result).toEqual({ candidates: [], refused: { bytes, messages: 6,
++    warning: `Log has ${bytes} bytes and 6 message candidates; split the log into smaller chunks.` } });
++  expect(reader.end()).toEqual(result);
++  expect(reader.push(rows(1))).toEqual(result);
++  const good = createPieceReader(limits);
++  expect(good.push(rows(5)).candidates).toHaveLength(5);
++  expect(good.end()).toEqual({ candidates: [], refused: null });
++});
++
++test('test_paste_candidate_limit_counts_one_extra', () => {
++  for (const count of [25_000, 10_001, 10_000]) {
++    const text = 'ñä€😀\ud800\n' + row.repeat(count);
++    const bytes = new TextEncoder().encode(text).length;
++    const ok = count === 10_000;
++    const expected = { ok, bytes, messages: ok ? count : 10_001, warning: ok ? null :
++      `Log has ${bytes} bytes and 10001 message candidates; split the log into smaller chunks.` };
++    expect(checkLimits(text)).toEqual(expected);
++    const result = analyse(text);
++    expect(result.limit).toEqual(expected);
++    expect(result.messages).toHaveLength(ok ? count : 0);
++  }
++});
+diff --git a/test/fxl84-filepage.test.js b/test/fxl84-filepage.test.js
+new file mode 100644
+index 0000000..91024dd
+--- /dev/null
++++ b/test/fxl84-filepage.test.js
+@@ -0,0 +1,87 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8').split('<html lang="en">')[1].split('</html>')[0];
++const get = selector => document.querySelector(selector);
++const secret = 'raw worker diagnostic sentinel';
++const unexpected = {
++  en: 'FIX Lens could not read the log because of an unexpected error.',
++  es: 'FIX Lens no ha podido leer el log por un error inesperado.',
++};
++let clean = () => {};
++afterEach(() => clean());
++
++async function start(lang, failure) {
++  clean();
++  vi.resetModules();
++  history.replaceState(null, '', `#lang=${lang}`);
++  document.documentElement.innerHTML = html;
++  const listeners = [];
++  const removals = [];
++  for (const target of [document, window]) {
++    const add = target.addEventListener.bind(target);
++    removals.push(vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      listeners.push([target, type, listener, options]);
++      add(type, listener, options);
++    }));
++  }
++  let worker;
++  vi.stubGlobal('Worker', class extends EventTarget {
++    constructor() {
++      super();
++      if (failure === 'constructor') throw new Error(secret);
++      worker = this;
++    }
++    postMessage() { if (failure === 'post') throw new Error(secret); }
++    terminate() {}
++  });
++  clean = () => {
++    for (const [target, ...args] of listeners) target.removeEventListener(...args);
++    vi.unstubAllGlobals();
++    history.replaceState(null, '', location.pathname);
++  };
++  try { await import('../src/main.js'); }
++  finally { for (const spy of removals) spy.mockRestore(); }
++  get('.results').scrollIntoView = vi.fn();
++  return (...names) => {
++    const chooser = get('#file-input');
++    Object.defineProperty(chooser, 'files', { value: names.map(name => new File([''], name)) });
++    chooser.dispatchEvent(new Event('change'));
++    return worker;
++  };
++}
++const workerError = worker => worker.dispatchEvent(new ErrorEvent('error', { message: secret }));
++
++test('test_filepage_worker_exceptions_show_localized_safe_note', async () => {
++  for (const lang of ['en', 'es']) {
++    for (const failure of ['event', 'post', 'constructor']) {
++      const choose = await start(lang, failure);
++      const worker = choose('sample.log');
++      if (failure === 'event') workerError(worker);
++      expect(get('#file-note').hidden).toBe(false);
++      expect(get('#file-note').textContent).toBe(unexpected[lang]);
++      expect(document.body.textContent).not.toContain(secret);
++    }
++  }
++});
++
++test('test_filepage_paste_after_file_trouble_clears_note', async () => {
++  for (const kind of ['refused', 'damaged', 'failed', 'event']) {
++    const choose = await start('en');
++    const worker = choose('one.log', 'two.log');
++    if (kind === 'event') workerError(worker);
++    else worker.dispatchEvent(new MessageEvent('message', { data: kind === 'failed'
++      ? { type: 'failed', text: 'read failure' }
++      : { type: 'refused', file: 'one.log', reason: 'read refusal', ...(kind === 'damaged' ? { damaged: true, others: 1 } : {}) } }));
++    expect(get('#file-note').hidden).toBe(false);
++    expect(get('#read-others').hidden).toBe(kind !== 'damaged');
++    get('#paste').value = buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 2], [58, 'PASTED-84']]);
++    get('#decode-button').click();
++    expect(get('#file-note').hidden).toBe(true);
++    expect(get('#file-note').textContent).toBe('');
++    expect(get('#read-others').hidden).toBe(true);
++    expect(get('#decode').textContent).toContain('PASTED-84');
++  }
++});
+diff --git a/test/fxl84-filework.test.js b/test/fxl84-filework.test.js
+new file mode 100644
+index 0000000..2b0c718
+--- /dev/null
++++ b/test/fxl84-filework.test.js
+@@ -0,0 +1,126 @@
++import { expect, test } from 'vitest';
++import { createGzip } from 'node:zlib';
++import { Readable } from 'node:stream';
++import { createFileWork } from '../src/filework.js';
++import { buildMessage } from './helpers/fix.js';
++
++const MiB = 1_048_576;
++const cap = 256 * MiB;
++const message = Buffer.from(buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1]]) + '\n');
++const letters = new Uint8Array(4 * MiB).fill(65);
++const lineText = {
++  en: 'A line of the log is longer than 268,435,456 bytes; FIX Lens does not read lines that long.',
++  es: 'Una línea del log tiene más de 268,435,456 bytes; FIX Lens no lee líneas tan largas.',
++};
++const unexpected = {
++  en: 'FIX Lens could not read the log because of an unexpected error.',
++  es: 'FIX Lens no ha podido leer el log por un error inesperado.',
++};
++function virtual(size, bytes, name = 'x.log') {
++  const ends = [];
++  return { size, name, ends, slice(start, end) {
++    ends.push(end);
++    return { async arrayBuffer() { return bytes(start, end); } };
++  } };
++}
++function longFile(length, { prefix = null, suffix = null, tail = 0 } = {}) {
++  const spans = [];
++  if (prefix) spans.push([0, prefix]);
++  else spans.push([MiB, Buffer.from('\n')]);
++  const end = (prefix?.length ?? MiB + 1) + length;
++  if (suffix) spans.push([end, suffix]);
++  return virtual(end + (suffix?.length ?? 0) + tail, (start, stop) => {
++    const part = spans.some(([at, data]) => at < stop && at + data.length > start);
++    if (!part) return stop - start === letters.length ? letters.buffer : letters.buffer.slice(0, stop - start);
++    const out = letters.slice(0, stop - start);
++    for (const [at, data] of spans) {
++      const from = Math.max(at, start);
++      const to = Math.min(at + data.length, stop);
++      if (to > from) out.set(data.subarray(from - at, to - at), from - start);
++    }
++    return out.buffer;
++  });
++}
++function harness() {
++  let last;
++  const { handle } = createFileWork(response => { last = response; });
++  return { async ask(data) { await handle(data); return last; },
++    async open(file, language = 'en') { await handle({ type: 'open', files: [file], language }); return last; } };
++}
++function refused(answer, name, language = 'en') {
++  expect(answer).toMatchObject({ type: 'refused', reason: lineText[language], file: name });
++  expect(answer).not.toHaveProperty('damaged');
++}
++
++test('test_open_exact_line_limit_reads_heartbeat', async () => {
++  const work = harness();
++  const suffix = Buffer.concat([Buffer.from('\r'), message]);
++  const over = longFile(cap + 1, { suffix });
++  refused(await work.open(over), over.name);
++  const file = longFile(cap, { suffix });
++  expect(await work.open(file)).toMatchObject({ type: 'ready', messages: 1, bytes: file.size });
++}, 45_000);
++
++test('test_open_overlong_line_refuses_in_open_language', async () => {
++  const work = harness();
++  const file = longFile(cap + 1);
++  for (const lang of ['en', 'es']) refused(await work.open(file, lang), file.name, lang);
++  const after = longFile(cap + 1, { prefix: Buffer.concat([message, message]) });
++  refused(await work.open(after), after.name);
++}, 45_000);
++
++test('test_open_overlong_line_stops_reading_within_byte_bound', async () => {
++  for (const file of [longFile(cap + 1, { tail: 128 * MiB }), longFile(1024 * MiB, { prefix: Buffer.alloc(0) })]) {
++    const answer = await harness().open(file);
++    expect(Math.max(...file.ends)).toBeLessThanOrEqual(320 * MiB);
++    refused(answer, file.name);
++  }
++}, 45_000);
++
++test('test_open_native_gzip_refuses_expanded_overlong_line', async () => {
++  async function* input() {
++    for (let i = 0; i < cap / letters.length; i++) yield letters;
++    yield letters.subarray(0, 1);
++  }
++  const chunks = [];
++  for await (const chunk of Readable.from(input()).pipe(createGzip())) chunks.push(chunk);
++  const file = Object.assign(new Blob(chunks), { name: 'x.log.gz' });
++  const work = harness();
++  for (const lang of ['en', 'es']) refused(await work.open(file, lang), file.name, lang);
++}, 45_000);
++
++test('test_handle_read_exceptions_return_localized_unexpected_failure', async () => {
++  const work = harness();
++  for (const [data, text] of [[{ type: 'view' }, 'No file is ready.'], [{ type: 'open', files: [] }, 'Open at least one file.'],
++    [{ type: 'bogus' }, 'Unknown message type: bogus']]) {
++    expect(await work.ask(data)).toEqual({ type: 'failed', text });
++  }
++  for (const lang of ['en', 'es']) {
++    for (const error of [new RangeError('Invalid string length'), new Error('storage sentinel')]) {
++      const file = virtual(1, () => { throw error; });
++      expect(await work.open(file, lang)).toEqual({ type: 'failed', text: unexpected[lang] });
++    }
++    let reads = 0;
++    const file = virtual(message.length, () => {
++      if (++reads > 2) throw new Error('view sentinel');
++      return Uint8Array.from(message).buffer;
++    });
++    expect(await work.open(file, lang)).toMatchObject({ type: 'ready', messages: 1 });
++    expect(await work.ask({ type: 'view', id: 27, view: { search: 'needle' } }))
++      .toEqual({ type: 'failed', text: unexpected[lang], id: 27 });
++  }
++});
++
++test('test_open_over_message_limit_counts_one_extra', async () => {
++  for (const [row, count] of [['8=FIX.4.4|9=5|35=0|\n', 900_000], ['8=FIX.4.4|9=5|35=0|10=000|', 600_000]]) {
++    const block = Buffer.from(row.repeat(Math.ceil(letters.length / row.length) + 1));
++    const file = virtual(row.length * count, (start, end) =>
++      Uint8Array.from(block.subarray(start % row.length, start % row.length + end - start)).buffer);
++    const answer = await harness().open(file);
++    const bytes = Math.max(...file.ends);
++    expect(answer).toEqual({ type: 'refused', file: file.name, bytes, messages: 500001,
++      reason: `Log has ${bytes} bytes and 500001 message candidates; split the log into smaller chunks.` });
++    if (row.endsWith('\n')) expect(bytes).toBeLessThan(file.size);
++    else expect(bytes).toBe(file.size);
++  }
++}, 45_000);
+diff --git a/test/fxl84-gzip.test.js b/test/fxl84-gzip.test.js
+new file mode 100644
+index 0000000..9545edd
+--- /dev/null
++++ b/test/fxl84-gzip.test.js
+@@ -0,0 +1,209 @@
++import { afterEach, expect, test, vi } from 'vitest';
++import { crc32, createInflateRaw, gzipSync } from 'node:zlib';
++import { createFileWork } from '../src/filework.js';
++import { buildMessage } from './helpers/fix.js';
++
++const Native = globalThis.DecompressionStream;
++const MiB = 1_048_576;
++const row = n => buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, n], [58, `MARK-${n}`]]) + '\n';
++const member = n => gzipSync(row(n));
++const combine = (...parts) => Buffer.concat(parts);
++const fileOf = (data, name = 'x.log.gz', read = () => {}) => ({ name, size: data.length,
++  slice(start, end) {
++    read();
++    return { async arrayBuffer() { return Uint8Array.from(data.subarray(start, end)).buffer; } };
++  } });
++afterEach(() => vi.unstubAllGlobals());
++
++// Independent single-member decoder for these fixtures. Node's raw inflater
++// stops at the DEFLATE end and reports how many bytes it consumed. The wrapper
++// checks the gzip trailer and rejects any following byte in the same stream.
++function strictGzip() {
++  vi.stubGlobal('DecompressionStream', class extends TransformStream {
++    constructor(format) {
++      expect(format).toBe('gzip');
++      const inflate = createInflateRaw();
++      let header = Buffer.alloc(0);
++      let trailer = Buffer.alloc(0);
++      let checksum = 0;
++      let size = 0;
++      let consumed = 0;
++      let controller;
++      let failure;
++      inflate.on('error', error => { failure?.(error); });
++      inflate.on('data', chunk => {
++        checksum = crc32(chunk, checksum);
++        size += chunk.length;
++        controller.enqueue(chunk);
++      });
++      super({
++        async transform(bytes, output) {
++          controller = output;
++          let data = Buffer.from(bytes);
++          if (header !== null) {
++            header = combine(header, data);
++            if (header.length < 10) return;
++            if (header[0] !== 31 || header[1] !== 139 || header[2] !== 8 || (header[3] & ~8)) throw new TypeError('header');
++            const end = header[3] & 8 ? header.indexOf(0, 10) + 1 : 10;
++            if (!end) return;
++            data = header.subarray(end);
++            header = null;
++          }
++          if (!data.length) return;
++          if (!trailer.length) {
++            await new Promise((resolve, reject) => {
++              failure = reject;
++              inflate.write(data, resolve);
++            });
++            const used = inflate.bytesWritten - consumed;
++            consumed += used;
++            data = data.subarray(used);
++          }
++          trailer = combine(trailer, data);
++          if (trailer.length > 8 || (trailer.length === 8 &&
++              (trailer.readUInt32LE() !== checksum || trailer.readUInt32LE(4) !== size))) {
++            inflate.destroy();
++            throw new TypeError('bad trailer or trailing bytes');
++          }
++        },
++        flush() {
++          inflate.destroy();
++          if (trailer.length !== 8) throw new TypeError('truncated member');
++        },
++      });
++    }
++  });
++}
++function harness(options) {
++  let reply;
++  const answers = [];
++  const { handle } = createFileWork(value => { reply = value; answers.push(value); }, options);
++  return { answers, async open(files, language = 'en') {
++    await handle({ type: 'open', files, language });
++    return reply;
++  }, async cardMarkers(view) {
++    await handle({ type: 'view', id: 1, view });
++    expect(reply).toMatchObject({ type: 'presented', id: 1 });
++    return reply.presented.cards.map(card => card.fields.find(field => field.tag === 58)?.value);
++  } };
++}
++async function ready(work, files, messages) {
++  expect(await work.open(files)).toMatchObject({ type: 'ready', messages,
++    bytes: files.reduce((bytes, file) => bytes + file.size, 0) });
++}
++
++test('test_open_single_member_decoder_reads_concatenated_members', async () => {
++  strictGzip();
++  const cases = [1, 2, 3, 400].map(count => [Array.from({ length: count }, (_, i) => member(i + 1)), count]);
++  const empty = gzipSync('');
++  cases.push([[empty, member(1), member(2)], 2], [[member(1), empty, member(2)], 2], [[member(1), member(2), empty], 2]);
++  cases.push([[gzipSync(row(1).slice(0, 12)), gzipSync(row(1).slice(12) + row(2))], 2]);
++  for (const [parts, count] of cases) {
++    const work = harness();
++    await ready(work, [fileOf(combine(...parts))], count);
++    expect(await work.cardMarkers()).toEqual(Array.from({ length: Math.min(200, count) }, (_, i) => `MARK-${i + 1}`));
++    if (count === 400) expect((await work.cardMarkers({ page: 2 })).at(-1)).toBe('MARK-400');
++  }
++}, 30_000);
++
++test('test_open_single_member_decoder_reads_large_members', async () => {
++  strictGzip();
++  const parts = [1, 20_001].map(first => gzipSync(
++    Array.from({ length: 20_000 }, (_, i) => row(first + i)).join(''), { level: 0 }));
++  expect(parts[0].length).toBeGreaterThan(300_000);
++  const work = harness();
++  await ready(work, [fileOf(combine(...parts))], 40_000);
++  expect((await work.cardMarkers({ page: 100 })).at(-1)).toBe('MARK-20000');
++  expect((await work.cardMarkers({ page: 101 }))[0]).toBe('MARK-20001');
++}, 30_000);
++
++function named(data) {
++  const compressed = gzipSync(data, { level: 0 });
++  compressed[3] = 8;
++  return combine(compressed.subarray(0, 10), Buffer.from('other-tool.log\0'), compressed.subarray(10));
++}
++
++test('test_view_gzip_members_from_other_encoders_shows_four_cards', async () => {
++  strictGzip();
++  // Include false magic in a stored block, and place the next header's first
++  // byte at the end of the worker's initial 64 KiB stored read.
++  const data = combine(Buffer.from(row(1) + row(2)), Buffer.from([31, 139, 10]));
++  const padding = 65_535 - named(data).length;
++  const first = named(combine(data, Buffer.alloc(padding, 65)));
++  expect(first.length).toBe(65_535);
++  const work = harness();
++  await ready(work, [fileOf(combine(first, named(row(3) + row(4))))], 4);
++  expect(await work.cardMarkers()).toEqual(['MARK-1', 'MARK-2', 'MARK-3', 'MARK-4']);
++});
++
++test('test_open_single_member_decoder_refuses_damaged_members', async () => {
++  strictGzip();
++  const a = member(1);
++  const b = member(2);
++  await ready(harness(), [fileOf(combine(a, b))], 2);
++  const cut = b.subarray(0, -3);
++  const dataCut = b.subarray(0, -12);
++  const bad = Buffer.from(b);
++  bad[bad.length - 8] ^= 1;
++  for (const bytes of [combine(a, Buffer.from('tail')), combine(a, Buffer.from([31])),
++    combine(a, b.subarray(0, 5)), cut, bad, combine(a, cut), combine(a, bad), combine(cut, a), combine(dataCut, a), combine(bad, a)]) {
++    const work = harness();
++    expect(await work.open([fileOf(bytes)])).toMatchObject({ type: 'refused', file: 'x.log.gz',
++      reason: 'x.log.gz is damaged and cannot be read', damaged: true });
++    expect(work.answers.some(({ type }) => type === 'ready')).toBe(false);
++  }
++});
++
++const expanded = () => combine(Buffer.from(row(1)), Buffer.alloc(4_500_000 - row(1).length, 65));
++function eight(bytes, ext, trace = []) {
++  return Array.from({ length: 8 }, (_, i) => fileOf(bytes, `log-${i}.${ext}`, () => trace.push(i)));
++}
++
++test('test_open_many_gzip_starts_stop_at_expanded_byte_budget', async () => {
++  const bytes = gzipSync(expanded());
++  const closed = [];
++  let opened = 0;
++  vi.stubGlobal('DecompressionStream', class extends Native {
++    constructor(format) {
++      super(format);
++      const index = opened++;
++      const getReader = this.readable.getReader.bind(this.readable);
++      this.readable.getReader = () => {
++        const reader = getReader();
++        const cancel = reader.cancel.bind(reader);
++        reader.cancel = reason => { closed.push(index); return cancel(reason); };
++        return reader;
++      };
++    }
++  });
++  const limits = { bytes: 20 * MiB, messages: 500_000 };
++  for (const [language, file, reason] of [
++    ['en', '8 files', 'Log has 25165824 bytes and 0 message candidates; split the log into smaller chunks.'],
++    ['es', '8 archivos', 'El log tiene 25165824 bytes y 0 posibles mensajes; divídalo en partes más pequeñas.'],
++  ]) {
++    const trace = [];
++    const start = opened;
++    expect(await harness({ limits }).open(eight(bytes, 'gz', trace), language)).toEqual({
++      type: 'refused', file, bytes: 25_165_824, messages: 0, reason });
++    expect([...new Set(trace)]).toEqual([0, 1, 2, 3, 4, 5]);
++    expect(opened - start).toBe(6);
++    expect(closed.slice(start).sort((a, b) => a - b)).toEqual(Array.from({ length: 6 }, (_, i) => start + i));
++  }
++}, 30_000);
++
++test('test_open_many_gzip_files_use_default_budget', async () => {
++  const data = expanded();
++  const files = eight(gzipSync(data), 'gz');
++  // Run the same inputs at the reduced budget first to pin the default override.
++  expect(await harness({ limits: { bytes: 20 * MiB, messages: 500_000 } }).open(files))
++    .toMatchObject({ type: 'refused', bytes: 25_165_824, messages: 0 });
++  await ready(harness(), files, 8);
++}, 30_000);
++
++test('test_open_many_plain_files_do_not_charge_sorting_starts', async () => {
++  const files = eight(expanded(), 'log');
++  // Compare the crossing on actual scan bytes with the accepted larger budget.
++  expect(await harness({ limits: { bytes: 20 * MiB, messages: 500_000 } }).open(files))
++    .toMatchObject({ type: 'refused', bytes: 22_194_304, messages: 4 });
++  await ready(harness({ limits: { bytes: 40 * MiB, messages: 500_000 } }), files, 8);
++}, 30_000);
+diff --git a/test/pieces.test.js b/test/pieces.test.js
+index 7a5488f..199d1f1 100644
+--- a/test/pieces.test.js
++++ b/test/pieces.test.js
+@@ -188,7 +188,7 @@ test('test_createPieceReader_push_over_message_limit_refuses_entire_batch', () =
+   const accepted = reader.push(asBytes(row.repeat(5)));
+   expect(accepted.refused).toBeNull();
+   expect(accepted.candidates).toHaveLength(5);
+-  const rejected = refusal(row.length * 8, 8);
++  const rejected = refusal(row.length * 8, 6);
+   expect(reader.push(asBytes(row.repeat(3)))).toEqual(rejected);
+   expect(reader.push(asBytes(row))).toEqual(rejected);
+   expect(reader.end()).toEqual(rejected);
+@@ -203,7 +203,7 @@ test('test_createPieceReader_end_over_message_limit_refuses_final_batch', () =>
+   expect(accepted.refused).toBeNull();
+   expect(accepted.candidates).toHaveLength(5);
+   expect(reader.push(asBytes(last))).toEqual(empty);
+-  const rejected = refusal(first.length + last.length, 7);
++  const rejected = refusal(first.length + last.length, 6);
+   expect(reader.end()).toEqual(rejected);
+   expect(reader.push(asBytes(msg))).toEqual(rejected);
+   expect(reader.end()).toEqual(rejected);
+-- 
+2.43.0
+
+
+From 8cdf74a28ca5a6308c01055d382080fc9c2503c0 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 9 Dec 2026 21:51:46 +0100
+Subject: [PATCH 2/2] FXL-84: verify final-batch compatibility for AC12
+
+---
+ test/fxl84-counting.test.js | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/test/fxl84-counting.test.js b/test/fxl84-counting.test.js
+index c44a459..068a378 100644
+--- a/test/fxl84-counting.test.js
++++ b/test/fxl84-counting.test.js
+@@ -9,7 +9,29 @@ const row = buildMessage([[8, 'FIX.4.4'], [35, '0'], [34, 1]]) + '\n';
+ const limits = { bytes: 1_000_000, messages: 5 };
+ const rows = n => new TextEncoder().encode(row.repeat(n));
+ 
++function expectFinalBatchContract() {
++  const finalLine = count => new TextEncoder().encode(row.trimEnd().repeat(count));
++  const accepted = createPieceReader(limits);
++  expect(accepted.push(rows(4)).candidates.map(candidate => candidate.number)).toEqual([1, 2, 3, 4]);
++  expect(accepted.push(finalLine(1))).toEqual({ candidates: [], refused: null });
++  const last = accepted.end();
++  expect(last.refused).toBeNull();
++  expect(last.candidates).toMatchObject([{ number: 5, line: 5, offset: row.length * 4, error: null }]);
++
++  const rejected = createPieceReader(limits);
++  expect(rejected.push(rows(4)).candidates).toHaveLength(4);
++  const tail = finalLine(4);
++  expect(rejected.push(tail)).toEqual({ candidates: [], refused: null });
++  const bytes = row.length * 4 + tail.length;
++  const refusal = { candidates: [], refused: { bytes, messages: 6,
++    warning: `Log has ${bytes} bytes and 6 message candidates; split the log into smaller chunks.` } };
++  expect(rejected.end()).toEqual(refusal);
++  expect(rejected.push(rows(1))).toEqual(refusal);
++  expect(rejected.end()).toEqual(refusal);
++}
++
+ test('test_piece_reader_sixth_candidate_refuses_at_five_limit', () => {
++  expectFinalBatchContract();
+   expect(splitMessages(row.repeat(10), 6)).toEqual(splitMessages(row.repeat(10)).slice(0, 6));
+   const reader = createPieceReader(limits);
+   expect(reader.push(rows(3)).candidates).toHaveLength(3);
+-- 
+2.43.0
+

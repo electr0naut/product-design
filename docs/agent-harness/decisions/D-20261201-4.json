@@ -1,0 +1,8 @@
+{
+  "id": "D-20261201-4",
+  "action": "load_tickets",
+  "key": "FXL-58",
+  "tickets": ["FXL-58"],
+  "commit": "13c6c1b5d1fff2574733f81c429e8c45367af608",
+  "reason": "Theme D, the checks of AC-093, their findings and notes, and fok_partial (PRD v2.0 AC-093, AC-094, AC-090; design section 47, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'). The design's ticket table puts FXL-58 after 57, which has landed; FXL-54 still waits on a decision by Ubay about PRD AC-045. Nothing is held. The copies are refreshed from this commit by D-20261201-3. FXL-58 is not yet in the kit's expected-hidden table (kit d831dcc); the reviewer checks acc-order-checks.test.js by hand from the run evidence."
+}

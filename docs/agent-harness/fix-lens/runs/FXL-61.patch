@@ -1,0 +1,500 @@
+From 0858beee45c41373c2b67c56383234dc47c2d0dc Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Wed, 2 Dec 2026 16:24:09 +0100
+Subject: [PATCH] FXL-61: frame FIX logs from byte pieces
+
+---
+ src/framing.js       |  24 +++--
+ src/pieces.js        | 160 +++++++++++++++++++++++++++++++
+ test/framing.test.js |  32 +++++++
+ test/pieces.test.js  | 220 +++++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 428 insertions(+), 8 deletions(-)
+ create mode 100644 src/pieces.js
+ create mode 100644 test/pieces.test.js
+
+diff --git a/src/framing.js b/src/framing.js
+index 0398d30..ff1f269 100644
+--- a/src/framing.js
++++ b/src/framing.js
+@@ -157,7 +157,7 @@ function matchesSingleByteCounts(pieces, expectedLength, expectedChecksum) {
+ }
+ 
+ /** Return the first validation error (one-based position), or null. */
+-export function checkMessage(candidate, text) {
++export function checkMessage(candidate, text, { bytes = false } = {}) {
+   const { number, start, end } = candidate;
+   function error(rule, offset, problem) {
+     const position = offset + 1;
+@@ -191,22 +191,30 @@ export function checkMessage(candidate, text) {
+   if (!/^[0-9]+$/.test(lengthValue)) return error("body_length", bodyLength.position, "BodyLength (9) not a number");
+ 
+   // Only actual separators contribute a wire SOH. Literal spellings stay in
+-  // the field text and are encoded as-is, including non-ASCII values.
++  // the field text. In byte mode each code unit is already a wire byte.
+   let actualLength = 0;
+   let sum = 0;
+   for (let i = 0; i < pieces.length - 1; i++) {
+     const { field, separated } = pieces[i];
+-    const bytes = encoder.encode(field);
+-    if (i >= 2) actualLength += bytes.length + Number(separated);
+-    for (const byte of bytes) sum += byte;
+-    if (separated) sum++;
++    if (bytes) {
++      if (i >= 2) actualLength += field.length;
++      for (let j = 0; j < field.length; j++) sum += field.charCodeAt(j);
++    } else {
++      const encoded = encoder.encode(field);
++      if (i >= 2) actualLength += encoded.length;
++      for (const byte of encoded) sum += byte;
++    }
++    if (separated) {
++      if (i >= 2) actualLength++;
++      sum++;
++    }
+   }
+   const expectedLength = Number(lengthValue);
+   const expectedChecksum = Number(checksum.field.slice(3));
+   if (actualLength === expectedLength && sum % 256 === expectedChecksum) return null;
+-  if (matchesSingleByteCounts(pieces, expectedLength, expectedChecksum)) return null;
++  if (!bytes && matchesSingleByteCounts(pieces, expectedLength, expectedChecksum)) return null;
+ 
+-  // On failure, preserve the UTF-8 error and its original precedence.
++  // In paste mode, report the original UTF-8 error if the retry failed.
+   if (actualLength !== expectedLength) {
+     return error("body_length", bodyLength.position, `BodyLength (9) says ${expectedLength}, actual ${actualLength}`);
+   }
+diff --git a/src/pieces.js b/src/pieces.js
+new file mode 100644
+index 0000000..0d72791
+--- /dev/null
++++ b/src/pieces.js
+@@ -0,0 +1,160 @@
++import { checkMessage, splitMessages } from './framing.js';
++
++export const PIECE_BYTES = 4_194_304;
++export const FILE_LIMITS = { bytes: 1_073_741_824, messages: 500_000 };
++
++const LF = 0x0a;
++const CR = 0x0d;
++const CONVERSION_BYTES = 8192;
++
++// A push can be larger than PIECE_BYTES. Frame complete lines in separate
++// strings rather than joining the entire push (or splitting a CR LF).
++function* framingTexts(parts) {
++  let chunks = [];
++  let length = 0;
++  for (const part of parts) {
++    for (let i = 0; i < part.length; i += CONVERSION_BYTES) {
++      let text = String.fromCharCode(...part.subarray(i, i + CONVERSION_BYTES));
++      if (length >= PIECE_BYTES) {
++        if (chunks.at(-1).endsWith('\r') && !text.startsWith('\n')) {
++          yield chunks.join('');
++          chunks = [];
++          length = 0;
++        } else {
++          const lf = text.lastIndexOf('\n');
++          const cr = text.length > 1 ? text.lastIndexOf('\r', text.length - 2) : -1;
++          const cut = (lf >= 0 ? lf : cr) + 1;
++          if (cut) {
++            chunks.push(text.slice(0, cut));
++            yield chunks.join('');
++            chunks = [];
++            length = 0;
++            text = text.slice(cut);
++          }
++        }
++      }
++      if (text.length) {
++        chunks.push(text);
++        length += text.length;
++      }
++    }
++  }
++  if (length) yield chunks.join('');
++}
++
++/** Read line-aligned FIX candidates from consecutive pieces of a byte log. */
++export function createPieceReader(limits = FILE_LIMITS) {
++  const { bytes: maxBytes, messages: maxMessages } = limits;
++  let pending = new Uint8Array(0);
++  let pendingLength = 0;
++  // The pending window has no LF, but LF precedence can leave a lone CR in it.
++  let pendingCR = -1;
++  let offset = 0;
++  let line = 1;
++  let bytes = 0;
++  let messages = 0;
++  let refusal = null;
++
++  function refuse() {
++    pending = new Uint8Array(0);
++    pendingLength = 0;
++    pendingCR = -1;
++    const warning = `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.`;
++    refusal = { candidates: [], refused: { bytes, messages, warning } };
++    return refusal;
++  }
++
++  function retain(suffix) {
++    const size = pendingLength + suffix.length;
++    if (size > pending.length) {
++      const grown = new Uint8Array(Math.max(size, Math.min(maxBytes, pending.length * 2)));
++      grown.set(pending.subarray(0, pendingLength));
++      pending = grown;
++    }
++    pending.set(suffix, pendingLength);
++    pendingLength = size;
++  }
++
++  function frame(parts) {
++    const candidates = [];
++    for (const text of framingTexts(parts)) {
++      const framed = splitMessages(text);
++      const firstNumber = messages + 1;
++      messages += framed.length;
++      // Still count every candidate in this call, but don't keep a refused batch.
++      if (messages > maxMessages) {
++        candidates.length = 0;
++        continue;
++      }
++
++      let cursor = 0;
++      function advanceLine(to) {
++        while (cursor < to) {
++          const code = text.charCodeAt(cursor++);
++          if (code === CR) {
++            if (text.charCodeAt(cursor) === LF) cursor++;
++            line++;
++          } else if (code === LF) {
++            line++;
++          }
++        }
++      }
++
++      for (const candidate of framed) {
++        const { start, end, fields } = candidate;
++        advanceLine(start);
++        const number = firstNumber + candidate.number - 1;
++        const error = checkMessage({ ...candidate, number }, text, { bytes: true });
++        if (error && offset) {
++          error.position += offset;
++          error.text = error.text.replace(/ at position \d+$/, ` at position ${error.position}`);
++        }
++        for (const field of fields) field.position += offset;
++        candidates.push({ number, offset: offset + start, length: end - start, line, fields, error });
++      }
++      advanceLine(text.length);
++      offset += text.length;
++    }
++    return candidates;
++  }
++
++  function push(piece) {
++    if (refusal) return refusal;
++    bytes += piece.length;
++    if (bytes > maxBytes) return refuse();
++
++    const lf = piece.lastIndexOf(LF);
++    const cr = piece.length > 1 ? piece.lastIndexOf(CR, piece.length - 2) : -1;
++    let lastCR = pendingCR;
++    if (cr >= 0) lastCR = pendingLength + cr;
++    else if (piece.length && pending[pendingLength - 1] === CR) lastCR = pendingLength - 1;
++    const cut = (lf >= 0 ? pendingLength + lf : lastCR) + 1;
++    pendingCR = lastCR >= cut ? lastCR - cut : -1;
++
++    let candidates = [];
++    if (cut) {
++      const used = Math.min(cut, pendingLength);
++      const fromPiece = cut - used;
++      candidates = frame([pending.subarray(0, used), piece.subarray(0, fromPiece)]);
++      if (messages > maxMessages) return refuse();
++      pending = pending.slice(used, pendingLength);
++      pendingLength -= used;
++      piece = piece.subarray(fromPiece);
++    }
++    retain(piece);
++    return { candidates, refused: null };
++  }
++
++  function end() {
++    if (refusal) return refusal;
++    const part = pending.subarray(0, pendingLength);
++    pending = new Uint8Array(0);
++    pendingLength = 0;
++    pendingCR = -1;
++    const candidates = frame([part]);
++    if (messages > maxMessages) return refuse();
++    return { candidates, refused: null };
++  }
++
++  return { push, end };
++}
+diff --git a/test/framing.test.js b/test/framing.test.js
+index 03b37ee..a299170 100644
+--- a/test/framing.test.js
++++ b/test/framing.test.js
+@@ -710,3 +710,35 @@ test('test_splitMessages_ten_thousand_plain_lines_finish_under_one_second', () =
+     { number: 1, start: text.length, end: text.length + headlessHeartbeat.length, fields: [] },
+   ]);
+ });
++
++
++test('test_checkMessage_bytes_uses_only_single_byte_wire_counts', () => {
++  const body = '35=0\x0134=1\x0158=é\x01';
++  function wireMessage(length, utf8) {
++    const wire = `8=FIX.4.4\x019=${length}\x01${body}`;
++    const codes = utf8 ? new TextEncoder().encode(wire) : Array.from(wire, ch => ch.charCodeAt(0));
++    const sum = codes.reduce((total, byte) => total + byte, 0) % 256;
++    return `${wire}10=${String(sum).padStart(3, '0')}\x01`.replaceAll('\x01', '|');
++  }
++  const utf8 = wireMessage(16, true);
++  const [utf8Candidate] = splitMessages(utf8);
++  expect(checkMessage(utf8Candidate, utf8, { bytes: true })).toEqual({
++    number: 1, position: 11, rule: 'body_length',
++    text: 'Message 1: BodyLength (9) says 16, actual 15 at position 11',
++  });
++  expect(checkMessage(utf8Candidate, utf8)).toBeNull();
++  expect(checkMessage(utf8Candidate, utf8, { bytes: false })).toBeNull();
++
++  const singleByte = wireMessage(15, false);
++  const [singleByteCandidate] = splitMessages(singleByte);
++  expect(checkMessage(singleByteCandidate, singleByte, { bytes: true })).toBeNull();
++  expect(checkMessage(singleByteCandidate, singleByte)).toBeNull();
++  expect(checkMessage(singleByteCandidate, singleByte, { bytes: false })).toBeNull();
++
++  const mixed = wireMessage(15, true);
++  const [mixedCandidate] = splitMessages(mixed);
++  const position = mixed.indexOf('10=') + 1;
++  expect(checkMessage(mixedCandidate, mixed, { bytes: true })).toEqual({
++    number: 1, position, rule: 'checksum', text: `Message 1: CheckSum mismatch at position ${position}`,
++  });
++});
+diff --git a/test/pieces.test.js b/test/pieces.test.js
+new file mode 100644
+index 0000000..7a5488f
+--- /dev/null
++++ b/test/pieces.test.js
+@@ -0,0 +1,220 @@
++import { beforeEach, expect, test } from 'vitest';
++import { checkMessage, splitMessages } from '../src/framing.js';
++
++// Keep individual tests collectable when the harness overlays them on the base.
++const modules = import.meta.glob('../src/pieces.js');
++let createPieceReader, PIECE_BYTES, FILE_LIMITS;
++beforeEach(async () => {
++  const load = modules['../src/pieces.js'];
++  expect(load).toBeTypeOf('function');
++  ({ createPieceReader, PIECE_BYTES, FILE_LIMITS } = await load());
++});
++
++const asBytes = text => Uint8Array.from(text, ch => ch.charCodeAt(0));
++const empty = { candidates: [], refused: null };
++const limits = { bytes: 1_000_000, messages: 5 };
++
++function message({ delim = '\x01', value = 'test', final = true, badChecksum = false } = {}) {
++  const body = `35=0\x0134=1\x0158=${value}\x01`;
++  const wire = `8=FIX.4.4\x019=${body.length}\x01${body}`;
++  const sum = Array.from(wire).reduce((total, ch) => total + ch.charCodeAt(0), 0);
++  const checksum = String((sum + Number(badChecksum)) % 256).padStart(3, '0');
++  return `${wire}10=${checksum}${final ? '\x01' : ''}`.replaceAll('\x01', delim);
++}
++
++function readInPieces(text, widths) {
++  const bytes = asBytes(text);
++  const reader = createPieceReader();
++  const candidates = [];
++  let offset = 0;
++  for (let i = 0; offset < bytes.length; i++) {
++    const end = offset + widths[i % widths.length];
++    const result = reader.push(bytes.subarray(offset, end));
++    expect(result.refused).toBeNull();
++    candidates.push(...result.candidates);
++    offset = end;
++  }
++  const last = reader.end();
++  expect(last.refused).toBeNull();
++  return candidates.concat(last.candidates);
++}
++
++function refusal(bytes, messages) {
++  return { candidates: [], refused: {
++    bytes, messages,
++    warning: `Log has ${bytes} bytes and ${messages} message candidates; split the log into smaller chunks.`,
++  } };
++}
++
++test('test_createPieceReader_mixed_delimiters_and_cuts_matches_whole_log', () => {
++  const text = '\nnoise\r' + message() + '\r\n' + message({ delim: '|', value: 'é' }) + '\n' +
++    'log: ' + message({ delim: '^A' }) + message({ delim: '<SOH>', final: false }) + '\r\n' +
++    '8=FIX.4.4|9=5|35=0|BROKEN\r' + '35=0<SOH>10=007<SOH>\r' +
++    'not FIX\n8=FIX.4.4|9=5|35=0|10=xx|\r' + message({ final: false }) + '\r';
++  const expected = splitMessages(text).map(candidate => {
++    const { number, start, end, fields } = candidate;
++    const line = 1 + Array.from(text.slice(0, start).matchAll(/\r\n|\r|\n/g)).length;
++    return { number, offset: start, length: end - start, line, fields,
++      error: checkMessage(candidate, text, { bytes: true }) };
++  });
++  expect(expected).toHaveLength(8);
++  for (const widths of [[1], [2], [7], [29], [text.length], [1, 21, 3, 5, 37, 2]]) {
++    expect(readInPieces(text, widths)).toEqual(expected);
++  }
++});
++
++test('test_createPieceReader_full_size_piece_frames_over_twenty_thousand_messages_quickly', () => {
++  expect(PIECE_BYTES).toBe(4_194_304);
++  expect(FILE_LIMITS).toEqual({ bytes: 1_073_741_824, messages: 500_000 });
++  const count = 20_001;
++  const row = message() + '\n';
++  const bytes = new Uint8Array(PIECE_BYTES).fill(0x20);
++  bytes.set(asBytes(row.repeat(count)));
++  bytes[bytes.length - 1] = 0x0a;
++  const reader = createPieceReader();
++  const start = performance.now();
++  const result = reader.push(bytes);
++  expect(performance.now() - start).toBeLessThan(5_000);
++  expect(result.refused).toBeNull();
++  expect(result.candidates).toHaveLength(count);
++  expect(result.candidates[0]).toMatchObject({ number: 1, offset: 0, line: 1, error: null });
++  expect(result.candidates.at(-1)).toMatchObject({ number: count, offset: (count - 1) * row.length, line: count, error: null });
++  expect(reader.end()).toEqual(empty);
++}, 15_000);
++
++test('test_createPieceReader_prefixed_messages_reports_global_coordinates', () => {
++  const messages = [message({ value: '\x80é' }), message({ delim: '^A' }), message({ delim: '|' })];
++  const header = 'header line\r\n';
++  const prefix = `${header}${messages[0]}\r\n\r\nlog: `;
++  const text = `${prefix}${messages[1]} ${messages[2]}\rtail`;
++  const offsets = [header.length, prefix.length, prefix.length + messages[1].length + 1];
++  const expected = messages.map((msg, i) => {
++    const fields = [];
++    let position = offsets[i];
++    const delim = ['\x01', '^A', '|'][i];
++    for (const field of msg.split(delim).slice(0, -1)) {
++      const equals = field.indexOf('=');
++      fields.push({ tag: Number(field.slice(0, equals)), value: field.slice(equals + 1), position });
++      position += field.length + delim.length;
++    }
++    return { number: i + 1, offset: offsets[i], length: msg.length, line: [2, 4, 4][i], fields, error: null };
++  });
++  for (const width of [1, 5, 19, text.length]) {
++    expect(readInPieces(text, [width])).toEqual(expected);
++  }
++});
++
++test('test_createPieceReader_trailing_cr_defers_until_next_nonempty_piece', () => {
++  const msg = message({ final: false });
++  for (const endings of [['\n', '\r\n'], ['', '\r']]) {
++    const [next, lineEnd] = endings;
++    const reader = createPieceReader();
++    expect(reader.push(asBytes(msg + '\r'))).toEqual(empty);
++    expect(reader.push(asBytes(''))).toEqual(empty);
++    const { candidates } = reader.push(asBytes(next + msg + '\n'));
++    expect(candidates.map(({ number, line, offset, length }) => [number, line, offset, length])).toEqual([
++      [1, 1, 0, msg.length + lineEnd.length], [2, 2, msg.length + lineEnd.length, msg.length + 1],
++    ]);
++    expect(reader.end()).toEqual(empty);
++  }
++  const reader = createPieceReader();
++  expect(reader.push(asBytes(msg + '\r'))).toEqual(empty);
++  const lone = reader.push(asBytes('tail'));
++  expect(lone.candidates).toHaveLength(1);
++  expect(lone.candidates[0].length).toBe(msg.length + 1);
++  expect(reader.end()).toEqual(empty);
++
++  const priority = createPieceReader();
++  expect(priority.push(asBytes(`${msg}\n${msg}\rtail`)).candidates.map(c => c.number)).toEqual([1]);
++  expect(priority.push(asBytes('!')).candidates.map(c => c.number)).toEqual([2]);
++  expect(priority.end()).toEqual(empty);
++});
++
++test('test_createPieceReader_unterminated_line_emits_only_on_end', () => {
++  const msg = message();
++  for (const earlier of [0, 1]) {
++    const reader = createPieceReader();
++    const prefix = (msg + '\n').repeat(earlier);
++    const { candidates } = reader.push(asBytes(prefix + msg + ' ' + msg));
++    expect(candidates).toHaveLength(earlier);
++    const final = reader.end();
++    expect(final.refused).toBeNull();
++    expect(final.candidates.map(c => [c.number, c.offset, c.line])).toEqual([
++      [earlier + 1, prefix.length, earlier + 1],
++      [earlier + 2, prefix.length + msg.length + 1, earlier + 1],
++    ]);
++    expect(reader.end()).toEqual(empty);
++  }
++});
++
++test('test_createPieceReader_empty_input_returns_empty_success', () => {
++  const waiting = createPieceReader();
++  const reader = createPieceReader();
++  expect(waiting.push(asBytes(message()))).toEqual(empty);
++  expect(reader.push(new Uint8Array())).toEqual(empty);
++  expect(reader.end()).toEqual(empty);
++  expect(waiting.end().candidates).toHaveLength(1);
++});
++
++test('test_createPieceReader_raw_value_preserves_each_byte_code', () => {
++  const codes = Array.from({ length: 256 }, (_, i) => i).filter(i => ![1, 10, 13].includes(i));
++  const text = message({ value: String.fromCharCode(...codes) }) + '\r\n';
++  const candidates = readInPieces(text, [19]);
++  expect(candidates).toHaveLength(1);
++  expect(candidates[0].error).toBeNull();
++  const field = candidates[0].fields.find(({ tag }) => tag === 58);
++  expect(field.tag).toBe(58);
++  expect(field.value).toHaveLength(codes.length);
++  expect(Array.from(field.value, ch => ch.charCodeAt(0))).toEqual(codes);
++});
++
++test('test_createPieceReader_third_message_bad_checksum_reports_global_error', () => {
++  const prefix = `log\n${message()}\r\n${message()}\nlast: `;
++  const bad = message({ value: 'é', badChecksum: true });
++  const text = prefix + bad + '\n';
++  const position = prefix.length + bad.indexOf('10=') + 1;
++  for (const width of [1, 19, 99, text.length]) {
++    const candidates = readInPieces(text, [width]);
++    expect(candidates).toHaveLength(3);
++    expect(candidates.map(c => c.error)).toEqual([
++      null, null, { number: 3, position, rule: 'checksum', text: `Message 3: CheckSum mismatch at position ${position}` },
++    ]);
++  }
++});
++
++test('test_createPieceReader_push_over_message_limit_refuses_entire_batch', () => {
++  const row = message() + '\n';
++  const reader = createPieceReader(limits);
++  const accepted = reader.push(asBytes(row.repeat(5)));
++  expect(accepted.refused).toBeNull();
++  expect(accepted.candidates).toHaveLength(5);
++  const rejected = refusal(row.length * 8, 8);
++  expect(reader.push(asBytes(row.repeat(3)))).toEqual(rejected);
++  expect(reader.push(asBytes(row))).toEqual(rejected);
++  expect(reader.end()).toEqual(rejected);
++});
++
++test('test_createPieceReader_end_over_message_limit_refuses_final_batch', () => {
++  const msg = message();
++  const reader = createPieceReader(limits);
++  const first = (msg + '\n').repeat(5);
++  const last = msg + ' ' + msg;
++  const accepted = reader.push(asBytes(first));
++  expect(accepted.refused).toBeNull();
++  expect(accepted.candidates).toHaveLength(5);
++  expect(reader.push(asBytes(last))).toEqual(empty);
++  const rejected = refusal(first.length + last.length, 7);
++  expect(reader.end()).toEqual(rejected);
++  expect(reader.push(asBytes(msg))).toEqual(rejected);
++  expect(reader.end()).toEqual(rejected);
++});
++
++test('test_createPieceReader_push_over_byte_limit_refuses_before_framing', () => {
++  const reader = createPieceReader({ bytes: 100, messages: 5 });
++  const buffered = message().padStart(100, ' ');
++  expect(reader.push(asBytes(buffered))).toEqual(empty);
++  const rejected = refusal(101, 0);
++  expect(reader.push(asBytes('\n'))).toEqual(rejected);
++  expect(reader.push(asBytes(message()))).toEqual(rejected);
++  expect(reader.end()).toEqual(rejected);
++});
+-- 
+2.43.0
+

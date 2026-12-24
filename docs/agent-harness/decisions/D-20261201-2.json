@@ -1,0 +1,8 @@
+{
+  "id": "D-20261201-2",
+  "action": "load_tickets",
+  "key": "FXL-57",
+  "tickets": ["FXL-57"],
+  "commit": "2cbbd8a66abb85acc18cc212959a178d4dc121f5",
+  "reason": "Theme D, the order book: terms, state, the walk, filled quantity and average, how an IOC or FOK order ended, orders on the Reading (PRD v2.0 AC-089, AC-090, AC-095 to AC-097; design section 47, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'). The design's ticket table puts FXL-57 after 53, 55 and 56, which have all landed; FXL-54 still waits on a decision by Ubay about PRD AC-045. Nothing is held. The copies are refreshed from this commit by D-20261201-1. FXL-57 is not yet in the kit's expected-hidden table (kit d831dcc); the reviewer checks acc-orderbook.test.js by hand from the run evidence."
+}

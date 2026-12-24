@@ -1,0 +1,295 @@
+From d653f6721242e5bfbeabcf965b47fd45831a7ae9 Mon Sep 17 00:00:00 2001
+From: implementer <implementer@example.invalid>
+Date: Tue, 1 Dec 2026 17:05:08 +0100
+Subject: [PATCH] RCD-3: exact decimals, dates and times
+
+New pure module src/recondesk/values.py with parse_decimal/write_decimal, parse_date/write_date and parse_time/write_time (design section 3). Decimals stay Decimal end to end; dates and times are matched exactly, times are UTC and written back with the fraction trimmed. tests/test_values.py covers AC1-AC7.
+---
+ src/recondesk/values.py |  85 +++++++++++++++++++
+ tests/test_values.py    | 182 ++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 267 insertions(+)
+ create mode 100644 src/recondesk/values.py
+ create mode 100644 tests/test_values.py
+
+diff --git a/src/recondesk/values.py b/src/recondesk/values.py
+new file mode 100644
+index 0000000..4da82f5
+--- /dev/null
++++ b/src/recondesk/values.py
+@@ -0,0 +1,85 @@
++"""Exact decimals, dates and times: parsing and writing (design section 3).
++
++Every function here is pure and uses only the standard library. No value is ever
++converted to a binary floating point number: decimals stay ``Decimal`` all the way
++through, so ``0.1 + 0.2`` equals ``0.3``.
++"""
++
++from __future__ import annotations
++
++import re
++from datetime import UTC, date, datetime
++from decimal import Decimal
++
++# ASCII digits only, no sign, no exponent, no separators, no surrounding space.
++_DECIMAL = re.compile(r"[0-9]{1,18}(\.[0-9]{1,8})?")
++_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
++_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z")
++
++
++def parse_decimal(text: str) -> Decimal | None:
++    """The Decimal for a plain decimal string, or None when it does not match."""
++    if not isinstance(text, str) or _DECIMAL.fullmatch(text) is None:
++        return None
++    return Decimal(text)
++
++
++def write_decimal(value: Decimal) -> str:
++    """A plain decimal string: no exponent, no trailing zeros, no bare point."""
++    text = format(value, "f")
++    if "." in text:
++        text = text.rstrip("0").rstrip(".")
++    return text
++
++
++def parse_date(text: str) -> date | None:
++    """The date for a ``YYYY-MM-DD`` string, or None when it is not one."""
++    if not isinstance(text, str) or _DATE.fullmatch(text) is None:
++        return None
++    try:
++        return date(int(text[0:4]), int(text[5:7]), int(text[8:10]))
++    except ValueError:
++        return None
++
++
++def write_date(value: date) -> str:
++    """The ``YYYY-MM-DD`` form of a date."""
++    return f"{value.year:04d}-{value.month:02d}-{value.day:02d}"
++
++
++def parse_time(text: str) -> datetime | None:
++    """The UTC datetime for a ``YYYY-MM-DDTHH:MM:SS[.ffffff]Z`` string, or None."""
++    if not isinstance(text, str):
++        return None
++    match = _TIME.fullmatch(text)
++    if match is None:
++        return None
++    fraction = match.group(1)
++    microsecond = 0 if fraction is None else int(fraction[1:].ljust(6, "0"))
++    try:
++        return datetime(
++            int(text[0:4]),
++            int(text[5:7]),
++            int(text[8:10]),
++            int(text[11:13]),
++            int(text[14:16]),
++            int(text[17:19]),
++            microsecond,
++            tzinfo=UTC,
++        )
++    except ValueError:
++        return None
++
++
++def write_time(value: datetime) -> str:
++    """The ``YYYY-MM-DDTHH:MM:SS[.ffffff]Z`` form of a datetime, in UTC."""
++    if value.tzinfo is None or value.utcoffset() is None:
++        raise ValueError("write_time needs an aware datetime")
++    utc = value.astimezone(UTC)
++    text = (
++        f"{utc.year:04d}-{utc.month:02d}-{utc.day:02d}"
++        f"T{utc.hour:02d}:{utc.minute:02d}:{utc.second:02d}"
++    )
++    if utc.microsecond:
++        text += "." + f"{utc.microsecond:06d}".rstrip("0")
++    return text + "Z"
+diff --git a/tests/test_values.py b/tests/test_values.py
+new file mode 100644
+index 0000000..3595d15
+--- /dev/null
++++ b/tests/test_values.py
+@@ -0,0 +1,182 @@
++"""Tests for recondesk.values: exact decimals, dates and times (AC1-AC7)."""
++
++from __future__ import annotations
++
++import ast
++import pathlib
++import sys
++from datetime import UTC, date, datetime, timedelta, timezone
++from decimal import Decimal
++
++import pytest
++
++from recondesk.values import (
++    parse_date,
++    parse_decimal,
++    parse_time,
++    write_decimal,
++    write_time,
++)
++
++VALUES_SOURCE = pathlib.Path(__file__).resolve().parent.parent / "src" / "recondesk" / "values.py"
++
++
++def test_parse_decimal_valid_inputs() -> None:
++    cases = {
++        "0": Decimal(0),
++        "100": Decimal(100),
++        "100.50": Decimal("100.50"),
++        "0.00000001": Decimal("0.00000001"),
++        "000.100": Decimal("0.100"),
++        "123456789012345678.12345678": Decimal("123456789012345678.12345678"),
++    }
++    for text, expected in cases.items():
++        result = parse_decimal(text)
++        assert result is not None, f"parse_decimal({text!r}) returned None"
++        assert isinstance(result, Decimal), f"parse_decimal({text!r}) is {type(result)!r}"
++        assert result == expected, f"parse_decimal({text!r}) == {result!r}, want {expected!r}"
++
++
++def test_parse_decimal_invalid_inputs() -> None:
++    cases = [
++        "",
++        ".5",
++        "5.",
++        "-1",
++        "+1",
++        "1e3",
++        "1,000",
++        " 1",
++        "1 ",
++        "1.123456789",
++        "1234567890123456789",
++        "1.2.3",
++        "NaN",
++        "\u0661\u0662",
++        "1\n",
++    ]
++    for text in cases:
++        assert parse_decimal(text) is None, f"parse_decimal({text!r}) should be None"
++
++
++def test_write_decimal_strips_trailing_zeros() -> None:
++    cases = [
++        (Decimal("100.00"), "100"),
++        (Decimal("72.50"), "72.5"),
++        (Decimal("0.000"), "0"),
++        (Decimal("0.00000001"), "0.00000001"),
++        (Decimal("1E+2"), "100"),
++        (Decimal("123456789012345678.12345678"), "123456789012345678.12345678"),
++    ]
++    for value, expected in cases:
++        result = write_decimal(value)
++        assert result == expected, f"write_decimal({value!r}) == {result!r}, want {expected!r}"
++
++
++def test_parse_decimal_arithmetic_identity() -> None:
++    tenth = parse_decimal("0.1")
++    fifth = parse_decimal("0.2")
++    three_tenths = parse_decimal("0.3")
++    assert tenth is not None and fifth is not None and three_tenths is not None
++    assert tenth + fifth == three_tenths
++    assert parse_decimal("100") == parse_decimal("100.00")
++
++
++def test_parse_date_valid_inputs() -> None:
++    assert parse_date("2026-12-01") == date(2026, 12, 1)
++    assert parse_date("2028-02-29") == date(2028, 2, 29)
++
++
++def test_parse_date_invalid_inputs() -> None:
++    cases = [
++        "2026-02-29",
++        "2026-13-01",
++        "2026-1-01",
++        "20261201",
++        "2026-12-01 ",
++        "2026-12-01T00:00:00Z",
++    ]
++    for text in cases:
++        assert parse_date(text) is None, f"parse_date({text!r}) should be None"
++
++
++def test_parse_time_valid_inputs() -> None:
++    whole = parse_time("2026-12-01T09:30:00Z")
++    assert whole == datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
++    assert whole is not None
++    assert whole.tzinfo is not None and whole.utcoffset() == timedelta(0)
++
++    half = parse_time("2026-12-01T09:30:00.5Z")
++    assert half is not None
++    assert half == datetime(2026, 12, 1, 9, 30, 0, 500000, tzinfo=UTC)
++    assert half.utcoffset() == timedelta(0)
++
++    micro = parse_time("2026-12-01T09:30:00.123456Z")
++    assert micro == datetime(2026, 12, 1, 9, 30, 0, 123456, tzinfo=UTC)
++
++
++def test_parse_time_invalid_inputs() -> None:
++    cases = [
++        "2026-12-01T09:30:00",
++        "2026-12-01T09:30:00+00:00",
++        "2026-12-01 09:30:00Z",
++        "2026-12-01T24:00:00Z",
++        "2026-12-01T09:30:60Z",
++        "2026-12-01T09:30:00.Z",
++        "2026-12-01T09:30:00.1234567Z",
++        "2026-12-01t09:30:00z",
++    ]
++    for text in cases:
++        assert parse_time(text) is None, f"parse_time({text!r}) should be None"
++
++
++def test_write_time_formats_utc() -> None:
++    assert write_time(datetime(2026, 12, 1, 9, 30, tzinfo=UTC)) == "2026-12-01T09:30:00Z"
++    assert (
++        write_time(datetime(2026, 12, 1, 9, 30, 0, 500000, tzinfo=UTC))
++        == "2026-12-01T09:30:00.5Z"
++    )
++    assert (
++        write_time(datetime(2026, 12, 1, 9, 30, 0, 123456, tzinfo=UTC))
++        == "2026-12-01T09:30:00.123456Z"
++    )
++    plus_one = timezone(timedelta(hours=1))
++    assert write_time(datetime(2026, 12, 1, 9, 30, tzinfo=plus_one)) == "2026-12-01T08:30:00Z"
++
++
++def test_write_time_naive_raises_value_error() -> None:
++    with pytest.raises(ValueError):
++        write_time(datetime(2026, 12, 1, 9, 30))
++
++
++def test_values_source_contains_no_float_call() -> None:
++    source = VALUES_SOURCE.read_text(encoding="utf-8")
++    assert "float(" not in source
++    tree = ast.parse(source)
++    offenders = []
++    for node in ast.walk(tree):
++        if not isinstance(node, ast.Call):
++            continue
++        func = node.func
++        named = isinstance(func, ast.Name) and func.id == "float"
++        dotted = isinstance(func, ast.Attribute) and func.attr == "float"
++        if named or dotted:
++            offenders.append(node.lineno)
++    assert offenders == [], f"values.py calls float on lines {offenders}"
++
++
++def test_values_source_imports_only_stdlib() -> None:
++    tree = ast.parse(VALUES_SOURCE.read_text(encoding="utf-8"))
++    roots = set()
++    for node in ast.walk(tree):
++        if isinstance(node, ast.Import):
++            for alias in node.names:
++                roots.add(alias.name.split(".")[0])
++        elif isinstance(node, ast.ImportFrom):
++            assert node.level == 0, "values.py must not use relative imports"
++            assert node.module, "values.py has a nameless import"
++            roots.add(node.module.split(".")[0])
++    assert roots, "values.py imports nothing"
++    assert roots <= set(sys.stdlib_module_names), f"non-stdlib imports: {sorted(roots)}"
++    allowed = {"__future__", "decimal", "re", "datetime"}
++    assert roots <= allowed, f"unexpected imports: {sorted(roots - allowed)}"
+-- 
+2.43.0
+

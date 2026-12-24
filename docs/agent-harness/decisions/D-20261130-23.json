@@ -1,0 +1,8 @@
+{
+  "id": "D-20261130-23",
+  "action": "load_tickets",
+  "key": "FXL-56",
+  "tickets": ["FXL-56"],
+  "commit": "9fee75576e5be20442707cc74f4dde6a714d50d5",
+  "reason": "Theme D, the new order facts and the OrderStatusRequest event (PRD v2.0 AC-089, AC-090, AC-092; design section 46, approved by Ubay Gonzalez on 2026-11-30, 'the recommmended is fine'). The design's ticket table gives FXL-56 no prerequisite; FXL-54 still waits on a decision by Ubay about PRD AC-045. FXL-55 is finished and nothing is held. The copies are refreshed from this commit by D-20261130-22. FXL-56 is not yet in the kit's expected-hidden table (kit d831dcc); the reviewer checks acc-order-facts.test.js by hand from the run evidence."
+}

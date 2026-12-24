@@ -1,0 +1,8 @@
+{
+  "id": "D-20261201-34",
+  "action": "refresh_copies",
+  "repo": "recon-desk",
+  "key": "RCD-6A",
+  "commit": "229d242ddfc18c375b8bb6f755a9266f4072a293",
+  "reason": "Hidden tests: one assertion moves. test_acc_read.py::test_a_refused_file_leaves_nothing_behind asked GET /api/v1/days for its total, a route that only RCD-8 builds, so the file could not pass at RCD-6 as the expected-hidden table says; that was the reviewer's mistake. The assertion is now its own test in test_acc_days.py (14 tests, 186 in all); no other hidden test changes. Checked in a throwaway container: on the landed RCD-6 build (trusted main 96b47db, rebuilt from the run patches) test_acc_read.py passes 20 of 20, and on the reference build test_acc_read.py, test_acc_days.py and test_acc_file.py pass 104 of 104. The host copy of the tickets also changes: RCD-6A is new and RCD-7 names its migration 0004_breaks.sql, since RCD-6A takes number 3. The design file is unchanged. RCD-6 is finished and the queue is held, so no card reads the copies while they change."
+}

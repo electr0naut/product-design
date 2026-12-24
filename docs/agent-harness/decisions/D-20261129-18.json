@@ -1,0 +1,6 @@
+{
+  "id": "D-20261129-18",
+  "action": "release",
+  "key": "FXL-43",
+  "reason": "FXL-43 landed with 563 of 606, the number expected at this stage, and its three files (acc-facts 18 of 18, acc-sessions 16 of 16, acc-filters 8 of 8) pass in full; gates passed. The hold was for two 'regressions' that are the old names of hidden tests replaced on purpose in c4acccb for theme F; they are retired by D-20261129-17 (applied) and their replacements pass. No hidden test that still exists passed before and fails now: the 43 failing are in acc-core-facts, acc-reader-page and acc-readers, the files of FXL-44, FXL-45 and FXL-46. One note for a follow-up ticket, not a reason to hold: facts() gives Logon, Heartbeat and Reject order null even when they carry an order identifier; no hidden test depends on it. Let the queue go on"
+}

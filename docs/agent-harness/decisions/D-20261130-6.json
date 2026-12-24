@@ -1,0 +1,7 @@
+{
+  "id": "D-20261130-6",
+  "action": "refresh_copies",
+  "key": "FXL-47",
+  "commit": "1ad578534270f2fefd36d10f98dc965b74a97c7c",
+  "reason": "The detection window is reworded in design sections 34 and 42 and the hidden detect test of acc-delimited.test.js is corrected to match: the 4,096 characters limit where a format starts, and the line it starts on is read to its end. Ubay Gonzalez chose this on 2026-11-30 ('A', the first of two options put to him after FXL-47 landed with 624 of 625). Same test name, so nothing is retired. Checked in a throwaway container: the landed FXL-47 build passes all 625 with the corrected test, and a build that reads only the first 4,096 characters fails it."
+}

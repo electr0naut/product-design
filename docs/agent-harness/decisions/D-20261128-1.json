@@ -1,0 +1,10 @@
+{
+  "id": "D-20261128-1",
+  "action": "retire_hidden",
+  "key": "FXL-30",
+  "tests": [
+    "test/acc-framing-rules.test.js > 8=FIX right after a digit never starts a message",
+    "test/acc-framing.test.js > text with no 8=FIX gives an empty list"
+  ],
+  "reason": "acceptance/README.md, section v2.0 step 1: these two say that a line with 35= and 10=nnn but no 8=FIX gives no message, which FXL-30 changes on purpose (PRD v2.0 AC-073, approved by Ubay Gonzalez on 2026-11-28, 'v2.0 approved, start phase 2'; design section 20, approved the same day, 'design E approved'). Replaced by acc-headless.test.js; both tests are removed from their files in the commit that carries this decision"
+}

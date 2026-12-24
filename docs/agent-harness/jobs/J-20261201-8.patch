@@ -1,0 +1,67 @@
+diff --git a/src/harness/decisions.py b/src/harness/decisions.py
+index 8ded28c..44a3e41 100644
+--- a/src/harness/decisions.py
++++ b/src/harness/decisions.py
+@@ -202,6 +202,13 @@ def parse(text: str, decision_id: str) -> dict:
+     return d
+ 
+ 
++def _hold_card(cards: list[dict], key: str) -> dict | None:
++    """The hold before a ticket: the one still holding, else the last one released.
++    A ticket held, released and held again has a released card under the same title."""
++    mine = [c for c in cards if c.get("title") == hold_title(key)]
++    return _one([c for c in mine if c.get("status") != "done"] or mine[-1:], hold_title(key))
++
++
+ def _cards(kanban: Kanban) -> list[dict]:
+     return [c for c in json.loads(kanban(["list", "--json"])) if c.get("status") != "archived"]
+ 
+@@ -459,7 +466,7 @@ class Applier:
+             raise HarnessError(f"{d['key']} has no triage card")
+         if triage["status"] != "todo":
+             raise HarnessError(f"{d['key']} triage is {triage['status']}: only a waiting one")
+-        old = _one(cards, hold_title(d["key"]))
++        old = _hold_card(cards, d["key"])
+         if old is not None and old["status"] != "done":
+             raise HarnessError(f"{d['key']} already has a hold ({old['id']})")
+         folder = self.kit / "work" / "cards" / d["key"]
+@@ -474,7 +481,7 @@ class Applier:
+ 
+     def _release(self, d: dict) -> str:
+         cards = _cards(self.kanban)
+-        card = _one(cards, hold_title(d["key"]))
++        card = _hold_card(cards, d["key"])
+         if card is None or card["status"] == "done":
+             held = self._release_gate(d, cards)
+             if held:
+diff --git a/tests/test_d15.py b/tests/test_d15.py
+index 193539f..1007bcf 100644
+--- a/tests/test_d15.py
++++ b/tests/test_d15.py
+@@ -129,6 +129,26 @@ def test_hold_then_release_each_once(w):
+     assert w.run()[0].startswith("rejected D-20261126-3") and w.board.verbs().count("complete") == 1
+ 
+ 
++def test_a_ticket_held_again_after_a_release_can_be_released_again(w):
++    w.decide("D-20261126-1", "hold", key="FXL-4")
++    w.decide("D-20261126-2", "release", key="FXL-4")
++    w.decide("D-20261126-3", "hold", key="FXL-4")
++    w.decide("D-20261126-4", "release", key="FXL-4")
++    assert [x.split()[0] for x in w.run()] == ["applied"] * 4
++    holds = [c for c in w.board.cards.values() if c["title"] == "hold before FXL-4"]
++    assert [c["status"] for c in holds] == ["done", "done"]
++    w.decide("D-20261126-5", "release", key="FXL-4")
++    assert "is already released" in w.run()[0]
++
++
++def test_a_ticket_with_a_hold_cannot_be_held_twice(w):
++    w.decide("D-20261126-1", "hold", key="FXL-4")
++    w.decide("D-20261126-2", "release", key="FXL-4")
++    w.decide("D-20261126-3", "hold", key="FXL-4")
++    w.decide("D-20261126-4", "hold", key="FXL-4")
++    assert "already has a hold" in w.run()[3]
++
++
+ @pytest.mark.parametrize(
+     "content, why",
+     [

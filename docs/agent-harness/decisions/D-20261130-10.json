@@ -1,0 +1,6 @@
+{
+  "id": "D-20261130-10",
+  "action": "release",
+  "key": "FXL-48",
+  "reason": "FXL-48 landed with gates passed, no fix pass, and its expected hidden file acc-heartbeats.test.js at 39 of 39. The hold names two regressions that are not regressions of the product: 'a Logon that returns the numbers to 1 also forgets the numbers carried' in acc-sequence.test.js and 'the sessions panel is the last element of #summary: a table with one row per session' in acc-sessions-page.test.js. Both tests were rewritten in 51c1fc5 to expect what FXL-49 (RestartWithoutLogout and the restart detail) and FXL-51 (p.note.session-note) add, and the copies were refreshed by D-20261130-8 between FXL-47 and FXL-48; the kit's reviewed table lists those files under FXL-49 and FXL-51. Every other failing hidden test is in a file expected of FXL-49, FXL-50 or FXL-51. Let the queue go on."
+}

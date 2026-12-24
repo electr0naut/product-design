@@ -1,0 +1,598 @@
+From 22449382540df7f00c7e3648bc2f837fa9eaa2ea Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Thu, 10 Dec 2026 00:33:27 +0100
+Subject: [PATCH] FXL-86: Correct five FIX Lens reading and display errors
+
+---
+ src/facts.js                 |  12 +++-
+ src/main.js                  |   3 +
+ src/orderbook.js             |   7 +-
+ src/readers/delimited.js     |  78 +++++++++++++++-----
+ src/sessions.js              |   3 +-
+ test/fxl86-delimited.test.js |  57 +++++++++++++++
+ test/fxl86-filepage.test.js  | 135 +++++++++++++++++++++++++++++++++++
+ test/fxl86-orders.test.js    |  64 +++++++++++++++++
+ test/fxl86-sessions.test.js  |  48 +++++++++++++
+ test/sessions.test.js        |   4 +-
+ 10 files changed, 387 insertions(+), 24 deletions(-)
+ create mode 100644 test/fxl86-delimited.test.js
+ create mode 100644 test/fxl86-filepage.test.js
+ create mode 100644 test/fxl86-orders.test.js
+ create mode 100644 test/fxl86-sessions.test.js
+
+diff --git a/src/facts.js b/src/facts.js
+index 5b43791..d0f855f 100644
+--- a/src/facts.js
++++ b/src/facts.js
+@@ -45,13 +45,21 @@ export function facts(message) {
+   }
+ 
+   const reversed = report || type === '9';
+-  const orderId = value(37);
++  const clOrdId = value(11);
++  let origClOrdId = value(41);
++  const rawOrderId = value(37);
++  let orderId = rawOrderId === 'NONE' ? null : rawOrderId;
++  if (!report && !requestKinds.has(type)) {
++    // Attach other message types to one order without making them links between orders.
++    if (clOrdId) origClOrdId = orderId = null;
++    else if (origClOrdId) orderId = null;
++  }
+   const order = {
+     kind: (report ? reportKinds.get(executionKind(message)) : requestKinds.get(type)) ?? 'other',
+     report,
+     client: reversed ? to : from,
+     executor: reversed ? from : to,
+-    clOrdId: value(11), origClOrdId: value(41), orderId: orderId === 'NONE' ? null : orderId,
++    clOrdId, origClOrdId, orderId,
+     execId: value(17), execRefId: value(19), symbol: value(55), side: sides.get(value(54)) ?? null,
+     orderQty: value(38), price: value(44), lastQty: value(32), lastPx: value(31),
+     cumQty: value(14), leavesQty: value(151), avgPx: value(6), account,
+diff --git a/src/main.js b/src/main.js
+index d38b420..31b8ae2 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -387,6 +387,9 @@ function onAnswer(answer) {
+       });
+       closeButton.hidden = false;
+       progress.hidden = true;
++      if (fileNote.hidden && answer.duplicates?.length) {
++        note(t('main.repeatsLeftOut', { names: answer.duplicates.map(shownText).join(', ') }));
++      }
+       renderCurrent();
+       break;
+     case 'presented':
+diff --git a/src/orderbook.js b/src/orderbook.js
+index 830a4e8..70461ad 100644
+--- a/src/orderbook.js
++++ b/src/orderbook.js
+@@ -268,7 +268,7 @@ function walkReport(walk, record) {
+   const { order } = record;
+   const key = executionKey(order, order.execId);
+   if (key !== null) {
+-    if (walk.seen.has(key)) return;
++    if (walk.seen.has(key)) return false;
+     walk.seen.add(key);
+   }
+   let restarted = false;
+@@ -284,6 +284,7 @@ function walkReport(walk, record) {
+   if (order.kind === 'fill') walk.lastFill = record.number;
+   check(walk, record, restarted);
+   walk.previous = { number: record.number, cumQty: parse(order.cumQty), raw: order.cumQty };
++  return true;
+ }
+ 
+ function replaceChanged(walk, record) {
+@@ -347,8 +348,8 @@ function readOrder(group, byNumber) {
+     const { order } = record;
+     replaceChanged(walk, record);
+     if (order.report === true) {
+-      if (order.kind !== 'status') lastStateReport = record;
+-      if (order.counts === true) walkReport(walk, record);
++      const repeated = order.counts === true && !walkReport(walk, record);
++      if (!repeated && order.kind !== 'status') lastStateReport = record;
+     }
+     if (order.kind === 'new') walk.hadNew = true;
+   }
+diff --git a/src/readers/delimited.js b/src/readers/delimited.js
+index aef29ba..86baf6f 100644
+--- a/src/readers/delimited.js
++++ b/src/readers/delimited.js
+@@ -36,17 +36,59 @@ const kinds = new Map([
+ const sides = new Map([['buy', 'buy'], ['b', 'buy'], ['1', 'buy'], ['sell', 'sell'], ['s', 'sell'], ['2', 'sell']]);
+ const word = value => value?.trim().toLowerCase();
+ 
+-function* lines(text) {
++function* lines(text, from = text[0] === '\uFEFF' ? 1 : 0) {
+   // Do not trim line contents: spaces in cells and tab separators are significant.
+-  for (const [line] of text.replace(/^\uFEFF/, '').matchAll(/[^\r\n]+/g)) {
+-    if (/[^ ]/.test(line)) yield line;
++  const linePattern = /[^\r\n]+/g;
++  linePattern.lastIndex = from;
++  for (const match of text.matchAll(linePattern)) {
++    if (/[^ ]/.test(match[0])) yield match;
+   }
+ }
+ 
+-function quotedEnd(line, start) {
+-  let quote = line.indexOf('"', start + 1);
++function closingQuote(line, from) {
++  let quote = line.indexOf('"', from);
+   while (quote !== -1 && line[quote + 1] === '"') quote = line.indexOf('"', quote + 2);
+-  return quote === -1 ? line.length : quote;
++  return quote;
++}
++
++// Only a quote at the start of a cell opens it. After its closing quote,
++// any suffix is literal until the next delimiter, just as in split().
++function continuesRow(line, delimiter, quoted) {
++  let start = 0;
++  let suffix = 0;
++  if (quoted) {
++    const quote = closingQuote(line, 0);
++    if (quote === -1) return true;
++    suffix = quote + 1;
++  }
++  while (true) {
++    if (suffix === start && line[start] === '"') {
++      const quote = closingQuote(line, start + 1);
++      if (quote === -1) return true;
++      suffix = quote + 1;
++    }
++    const end = line.indexOf(delimiter, suffix);
++    if (end === -1) return false;
++    start = suffix = end + 1;
++  }
++}
++
++function* logicalRows(text, source, delimiter) {
++  let pending = null;
++  for (const match of source) {
++    const [line] = match;
++    if (continuesRow(line, delimiter, pending !== null)) {
++      pending ??= match.index;
++    } else {
++      yield [pending ?? match.index, match.index + line.length];
++      pending = null;
++    }
++  }
++  // No join is committed for an unfinished row. Scan only its physical suffix
++  // again rather than buffering lines while searching for the closing quote.
++  if (pending !== null) {
++    for (const match of lines(text, pending)) yield [match.index, match.index + match[0].length];
++  }
+ }
+ 
+ function split(line, delimiter) {
+@@ -57,7 +99,8 @@ function split(line, delimiter) {
+     let value = '';
+     let suffix = start;
+     if (line[start] === '"') {
+-      const quote = quotedEnd(line, start);
++      const close = closingQuote(line, start + 1);
++      const quote = close === -1 ? line.length : close;
+       value = line.slice(start + 1, quote).replaceAll('""', '"');
+       suffix = Math.min(quote + 1, line.length);
+     }
+@@ -76,7 +119,8 @@ function delimiterFor(line) {
+     const char = line[index];
+     if (char === '"' && cellStart) {
+       // The separator is not known yet. Ignore all candidates inside quoted cells.
+-      index = quotedEnd(line, index);
++      const quote = closingQuote(line, index + 1);
++      index = quote === -1 ? line.length : quote;
+       cellStart = false;
+     } else {
+       cellStart = Object.hasOwn(counts, char);
+@@ -90,8 +134,7 @@ function delimiterFor(line) {
+   return best;
+ }
+ 
+-function header(line) {
+-  const delimiter = delimiterFor(line ?? '');
++function header(line, delimiter = delimiterFor(line ?? '')) {
+   const names = line === undefined ? [] : split(line, delimiter);
+   const keys = names.map(factOf);
+   const columns = new Map();
+@@ -106,7 +149,7 @@ function detect(text) {
+   const lineEnd = /[\r\n]/g;
+   lineEnd.lastIndex = 4096 - 1;
+   const end = lineEnd.exec(text)?.index ?? text.length;
+-  const { columns } = header(lines(text.slice(0, end)).next().value);
++  const { columns } = header(lines(text.slice(0, end)).next().value?.[0]);
+   return columns.has('symbol') && columns.has('side') && orderIds.some(key => columns.has(key)) ? 0.9 : 0;
+ }
+ 
+@@ -143,12 +186,13 @@ function read(text) {
+   const maxRows = 10_000;
+   const fitsBytes = bytes <= 10_485_760;
+   const source = lines(text);
+-  const headerLine = source.next().value;
++  const headerLine = source.next().value?.[0];
++  const delimiter = delimiterFor(headerLine ?? '');
+   const rows = [];
+   let messages = 0;
+-  for (const line of source) {
++  for (const range of logicalRows(text, source, delimiter)) {
+     messages++;
+-    if (fitsBytes && messages <= maxRows) rows.push(line);
++    if (fitsBytes && messages <= maxRows) rows.push(range);
+   }
+   const ok = fitsBytes && messages <= maxRows;
+   const warning = ok ? null : t('delimited.tooLarge', { bytes, messages });
+@@ -162,11 +206,13 @@ function read(text) {
+   };
+   if (!ok) return reading;
+ 
+-  const layout = header(headerLine);
++  const layout = header(headerLine, delimiter);
+   const expected = layout.names.length;
+   reading.filters = filterKeys.filter(key => layout.columns.has(key)).map(key => ({ key, label: t(`delimited.${key}`) }));
+-  rows.forEach((line, index) => {
++  rows.forEach(([start, end], index) => {
+     const number = index + 1;
++    // Normalize line ends and skip empty or space-only continuation lines, as lines() does.
++    const line = text.slice(start, end).replace(/[\r\n]+(?: +[\r\n]+)*/g, '\n');
+     const values = split(line, layout.delimiter);
+     if (values.length === expected) {
+       reading.decoded.push(record(number, values, layout, reading.filters));
+diff --git a/src/sessions.js b/src/sessions.js
+index 3350710..24b4921 100644
+--- a/src/sessions.js
++++ b/src/sessions.js
+@@ -108,7 +108,8 @@ export function composeSessions(messages, chosen = {}) {
+       bySession.set(key, { session, firstSenderKey: senderKey });
+     }
+     const { session, firstSenderKey } = bySession.get(key);
+-    const sameEnd = split ? senderKey === firstSenderKey : sender.compId === session.a.compId;
++    const compareFullEnd = split || session.a.compId === session.b.compId;
++    const sameEnd = compareFullEnd ? senderKey === firstSenderKey : sender.compId === session.a.compId;
+     const direction = sameEnd ? 'ab' : 'ba';
+     session.count[direction] += 1;
+     if (time !== '') {
+diff --git a/test/fxl86-delimited.test.js b/test/fxl86-delimited.test.js
+new file mode 100644
+index 0000000..3268732
+--- /dev/null
++++ b/test/fxl86-delimited.test.js
+@@ -0,0 +1,57 @@
++import { expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { present } from '../src/present.js';
++
++const header = 'Symbol,Side,ClOrdID,Note';
++const read = rows => analyse(`${header}\n${rows}`);
++const fieldsOf = ({ fields }) => fields.map(field => field.value);
++const checkRows = (result, expected) => {
++  expect(result).toMatchObject({ ok: true, reader: { id: 'delimited' }, limit: { messages: expected.length }, errors: [] });
++  expect(result.decoded.map(record => [record.number, ...fieldsOf(record)])).toEqual(expected);
++};
++
++test('test_delimited_quoted_line_endings_form_one_logical_row', () => {
++  const text = 'ACME,Buy,A1,"first line\nsecond line"';
++  const result = read(text);
++  checkRows(result, [[1, 'ACME', 'Buy', 'A1', 'first line\nsecond line']]);
++  const view = present(result);
++  expect(view.stats.map(stat => stat.text).slice(1, 4)).toEqual(['1 row', '1 valid', '0 malformed']);
++  expect(view.cards.map(fieldsOf)).toEqual([['ACME', 'Buy', 'A1', 'first line\nsecond line']]);
++  checkRows(analyse([header, 'A,Buy,1,x', 'B,Sell,2,"one', 'two', 'three"', 'C,Buy,3,z'].join('\r\n')), [
++    [1, 'A', 'Buy', '1', 'x'], [2, 'B', 'Sell', '2', 'one\ntwo\nthree'], [3, 'C', 'Buy', '3', 'z'],
++  ]);
++  checkRows(analyse(`${header}\rACME,Buy,A1,"first\r\rsecond"`), [[1, 'ACME', 'Buy', 'A1', 'first\nsecond']]);
++});
++
++test('test_delimited_quoted_multiline_cells_preserve_cell_boundaries', () => {
++  expect(read('B,Buy,2,"say ""hi""\nthere",')).toMatchObject({
++    limit: { messages: 1 }, decoded: [], errors: [{ number: 1, text: 'Row 1: 5 values where the header has 4' }],
++  });
++  checkRows(read('B,"Buy\nmore",2,"n\nm"\nB,Buy,2,5" disk'), [
++    [1, 'B', 'Buy\nmore', '2', 'n\nm'], [2, 'B', 'Buy', '2', '5" disk'],
++  ]);
++  checkRows(analyse('Symbol;Side;ClOrdID;Note\nB;Buy;2;"a;b\nc"'), [[1, 'B', 'Buy', '2', 'a;b\nc']]);
++});
++
++test('test_delimited_unclosed_quote_keeps_pending_physical_rows', () => {
++  const pending = 'A,Buy,1,x\nB,Buy,2,"open\nC,Buy,3,y\nD,Buy,4,z';
++  const expected = [[1, 'A', 'Buy', '1', 'x'], [2, 'B', 'Buy', '2', 'open'],
++    [3, 'C', 'Buy', '3', 'y'], [4, 'D', 'Buy', '4', 'z']];
++  checkRows(read(pending), expected);
++  checkRows(read(`P,Buy,0,"first\nsecond"\n${pending}`), [
++    [1, 'P', 'Buy', '0', 'first\nsecond'], ...expected.map(([number, ...cells]) => [number + 1, ...cells]),
++  ]);
++});
++
++test('test_delimited_two_line_rows_count_toward_logical_row_limit', () => {
++  const row = i => `B,Buy,${i},"first\nlast ${i}"`;
++  const input = Array.from({ length: 10_000 }, (_, i) => row(i + 1)).join('\n');
++  const result = read(input);
++  expect(result).toMatchObject({ ok: true, reader: { id: 'delimited' }, limit: { messages: 10_000 }, errors: [] });
++  expect(result.decoded).toHaveLength(10_000);
++  for (const i of [1, 10_000]) {
++    expect(result.decoded[i - 1].number).toBe(i);
++    expect(fieldsOf(result.decoded[i - 1])).toEqual(['B', 'Buy', String(i), `first\nlast ${i}`]);
++  }
++  expect(read(`${input}\n${row(10_001)}`)).toMatchObject({ ok: false, limit: { messages: 10_001 }, decoded: [] });
++});
+diff --git a/test/fxl86-filepage.test.js b/test/fxl86-filepage.test.js
+new file mode 100644
+index 0000000..c9a3eef
+--- /dev/null
++++ b/test/fxl86-filepage.test.js
+@@ -0,0 +1,135 @@
++// @vitest-environment jsdom
++import { afterEach, expect, test, vi } from 'vitest';
++import { File } from 'node:buffer';
++import { readFileSync } from 'node:fs';
++import { buildMessage } from './helpers/fix.js';
++
++const html = readFileSync('index.html', 'utf8');
++const get = selector => document.querySelector(selector);
++const frame = (type, fields) => buildMessage([[8, 'FIX.4.4'], [35, type], ...fields]);
++const heartbeat = marker => frame('0', [[34, 1], [58, marker]]);
++const file = (name, log, lastModified = 100) => new File([log], name, { lastModified });
++const day1 = file('day1.log', [heartbeat('FIRST'), heartbeat('SECOND')].join('\n'));
++const day2 = file('day2.log', heartbeat('THIRD'));
++const english = 'Left out because the same file was chosen more than once: ';
++const spanish = 'No se han leído por haberse elegido el mismo archivo más de una vez: day1.log';
++const workers = [];
++const listeners = [];
++let savedUrl;
++
++afterEach(() => {
++  removeListeners();
++  if (savedUrl) history.replaceState(null, '', savedUrl);
++  savedUrl = undefined;
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++});
++
++function removeListeners() {
++  for (const [target, type, listener] of listeners.splice(0)) target.removeEventListener(type, listener);
++}
++
++async function start(lang = 'en') {
++  removeListeners();
++  workers.length = 0;
++  savedUrl ??= location.href;
++  history.replaceState(null, '', `#lang=${lang}`);
++  vi.resetModules();
++  const { createFileWork } = await import('../src/filework.js');
++  document.documentElement.className = '';
++  document.documentElement.innerHTML = html.split('<html lang="en">')[1].split('</html>')[0];
++  const spies = [document, window].map(target => {
++    const add = target.addEventListener.bind(target);
++    return vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
++      listeners.push([target, type, listener]);
++      add(type, listener, options);
++    });
++  });
++  vi.stubGlobal('Worker', class extends EventTarget {
++    constructor() {
++      super();
++      this.pending = [];
++      this.work = createFileWork(data => this.dispatchEvent(new MessageEvent('message', { data })));
++      workers.push(this);
++    }
++    postMessage(data) { this.pending.push(this.work.handle(data)); }
++    terminate() {}
++    async flush() { while (this.pending.length) await this.pending.shift(); }
++  });
++  try {
++    await import('../src/main.js');
++  } finally {
++    for (const spy of spies) spy.mockRestore();
++  }
++  get('.results').scrollIntoView = vi.fn();
++}
++
++async function choose(...files) {
++  const chooser = get('#file-input');
++  Object.defineProperty(chooser, 'files', { configurable: true, value: files });
++  chooser.dispatchEvent(new Event('change', { bubbles: true }));
++  delete chooser.files;
++  await workers.at(-1).flush();
++}
++
++function checkNote(text = '') {
++  expect(get('#file-note').textContent).toBe(text);
++  expect(get('#file-note').hidden).toBe(text === '');
++}
++
++function checkFiles(messages) {
++  const label = get('#file-line').firstElementChild.textContent;
++  expect(label).toContain('2 files');
++  expect(label).toContain(`${messages} messages`);
++  expect(document.querySelectorAll('#decode .card')).toHaveLength(messages);
++}
++
++test('test_filepage_duplicate_files_render_localized_omission_note', async () => {
++  await start();
++  await choose(day1, day2, day1);
++  checkFiles(3);
++  checkNote(`${english}day1.log`);
++  const differentTime = file(day2.name, heartbeat('SIXTH'), day2.lastModified + 1);
++  expect(differentTime.size).toBe(day2.size);
++  for (const [files, count] of [[[day1, day2], 3], [[day2, differentTime], 2],
++    [[day1, file(day1.name, heartbeat('LONGER'), day1.lastModified)], 3]]) {
++    await choose(...files);
++    checkFiles(count);
++    checkNote();
++  }
++  await start('es');
++  await choose(day1, day2, day1);
++  checkNote(spanish);
++});
++
++test('test_filepage_multiple_duplicate_names_keep_safe_omission_order', async () => {
++  await start();
++  const cli = (seq, sub) => frame('A', [[49, 'CLI'], [50, sub], [56, 'BRK'], [34, seq], [98, 0], [108, 30]]);
++  const a = file('a.log', [cli(1, 'D2'), cli(1, 'OTHER')].join('\n'));
++  const b = file('b\u202E.log', heartbeat('THIRD'));
++  await choose(a, b, b, a, b);
++  checkNote(`${english}bU+202E.log, a.log`);
++  expect(get('#file-note').textContent).not.toContain('\u202E');
++  const worker = workers.at(-1);
++  expect(get('.pair-switch').textContent).toBe('Read as one session');
++  get('.pair-switch').click();
++  await worker.flush();
++  expect(get('.pair-switch').textContent).toBe('Separate by SubID and LocationID');
++  get('#files li:first-child button').click();
++  await worker.flush();
++  checkNote('Session rules were cleared because the order of the files changed');
++});
++
++test('test_filepage_duplicate_note_reopens_in_spanish_and_clears_on_close', async () => {
++  await start();
++  await choose(day1, day2, day1);
++  checkNote(`${english}day1.log`);
++  const changed = new Promise(resolve => window.addEventListener('hashchange', resolve, { once: true }));
++  location.hash = '#lang=es';
++  await changed;
++  await workers.at(-1).flush();
++  checkNote(spanish);
++  expect(document.querySelectorAll('#decode .card')).toHaveLength(3);
++  get('#close-button').click();
++  checkNote();
++});
+diff --git a/test/fxl86-orders.test.js b/test/fxl86-orders.test.js
+new file mode 100644
+index 0000000..bc40f90
+--- /dev/null
++++ b/test/fxl86-orders.test.js
+@@ -0,0 +1,64 @@
++import { expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { present } from '../src/present.js';
++import { buildMessage } from './helpers/fix.js';
++
++const frame = (type, seq, fields, from = 'C', to = 'E') => buildMessage([
++  [8, 'FIX.4.4'], [35, type], [49, from], [56, to], [34, seq], [52, '20261207-10:00:00'],
++  ...fields.split('|').filter(Boolean).map(field => [Number(field.slice(0, field.indexOf('='))), field.slice(field.indexOf('=') + 1)]),
++]);
++const logon = (from, to) => frame('A', 1, '98=0|108=30', from, to);
++const terms = '21=1|55=ABC|54=1|60=20261207-10:00:00|38=10|40=2|44=5';
++const order = (id, seq, extra = '') => frame('D', seq, `11=${id}|${terms}${extra}`);
++const read = (...messages) => analyse(messages.join('\n'));
++const pick = (result, [orderId, orderMessage]) => present(result, { orderId, orderMessage }).cards.map(card => card.number);
++const report = (seq, ids, execution) => frame('8', seq, `${ids}|55=ABC|54=1|38=10|${execution}`, 'E', 'C');
++
++test('test_orders_fix_message_type_limits_identifier_linking', () => {
++  const first = logon('C', 'E');
++  const rowsFor = result => {
++    const view = present(result);
++    expect(view.stats.map(stat => stat.text)).toContain('2 orders');
++    return view.orderList.rows;
++  };
++  for (const [type, body] of [['j', '45=2|372=D|380=0'], ['B', '148=x|33=1|58=y']]) {
++    const result = read(first, order('A', 2), order('B', 3), frame(type, 4, `${body}|11=A|41=B`));
++    const rows = rowsFor(result);
++    expect(rows.map(row => row.caption)).toEqual(['A', 'B']);
++    expect(rows.map(row => pick(result, row.pick))).toEqual([['#2', '#4'], ['#3']]);
++    const without = read(first, order('A', 2), order('B', 3), frame(type, 4, body));
++    expect(rowsFor(without).map(row => row.caption)).toEqual(['A', 'B']);
++  }
++  for (const [ids, expected] of [['41=A|37=O2', [['#2', '#4'], ['#3']]], ['37=O2', [['#2'], ['#3', '#4']]]]) {
++    const result = read(first, order('A', 2), order('B', 3, '|37=O2'), frame('B', 4, `148=x|33=1|58=y|${ids}`));
++    const rows = rowsFor(result);
++    expect(rows.map(row => row.caption)).toEqual(['A', 'B · O2']);
++    expect(rows.map(row => pick(result, row.pick))).toEqual(expected);
++  }
++  for (const [fourth, caption] of [
++    [frame('G', 4, `11=B|41=A|${terms}`), 'A · B'],
++    [frame('9', 1, '37=O9|11=B|41=A|39=0|434=1', 'E', 'C'), 'A · B · O9'],
++    [report(1, '37=O1|11=B|41=A', '17=F1|150=0|39=0|14=0|151=10|6=0'), 'A · B · O1'],
++  ]) {
++    const result = read(first, order('A', 2), order('X', 3), fourth);
++    expect(rowsFor(result).map(row => row.caption)).toEqual([caption, 'X']);
++  }
++});
++
++test('test_orders_repeated_execution_keeps_last_independent_state', () => {
++  const ids = '37=O1|11=A';
++  const leading = [logon('C', 'E'), logon('E', 'C'), order('A', 2),
++    report(2, ids, '17=F1|150=F|39=1|32=1|31=5|14=1|151=9|6=5')];
++  const last = '17=F1|150=F|39=2|32=9|31=5|14=10|151=0|6=5';
++  const repeated = report(3, ids, last);
++  const view = present(read(...leading, repeated));
++  const [row] = view.orderList.rows;
++  expect([row.caption, ...row.cells]).toEqual(['A · O1', '1', 'Buy 10 ABC @ 5 Limit', 'PartiallyFilled', '1', '5']);
++  expect(view.cards.slice(3).map(card => [card.number, card.also])).toEqual([
++    ['#4', 'The same execution is in message #5 (to C).'], ['#5', 'The same execution is in message #4 (to C).'],
++  ]);
++  const filled = present(read(...leading, report(3, ids, last.replace('F1', 'F2'))));
++  expect(filled.orderList.rows[0].cells.slice(2)).toEqual(['Filled', '10', '5']);
++  const canceled = present(read(...leading, repeated, report(4, ids, '17=C1|150=4|39=4|14=1|151=0|6=5')));
++  expect(canceled.orderList.rows[0].cells[2]).toBe('Canceled');
++});
+diff --git a/test/fxl86-sessions.test.js b/test/fxl86-sessions.test.js
+new file mode 100644
+index 0000000..80454bf
+--- /dev/null
++++ b/test/fxl86-sessions.test.js
+@@ -0,0 +1,48 @@
++import { expect, test } from 'vitest';
++import { analyse } from '../src/analyse.js';
++import { present } from '../src/present.js';
++import { buildMessage } from './helpers/fix.js';
++
++function frame(type, seq, sender, target, version = 'FIX.4.4') {
++  const end = ([comp, sub, loc], tags) => [[tags[0], comp], [tags[1], sub], [tags[2], loc]].filter(([, value]) => value != null);
++  return buildMessage([[8, version], [35, type], [34, seq], [52, '20261207-10:00:00'],
++    ...end(sender, [49, 50, 142]), ...end(target, [56, 57, 143]), ...(type === 'A' ? [[98, 0], [108, 30]] : [])]);
++}
++const directions = result => result.decoded.map(record => record.direction);
++const check = (result, each) => {
++  expect(result.sessions).toHaveLength(1);
++  expect(result.sessions[0]).toMatchObject({ count: { ab: each, ba: each }, cleanEnd: true });
++  expect(directions(result)).toEqual(each === 1 ? ['ab', 'ba'] : ['ab', 'ba', 'ab', 'ba']);
++};
++
++test('test_sessions_equal_compids_use_full_sender_for_direction', () => {
++  const a = ['X', 'A'];
++  const b = ['X', 'B'];
++  const logouts = [frame('5', 1, a, b), frame('5', 1, b, a)].join('\n');
++  const result = analyse(logouts);
++  check(result, 1);
++  expect(present(result).sessions.rows).toEqual([
++    expect.objectContaining({ caption: 'X ↔ X', clean: true, cells: expect.arrayContaining(['1 → · 1 ←']) }),
++  ]);
++  const whole = [frame('A', 1, a, b), frame('A', 1, b, a), frame('5', 2, a, b), frame('5', 2, b, a)].join('\n');
++  const automatic = analyse(whole);
++  check(automatic, 2);
++  check(analyse(whole, { [automatic.pairs[0].key]: 'comp' }), 2);
++
++  const left = ['X', 'A', 'L'];
++  const right = ['X', 'A', 'R'];
++  check(analyse([frame('5', 1, left, right), frame('5', 1, right, left)].join('\n')), 1);
++  const y = ['Y', 'B'];
++  const distinct = [frame('5', 1, a, y), frame('5', 1, y, a), frame('5', 2, ['X', 'Z'], y)].join('\n');
++  expect(directions(analyse(distinct))).toEqual(['ab', 'ba', 'ab']);
++
++  // Keep the existing FIX 4.1 compatibility case alongside the corrected behavior.
++  const legacy = (from, to) => frame('5', 1, from, to, 'FIX.4.1');
++  const mixed = analyse([legacy([], ['B']), legacy(['B'], [])].join('\n'));
++  expect(mixed.sessions).toHaveLength(1);
++  expect(mixed.sessions[0]).toMatchObject({ beginString: 'FIX.4.1', count: { ab: 1, ba: 1 } });
++  expect(directions(mixed)).toEqual(['ab', 'ba']);
++  for (const comp of ['X', null]) {
++    check(analyse([legacy([comp, 'A'], [comp, 'B']), legacy([comp, 'B'], [comp, 'A'])].join('\n')), 1);
++  }
++});
+diff --git a/test/sessions.test.js b/test/sessions.test.js
+index e78d358..9816b24 100644
+--- a/test/sessions.test.js
++++ b/test/sessions.test.js
+@@ -176,8 +176,8 @@ test('test_sessions_missing_and_equal_compids_allow_fix_4_1_sessions', () => {
+     const log = [message(1, { a: end(compId, 'X'), b: end(compId, 'Y') }),
+       message(2, { a: end(compId, 'Y'), b: end(compId, 'X') })];
+     const same = sessions(log);
+-    expect(same.sessions[0].count).toEqual({ ab: 2, ba: 0 });
+-    expect(memberships(same)).toEqual([[1, 'ab'], [1, 'ab']]);
++    expect(same.sessions[0].count).toEqual({ ab: 1, ba: 1 });
++    expect(memberships(same)).toEqual([[1, 'ab'], [1, 'ba']]);
+   }
+ });
+ 
+-- 
+2.43.0
+

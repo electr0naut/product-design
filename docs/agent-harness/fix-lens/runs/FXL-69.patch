@@ -1,0 +1,732 @@
+From 00555412302efda2f1018fb8ba4ee75a03f8a755 Mon Sep 17 00:00:00 2001
+From: Hermes Agent <hermes@agent.local>
+Date: Fri, 4 Dec 2026 21:51:51 +0100
+Subject: [PATCH] FXL-69: Show and filter ordered FIX file sets
+
+---
+ index.html            |   2 +
+ src/filework.js       |  21 +++-
+ src/main.js           | 105 +++++++++++++---
+ src/present.js        |  28 +++--
+ src/render.js         |   9 +-
+ styles.css            |   6 +-
+ test/filepage.test.js | 287 ++++++++++++++++++++++++++++++++++++++----
+ 7 files changed, 398 insertions(+), 60 deletions(-)
+
+diff --git a/index.html b/index.html
+index 316bc5b..b54d121 100644
+--- a/index.html
++++ b/index.html
+@@ -25,6 +25,7 @@
+         <span id="file-label"></span>
+         <button id="close-button" type="button" hidden>Close file</button>
+       </div>
++      <ol id="files" hidden></ol>
+       <div id="progress" hidden>
+         <div id="progress-bar" aria-hidden="true">
+           <span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span><span class="segment"></span>
+@@ -36,6 +37,7 @@
+         <button id="cancel-button" type="button">Cancel</button>
+       </div>
+       <p id="file-note" role="status" hidden></p>
++      <button id="read-others" type="button" hidden>Read the other files</button>
+       <label for="paste">Paste FIX log</label>
+       <textarea id="paste" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" translate="no"></textarea>
+       <button id="decode-button" type="button">Decode</button>
+diff --git a/src/filework.js b/src/filework.js
+index 3e3429f..746b44c 100644
+--- a/src/filework.js
++++ b/src/filework.js
+@@ -163,6 +163,22 @@ function fileError({ error, offset, line, column }, source) {
+   return { ...error, text: error.text.replace(/ at position \d+$/, () => ` at ${place}line ${localLine}, column ${errorColumn}`) };
+ }
+ 
++// Reserve literal names too, so no choice can select multiple source files.
++function displayNames(sources) {
++  const reserved = new Set(sources.map(({ file }) => file.name));
++  const counts = new Map();
++  return sources.map(({ file: { name } }) => {
++    let occurrence = (counts.get(name) ?? 0) + 1;
++    let label = name;
++    if (occurrence > 1) {
++      label = `${name} (${occurrence})`;
++      while (reserved.has(label)) label = `${name} (${++occurrence})`;
++    }
++    counts.set(name, occurrence);
++    return label;
++  });
++}
++
+ function sourceIndex(sources, offset) {
+   let low = 0;
+   let high = sources.length;
+@@ -269,6 +285,7 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     const reader = createPieceReader();
+     const records = [];
+     const errors = [];
++    const locations = multi ? new Map() : null;
+     const count = () => records.length + errors.length;
+     let owner = 0;
+     function collect({ candidates, refused }) {
+@@ -281,6 +298,7 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+         while (candidate.offset >= sources[owner].end) owner++;
+         const source = sources[owner];
+         source.stats.messages++;
++        locations?.set(candidate.number, { owner, line: candidate.line - source.lineBase });
+         if (candidate.error) errors.push(fileError(candidate, multi ? source : null));
+         else {
+           const record = coreRecord(candidate);
+@@ -363,6 +381,7 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+     progress(set, reading(sources.at(-1).file), messages);
+     const result = analyseRecords(records, errors, {}, step => progress(set, step, messages));
+     const metadata = { ...result.reader, empty: 'No FIX messages found in the file.' };
++    if (locations) set.fileContext = { locations, names: displayNames(sources) };
+     complete(set, { ...result, reader: metadata }, messages);
+   }
+ 
+@@ -381,7 +400,7 @@ export function createFileWork(post, { now = () => performance.now() } = {}) {
+       const updated = reanalyse(result, message.sessionRules, step => progress(set, step, messages));
+       complete(set, updated, messages);
+     } else {
+-      const page = prepareView(result, message.view);
++      const page = prepareView(result, message.view, message.includeFileContext ? set.fileContext : undefined);
+       const details = new Map();
+       for (const { number, offset, length } of page.records) {
+         details.set(number, readRecordCard(await readRecord(set.sources, offset, length)));
+diff --git a/src/main.js b/src/main.js
+index 1f8b8be..c339b4c 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -30,6 +30,11 @@ const progress = document.querySelector('#progress');
+ const progressText = document.querySelector('#progress-text');
+ const segments = [...document.querySelectorAll('#progress-bar .segment')];
+ const fileNote = document.querySelector('#file-note');
++const fileList = document.querySelector('#files');
++const retryButton = document.querySelector('#read-others');
++let openedFiles = [];
++let readyFiles = [];
++let retryFiles = [];
+ const newView = () => ({ orderId: null, orderMessage: null, filters: {}, page: 1, orderPage: 1 });
+ let view = newView();
+ let result;
+@@ -103,7 +108,8 @@ function renderCurrent(scroll = false) {
+   if (phase === 'ready') {
+     const id = ++sequence;
+     latest = { id, scroll };
+-    send({ type: 'view', view: { ...view, filters: { ...view.filters } }, id });
++    send({ type: 'view', view: { ...view, filters: { ...view.filters } }, id,
++      ...(readyFiles.length > 1 ? { includeFileContext: true } : {}) });
+   } else {
+     render(result, view, handlers);
+     if (scroll) scrollResults();
+@@ -115,6 +121,10 @@ function renderFirstPage() {
+ }
+ 
+ decodeButton.addEventListener('click', () => {
++  if (!retryButton.hidden) {
++    clearRetry();
++    clearNote();
++  }
+   sessionRules = {};
+   result = analyse(input.value);
+   view = newView();
+@@ -140,28 +150,77 @@ function note(text) {
+   fileNote.textContent = text;
+   fileNote.hidden = false;
+ }
+-function emptyPage() {
++function clearNote() {
++  fileNote.textContent = '';
++  fileNote.hidden = true;
++}
++function clearRetry() {
++  retryFiles = [];
++  retryButton.hidden = true;
++}
++function resetView() {
+   generation++;
+-  phase = 'empty';
+   latest = undefined;
+   result = undefined;
+   sessionRules = {};
+   view = newView();
++  clearNote();
++  clearRetry();
++  drawFileList([]);
++  closeButton.hidden = true;
++  document.querySelector('#summary').replaceChildren();
++  for (const selector of ['#timeline', '#decode']) {
++    const section = document.querySelector(selector);
++    section.replaceChildren(section.firstElementChild);
++  }
++}
++function emptyPage() {
++  resetView();
++  phase = 'empty';
++  openedFiles = [];
+   chooser.form.reset();
+   input.disabled = false;
+   decodeButton.disabled = false;
+   fileLabel.textContent = '';
+   fileLine.hidden = true;
+-  closeButton.hidden = true;
+   progress.hidden = true;
+   progressText.textContent = '';
+-  fileNote.textContent = '';
+-  fileNote.hidden = true;
+-  document.querySelector('#summary').replaceChildren();
+-  for (const selector of ['#timeline', '#decode']) {
+-    const section = document.querySelector(selector);
+-    section.replaceChildren(section.firstElementChild);
+-  }
++}
++function drawFileList(files) {
++  readyFiles = files;
++  fileList.replaceChildren();
++  fileList.hidden = files.length < 2;
++  if (fileList.hidden) return;
++  files.forEach(({ name, bytes, messages, first, last }, index) => {
++    const row = document.createElement('li');
++    const text = document.createElement('span');
++    text.textContent = `${name}, ${sizeText(bytes)}, ${messageText(messages)}, ${first ?? '-'} to ${last ?? '-'}`;
++    row.append(text);
++    function move(label, other) {
++      const button = document.createElement('button');
++      button.type = 'button';
++      button.textContent = label;
++      button.addEventListener('click', () => {
++        if (phase === 'ready' && files === readyFiles) moveFile(index, other);
++      });
++      row.append(button);
++    }
++    if (index > 0) move('Earlier', index - 1);
++    if (index < files.length - 1) move('Later', index + 1);
++    fileList.append(row);
++  });
++}
++function moveFile(index, other) {
++  const order = readyFiles.map((_, i) => i);
++  [order[index], order[other]] = [order[other], order[index]];
++  const hadRules = Object.keys(sessionRules).length > 0;
++  const bytes = readyFiles.reduce((sum, file) => sum + file.bytes, 0);
++  resetView();
++  phase = 'reading';
++  fileLabel.textContent = `${order.length} files, ${sizeText(bytes)}`;
++  if (hadRules) note('Session rules were cleared because the order of the files changed');
++  showProgress();
++  send({ type: 'order', order });
+ }
+ function endWorker() {
+   const previous = worker;
+@@ -187,7 +246,7 @@ function onAnswer(answer) {
+     ? pending.findIndex(request => request.type === 'view' && request.id === answer.id) : 0;
+   const request = pending[index];
+   if (!request) return;
+-  const reading = request.type === 'open' || request.type === 'rules';
++  const reading = request.type === 'open' || request.type === 'rules' || request.type === 'order';
+   switch (answer.type) {
+     case 'progress':
+       if (reading && request.generation === generation) showProgress(answer);
+@@ -207,6 +266,7 @@ function onAnswer(answer) {
+   switch (answer.type) {
+     case 'ready':
+       phase = 'ready';
++      drawFileList(answer.files ?? []);
+       fileLabel.textContent = `${answer.file}, ${sizeText(answer.bytes)}, ${messageText(answer.messages)}`;
+       closeButton.hidden = false;
+       progress.hidden = true;
+@@ -221,10 +281,15 @@ function onAnswer(answer) {
+         if (scroll) scrollResults();
+       }
+       break;
+-    case 'refused':
++    case 'refused': {
++      const remaining = answer.damaged === true && answer.others > 0
++        ? openedFiles.filter(file => file.name !== answer.file || file.size !== answer.bytes) : [];
+       emptyPage();
+       note(answer.reason);
++      retryFiles = remaining;
++      retryButton.hidden = !remaining.length;
+       break;
++    }
+     case 'failed':
+       emptyPage();
+       note(answer.text);
+@@ -246,22 +311,21 @@ function startWorker() {
+ }
+ function openFiles(files) {
+   if (!files?.length) return;
+-  if (files.length > 1) {
+-    note('FIX Lens reads one file at a time for now');
+-    return;
+-  }
+-  const file = files[0];
++  const selected = Array.from(files);
+   if (isBusy()) endWorker();
+   emptyPage();
++  openedFiles = selected;
+   phase = 'reading';
+   input.disabled = true;
+   decodeButton.disabled = true;
+-  fileLabel.textContent = `${file.name}, ${sizeText(file.size)}`;
++  const name = selected.length === 1 ? selected[0].name : `${selected.length} files`;
++  const bytes = selected.reduce((sum, file) => sum + file.size, 0);
++  fileLabel.textContent = `${name}, ${sizeText(bytes)}`;
+   fileLine.hidden = false;
+   showProgress();
+   try {
+     worker ??= startWorker();
+-    send({ type: 'open', files: [file] });
++    send({ type: 'open', files: selected });
+   } catch (error) {
+     emptyPage();
+     note(error.message);
+@@ -270,6 +334,7 @@ function openFiles(files) {
+ 
+ document.querySelector('#open-button').addEventListener('click', () => chooser.click());
+ chooser.addEventListener('change', () => openFiles(chooser.files));
++retryButton.addEventListener('click', () => openFiles(retryFiles));
+ document.querySelector('#cancel-button').addEventListener('click', () => {
+   if (!isBusy()) return;
+   endWorker();
+diff --git a/src/present.js b/src/present.js
+index f1c1bb9..798d2b8 100644
+--- a/src/present.js
++++ b/src/present.js
+@@ -38,7 +38,7 @@ function statsOf({ reader, has, decoded, errors, events, groups, shown, total, n
+   const stats = [{ style: 'reader', text: reader.name }];
+   const stat = (text, style = 'stat') => stats.push({ style, text });
+   if (narrowed) {
+-    stat(`${shown.size} of ${total} ${reader.noun[1]}`);
++    stat(`${shown.size + errors.length} of ${total} ${reader.noun[1]}`);
+   } else {
+     stat(`${total} ${reader.noun[total === 1 ? 0 : 1]}`);
+     stat(`${decoded.length} valid`, 'stat valid-stat');
+@@ -306,7 +306,7 @@ function sharedData(result) {
+ }
+ 
+ /** Select a view before reading any details for its visible cards. */
+-export function prepareView(result, view) {
++export function prepareView(result, view, fileContext) {
+   if (!result.ok) return { records: [], present: () => ({ refused: true, warning: result.limit.warning }) };
+   const shared = sharedData(result);
+   const { groups, byNumber } = shared;
+@@ -315,10 +315,15 @@ export function prepareView(result, view) {
+   const entry = group ? orders.find(order => order.numbers[0] === group.numbers[0]) ?? null : null;
+   const { reader, has, filters } = result;
+   const chosen = selectedFilters(filters, has, view?.filters ?? {});
+-  const isFiltered = Object.keys(chosen).length > 0;
++  const fileNames = fileContext?.names;
++  const fileIndex = fileNames?.indexOf(view?.filters?.file) ?? -1;
++  const inFile = ({ number }) => fileContext.locations.get(number).owner === fileIndex;
++  const hasOtherFilters = Object.keys(chosen).length > 0;
++  const isFiltered = hasOtherFilters || fileIndex !== -1;
+   const total = result.decoded.length + result.errors.length;
+   const narrowed = Boolean(group) || isFiltered;
+-  const passing = isFiltered ? applyFilters(result.decoded, chosen) : result.decoded;
++  let passing = hasOtherFilters ? applyFilters(result.decoded, chosen) : result.decoded;
++  if (fileIndex !== -1) passing = passing.filter(inFile);
+   let decoded = passing;
+   let errors = result.errors;
+   let events = result.timeline;
+@@ -336,7 +341,7 @@ export function prepareView(result, view) {
+     story = orderStoryOf(group, wholeOrder, entry);
+   }
+   if (narrowed) {
+-    errors = [];
++    errors = fileIndex !== -1 && !group && !hasOtherFilters ? errors.filter(inFile) : [];
+     events = result.timeline.filter(event => shown.has(event.number));
+   }
+ 
+@@ -355,15 +360,24 @@ export function prepareView(result, view) {
+     const listed = isFiltered ? matchingOrders(orders, passingNumbers)
+       : (shared.listed ??= matchingOrders(orders, passingNumbers));
+     const options = (shared.options ??= filterOptions(result.decoded));
++    const controls = filtersOf(result, options, chosen, isFiltered);
++    if (fileNames) controls.file = { key: 'file', label: 'File', values: [...fileNames], selectedIndex: fileIndex + 1 };
+     return {
+       story,
+       stats: narrowed ? stats : stats.map(stat => ({ ...stat })),
+       trades: narrowed ? trades : { ...trades, rows: trades.rows.map(row => [...row]) },
+       orderList: orders.length ? orderListOf(listed, byNumber, view?.orderPage, group?.numbers[0], isFiltered) : null,
+-      filters: filtersOf(result, options, chosen, isFiltered),
++      filters: controls,
+       pager: pagerOf(info, narrowed, nouns),
+       timeline: timelineOf(events.filter(event => ordersByNumber.has(event.number)), ordersByNumber, byNumber),
+-      cards: info.items.map(item => cardOf(item, has.groups, byNumber, details?.get(item.number))),
++      cards: info.items.map(item => {
++        const card = cardOf(item, has.groups, byNumber, details?.get(item.number));
++        if (fileContext) {
++          const { owner, line } = fileContext.locations.get(item.number);
++          card.place = `${fileNames[owner]}, line ${line.toLocaleString('en-US')}`;
++        }
++        return card;
++      }),
+       empty: info.items.length ? null : total === 0 ? reader.empty : `No ${nouns} match the current filters.`,
+       sessions: has.sessions && result.sessions?.length ? sessionsOf(result.sessions, result.pairs ?? [], chosen.session) : null,
+     };
+diff --git a/src/render.js b/src/render.js
+index 2a83c38..98144a7 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -54,9 +54,9 @@ function drawTrades(section, { rows, empty, note, unmatched, leftOut }) {
+   if (leftOut != null) add(trades, 'p', 'note left-out', leftOut);
+ }
+ 
+-function drawFilters(section, { selects, findings, clear }, handlers) {
++function drawFilters(section, { selects, findings, file, clear }, handlers) {
+   const panel = add(section, 'div', 'filters');
+-  for (const { key, label, values, selectedIndex, disabled } of selects) {
++  const drawSelect = ({ key, label, values, selectedIndex, disabled = false }) => {
+     const wrapper = add(panel, 'label', 'filter');
+     add(wrapper, 'span', null, label);
+     const select = add(wrapper, 'select');
+@@ -65,7 +65,8 @@ function drawFilters(section, { selects, findings, clear }, handlers) {
+     select.selectedIndex = selectedIndex;
+     select.disabled = disabled;
+     select.addEventListener('change', () => handlers?.setFilter?.(key, values[select.selectedIndex - 1] ?? null));
+-  }
++  };
++  selects.forEach(drawSelect);
+   if (findings) {
+     const label = add(panel, 'label', 'findings-filter');
+     const checkbox = add(label, 'input');
+@@ -74,6 +75,7 @@ function drawFilters(section, { selects, findings, clear }, handlers) {
+     add(label, 'span', null, 'Only messages with findings');
+     checkbox.addEventListener('change', () => handlers?.setFilter?.('findings', checkbox.checked ? true : null));
+   }
++  if (file) drawSelect(file);
+   if (clear) button(panel, 'clear-filters', 'Clear filters', () => handlers?.setFilter?.(null, null));
+ }
+ 
+@@ -177,6 +179,7 @@ function drawCard(section, message, handlers) {
+   const head = add(card, 'header', 'card-head');
+   add(head, 'span', 'num', message.number);
+   add(head, 'h3', null, message.title);
++  if (message.place != null) add(card, 'p', 'card-place', message.place);
+   if (message.malformed) {
+     add(card, 'p', 'error-text', message.error);
+     return;
+diff --git a/styles.css b/styles.css
+index 67dc2e7..a294e58 100644
+--- a/styles.css
++++ b/styles.css
+@@ -98,9 +98,11 @@ h3 { font-size: 1rem; }
+ }
+ .input-panel { padding: clamp(1rem, 2vw, 1.5rem); }
+ .drop-hint { margin-inline-start: .5rem; color: var(--muted); }
+-#file-line, #progress, #file-note { margin-top: .75rem; overflow-wrap: anywhere; }
++#file-line, #files, #progress, #file-note { margin-top: .75rem; overflow-wrap: anywhere; }
+ #file-note { color: var(--warn); }
+-#file-line button, #progress button { margin-inline-start: .5rem; }
++#files li + li { margin-top: .35rem; }
++.card-place { overflow-wrap: anywhere; }
++#file-line button, #files button, #progress button { margin-inline-start: .5rem; }
+ #progress-bar { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: .15rem; margin-bottom: .45rem; }
+ #progress-bar .segment { height: .55rem; background: var(--soft); border-radius: .1rem; }
+ #progress-bar .done { background: var(--accent); }
+diff --git a/test/filepage.test.js b/test/filepage.test.js
+index b6bcd45..9fe39b4 100644
+--- a/test/filepage.test.js
++++ b/test/filepage.test.js
+@@ -452,33 +452,6 @@ test('test_filepage_worker_error_displays_message_and_recreates_worker', async (
+   expect(choose(file())).not.toBe(worker);
+ });
+ 
+-test('test_filepage_multiple_or_zero_files_preserve_current_view', async () => {
+-  await start();
+-  const worker = choose(file());
+-  answer(worker, ready(worker));
+-  const before = results();
+-  const unchanged = () => {
+-    expect(results()).toEqual(before);
+-    expect(get('#file-line').firstElementChild.textContent).toBe('ready.log, 2.0 KB, 1,200 messages');
+-    expect(workers).toEqual([worker]);
+-    expect(worker.posts.map(post => post.type)).toEqual(['open', 'view']);
+-    expect(worker.terminate).not.toHaveBeenCalled();
+-  };
+-  choose();
+-  unchanged();
+-  expect(get('#file-note').hidden).toBe(true);
+-  choose(file(), file());
+-  unchanged();
+-  expect(get('#file-note').hidden).toBe(false);
+-  expect(get('#file-note').textContent).toBe('FIX Lens reads one file at a time for now');
+-  expect(drag('drop', { files: [file(), file(), file()] })).toBe(true);
+-  unchanged();
+-  expect(drag('drop')).toBe(true);
+-  choose();
+-  unchanged();
+-  expect(get('#file-note').textContent).toBe('FIX Lens reads one file at a time for now');
+-});
+-
+ test('test_filepage_file_drag_toggles_dashed_frame_without_intercepting_text', async () => {
+   await start();
+   expect(drag('dragover')).toBe(true);
+@@ -581,3 +554,263 @@ test('test_filepage_failed_pending_page_shows_note_and_keeps_worker', async () =
+   expect(choose(next)).toBe(worker);
+   expect(worker.posts.at(-1)).toEqual({ type: 'open', files: [next] });
+ });
++
++
++const member = (name, bytes, messages = 0, first = null, last = null) => ({ name, bytes, messages, first, last });
++const fileRows = () => all('#files > li');
++const fileNames = () => all('#files > li > span').map(node => node.textContent.split(',')[0]);
++const places = () => all('#decode .card-place').map(node => node.textContent);
++const fileSelect = () => all('.filter').find(label => label.firstElementChild.textContent === 'File')?.querySelector('select');
++const threeFiles = [member('a.log', 1), member('b.log', 2), member('c.log', 3)];
++const moves = row => all(`#files > li:nth-child(${row}) > button`).map(button => button.textContent);
++const postOpen = (worker, originals) => {
++  expect(worker?.posts).toHaveLength(1);
++  expect(worker.posts[0]).toEqual({ type: 'open', files: originals });
++  worker.posts[0].files.forEach((value, i) => expect(value).toBe(originals[i]));
++};
++
++test('test_filepage_multi_selection_posts_one_ordered_open', async () => {
++  await start();
++  const originals = [file('z.log', 'z'.repeat(2 ** 21)), file('a.log', 'a'.repeat(2 ** 20)), file('m.log', 'm'.repeat(2 ** 19))];
++  postOpen(choose(...originals), originals);
++  expect(get('#file-label').textContent).toBe('3 files, 3.5 MB');
++  expect(get('#file-note').hidden).toBe(true);
++  expect(get('#file-note').textContent).toBe('');
++  busy();
++});
++
++test('test_filepage_multi_drop_posts_one_ordered_open', async () => {
++  await start();
++  const originals = [file('z.log', 'z'.repeat(1024)), file('a.log', 'a'.repeat(512))];
++  expect(drag('drop', { files: originals })).toBe(true);
++  postOpen(workers[0], originals);
++  expect(get('#file-label').textContent).toBe('2 files, 1.5 KB');
++  busy();
++});
++
++test('test_filepage_multi_ready_lists_ordered_file_stats', async () => {
++  await start();
++  const files = [member('<mark>a</mark>', 1536, 1, '20261202-09:00:05', '20261202-09:00:05'),
++    member('b', 2048, 6, 'unparsed', 'still unparsed'), member('c', 102, 0)];
++  const worker = choose(file('c'), file('b'), file('<mark>a</mark>'));
++  expect(get('#files')?.hidden).toBe(true);
++  expect(get('#file-line').nextElementSibling).toBe(get('#files'));
++  ready(worker, { file: '3 files', bytes: 3686, messages: 7, files });
++  expect(get('#file-line').firstElementChild.textContent).toBe('3 files, 3.6 KB, 7 messages');
++  expect(get('#files').hidden).toBe(false);
++  expect(fileRows().map(row => row.firstElementChild.textContent)).toEqual([
++    '<mark>a</mark>, 1.5 KB, 1 message, 20261202-09:00:05 to 20261202-09:00:05',
++    'b, 2.0 KB, 6 messages, unparsed to still unparsed',
++    'c, 102 bytes, 0 messages, - to -',
++  ]);
++  expect(get('#files mark')).toBeNull();
++  expect([moves(1), moves(2), moves(3)]).toEqual([['Later'], ['Earlier', 'Later'], ['Earlier']]);
++});
++
++test('test_filepage_adjacent_moves_request_fresh_views', async () => {
++  await start();
++  const worker = choose(file('c.log'), file('b.log'), file('a.log'));
++  expect(worker?.posts[0].type).toBe('open');
++  const log = ruleLog();
++  answer(worker, ready(worker, { files: threeFiles }), log);
++  changeSender('BRK');
++  answer(worker, worker.posts.at(-1), log);
++  press('.order-list .order-pick');
++  answer(worker, worker.posts.at(-1), log);
++  expect(get('.order-story')).not.toBeNull();
++  press('#decode .page-next');
++  const stale = worker.posts.at(-1);
++  expect(stale.view).toMatchObject({ orderId: 'BIG', page: 2, filters: { senderCompId: 'BRK' } });
++  press('#files li:first-child button');
++  expect(worker.posts.at(-1)).toEqual({ type: 'order', order: [1, 0, 2] });
++  busy();
++  expect(get('#file-label').textContent).toBe('3 files, 6 bytes');
++  emptyResults();
++  expect(get('#paste').disabled).toBe(true);
++  expect(get('#files').hidden).toBe(true);
++  expect(get('#close-button').hidden).toBe(true);
++  answer(worker, stale, log);
++  emptyResults();
++  worker.emit({ type: 'progress', step: 'Reading', bytesRead: 1, bytesTotal: 6, messages: 0 });
++  expect(get('#progress-text').textContent).toContain('Reading: 1 byte of 6 bytes');
++  const [a, b, c] = threeFiles;
++  const request = ready(worker, { files: [b, a, c] });
++  expect(fileNames()).toEqual(['b.log', 'a.log', 'c.log']);
++  expect(request.view).toEqual(defaultView());
++  answer(worker, request);
++  press('#files li:nth-child(2) button:first-of-type');
++  expect(worker.posts.at(-1)).toEqual({ type: 'order', order: [1, 0, 2] });
++  expect(ready(worker, { files: threeFiles }).view).toEqual(defaultView());
++  expect(fileNames()).toEqual(['a.log', 'b.log', 'c.log']);
++});
++
++test('test_filepage_cancel_during_reorder_empties_page', async () => {
++  await start();
++  const worker = choose(file('a'), file('b'));
++  expect(worker).toBeDefined();
++  const request = ready(worker, { files: threeFiles.slice(0, 2) });
++  press('#files li:first-child button');
++  press('#cancel-button');
++  expect(worker.terminate).toHaveBeenCalledOnce();
++  answer(worker, request);
++  worker.emit({ type: 'ready', file: 'stale', bytes: 1, messages: 0 });
++  emptyPage();
++  expect(get('#files').hidden).toBe(true);
++  expect(fileRows()).toHaveLength(0);
++  expect(get('#file-note').hidden).toBe(true);
++  expect(choose(file('retry'))).not.toBe(worker);
++});
++
++test('test_filepage_reorder_after_session_rule_clears_rules_with_note', async () => {
++  await start(true);
++  const worker = choose(file('a', ruleLog()), file('b', '\n'));
++  expect(worker).toBeDefined();
++  await worker.flush();
++  expect(get('.pair-switch').textContent).toBe('Read as one session');
++  press('.pair-switch');
++  await worker.flush();
++  expect(get('.pair-switch').textContent).toBe('Separate by SubID and LocationID');
++  press('#files li:first-child button');
++  const cleared = 'Session rules were cleared because the order of the files changed';
++  expect(get('#file-note').textContent).toBe(cleared);
++  await worker.flush();
++  expect(get('.pair-switch').textContent).toBe('Read as one session');
++  expect(get('#file-note').hidden).toBe(false);
++  expect(get('#file-note').textContent).toBe(cleared);
++  press('#files li:first-child button');
++  await worker.flush();
++  expect(get('#file-note').hidden).toBe(true);
++  press('.pair-switch');
++  await worker.flush();
++  press('#files li:first-child button');
++  await worker.flush();
++  expect(get('#file-note').textContent).toBe(cleared);
++  press('#close-button');
++  expect(get('#file-note').hidden).toBe(true);
++  expect(get('#file-note').textContent).toBe('');
++});
++
++test('test_filepage_reorder_without_session_rules_leaves_note_hidden', async () => {
++  await start();
++  const worker = choose(file('a'), file('b'));
++  expect(worker).toBeDefined();
++  answer(worker, ready(worker, { files: threeFiles.slice(0, 2) }));
++  press('#files li:first-child button');
++  expect(worker.posts.at(-1).type).toBe('order');
++  expect(get('#file-note').hidden).toBe(true);
++  answer(worker, ready(worker, { files: [threeFiles[1], threeFiles[0]] }));
++  expect(get('#file-note').hidden).toBe(true);
++});
++
++const damaged = () => file('archive.gz', Buffer.from('1f8b', 'hex'));
++
++test('test_filepage_damaged_gzip_retry_reopens_remaining_inputs', async () => {
++  await start(true);
++  const goodSameName = file('archive.gz', heartbeat('SAME NAME') + '\n');
++  const other = file('a.log', heartbeat('OTHER') + '\n');
++  const worker = choose(goodSameName, damaged(), other);
++  expect(worker).toBeDefined();
++  await worker.flush();
++  emptyPage();
++  expect(get('#file-note').textContent).toBe('archive.gz is damaged and cannot be read');
++  expect(get('#read-others').hidden).toBe(false);
++  expect(get('#file-note').nextElementSibling).toBe(get('#read-others'));
++  expect(get('#read-others').textContent).toBe('Read the other files');
++  press('#read-others');
++  const retry = worker.posts.at(-1);
++  expect(retry).toEqual({ type: 'open', files: [goodSameName, other] });
++  expect(retry.files[0]).toBe(goodSameName);
++  expect(retry.files[1]).toBe(other);
++  expect(get('#read-others').hidden).toBe(true);
++  await worker.flush();
++  expect(get('#file-label').textContent).toMatch(/^2 files, .+, 2 messages$/);
++});
++
++test('test_filepage_damaged_refusal_without_others_hides_retry', async () => {
++  await start(true);
++  const worker = choose(damaged(), file('good.log'));
++  expect(worker).toBeDefined();
++  await worker.flush();
++  expect(get('#read-others').hidden).toBe(false);
++  expect(choose(damaged())).toBe(worker);
++  expect(get('#read-others').hidden).toBe(true);
++  await worker.flush();
++  expect(get('#file-note').textContent).toContain('is damaged');
++  expect(get('#read-others').hidden).toBe(true);
++  expect(choose(file('binary.log', '\0'))).toBe(worker);
++  await worker.flush();
++  emptyPage();
++  expect(get('#file-note').textContent).toBe('binary.log is not a text file.');
++  expect(get('#read-others').hidden).toBe(true);
++});
++
++test('test_filepage_multi_cards_show_first_byte_file_and_local_line', async () => {
++  await start(true);
++  const good = heartbeat('SPLIT');
++  const bad = heartbeat('BAD').replace('58=BAD', '58=BAD!');
++  const worker = choose(file('z<mark>.log', good.slice(-3) + '\n'.repeat(1500) + bad), file('a<b>.log', 'header\n' + good.slice(0, -3)));
++  expect(worker).toBeDefined();
++  await worker.flush();
++  expect(places()).toEqual(['a<b>.log, line 2', 'z<mark>.log, line 1,501']);
++  expect(all('#decode .card .card-head + p.card-place')).toHaveLength(2);
++  expect(get('#decode .malformed .card-place').textContent).toBe('z<mark>.log, line 1,501');
++  expect(get('#decode .card-place *')).toBeNull();
++  const select = fileSelect();
++  select.selectedIndex = 2;
++  select.dispatchEvent(new Event('change', { bubbles: true }));
++  await worker.flush();
++  expect(places()).toEqual(['z<mark>.log, line 1,501']);
++});
++
++test('test_filepage_duplicate_file_filter_intersects_sender_filter', async () => {
++  await start(true);
++  const msg = (sender, seq) => frame('0', [[49, sender], [56, 'T'], [34, seq]]) + '\n';
++  const first = file('same.log', msg('A', 1));
++  const second = file('same.log', msg('A', 2) + msg('B', 1));
++  const worker = choose(second, first, file('z.log', msg('B', 2)));
++  expect(worker).toBeDefined();
++  await worker.flush();
++  expect([...fileSelect().options].map(option => option.textContent)).toEqual(['All', 'same.log', 'same.log (2)', 'z.log']);
++  expect(places()).toEqual(['same.log, line 1', 'same.log (2), line 1', 'same.log (2), line 2', 'z.log, line 1']);
++  const selectFile = value => {
++    const select = fileSelect();
++    select.value = value;
++    select.dispatchEvent(new Event('change', { bubbles: true }));
++  };
++  selectFile('same.log (2)');
++  expect(worker.posts.at(-1).view.filters).toEqual({ file: 'same.log (2)' });
++  await worker.flush();
++  expect(places()).toEqual(['same.log (2), line 1', 'same.log (2), line 2']);
++  changeSender('A');
++  expect(worker.posts.at(-1).view.filters).toEqual({ file: 'same.log (2)', senderCompId: 'A' });
++  await worker.flush();
++  expect(places()).toEqual(['same.log (2), line 1']);
++  selectFile('All');
++  expect(worker.posts.at(-1).view.filters).toEqual({ senderCompId: 'A' });
++  await worker.flush();
++  expect(places()).toEqual(['same.log, line 1', 'same.log (2), line 1']);
++});
++
++test('test_filepage_single_file_after_multi_hides_multi_controls', async () => {
++  await start(true);
++  const worker = choose(file('a', heartbeat('A') + '\n'), file('b', heartbeat('B')));
++  expect(worker).toBeDefined();
++  await worker.flush();
++  expect(get('#files').hidden).toBe(false);
++  expect(fileSelect()).toBeDefined();
++  expect(places()).toHaveLength(2);
++  const noMulti = () => {
++    expect(get('#files').hidden).toBe(true);
++    expect(fileRows()).toHaveLength(0);
++    expect(fileSelect()).toBeUndefined();
++    expect(places()).toEqual([]);
++  };
++  expect(choose(file('single.log', heartbeat('SINGLE')))).toBe(worker);
++  await worker.flush();
++  expect(get('#decode .card').textContent).toContain('SINGLE');
++  noMulti();
++  press('#close-button');
++  paste(heartbeat('PASTED'));
++  expect(get('#decode .card').textContent).toContain('PASTED');
++  noMulti();
++});
+-- 
+2.43.0
+
