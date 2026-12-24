@@ -5,7 +5,7 @@
 // their file when there is more than one. Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { render, draw } from "../src/render.js";
 import { filterOptions } from "../src/filters.js";
 import { createFileWork } from "../src/filework.js";

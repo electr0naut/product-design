@@ -1,7 +1,7 @@
 // FXL-31: only plain decimal numbers count in the trading summary, and reports left out for that reason
 // are counted (PRD v2.0 AC-068; design v2.0 section 21). Every figure was worked by hand.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { tradeSummary, leftOutFills } from "../src/summary.js";
 
 const S = "\x01";

@@ -1,7 +1,7 @@
 // FXL-25: single-byte text outside ASCII (PRD v1.4 TR-002; design v1.4 section 3, step 7).
 // BodyLength and CheckSum are computed here both ways, independently of the product.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { tradeSummary } from "../src/summary.js";
 
 const SOH = "\x01";

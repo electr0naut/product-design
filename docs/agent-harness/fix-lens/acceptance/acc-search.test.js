@@ -7,7 +7,7 @@
 // Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 import { parseQuery, matches } from "../src/filters.js";
 

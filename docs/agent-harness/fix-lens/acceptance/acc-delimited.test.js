@@ -4,7 +4,7 @@
 // unchanged. Every figure was worked by hand. Runs from the repo root.
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { READERS, readerFor } from "../src/readers/index.js";
 import { orderGroups } from "../src/orders.js";
 import { tradeSummary } from "../src/summary.js";

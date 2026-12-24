@@ -4,7 +4,7 @@
 // before this ticket, with a SendingTime on every message: without one, a second Logon numbered 1 is an
 // identical copy of the first and so no longer a restart.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { orderGroups } from "../src/orders.js";
 import { tradeSummary } from "../src/summary.js";
 

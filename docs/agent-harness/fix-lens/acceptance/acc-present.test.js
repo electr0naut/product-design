@@ -8,7 +8,7 @@ import { test, expect, vi } from "vitest";
 // the generated logs are many; a busy machine must not fail them on time alone
 vi.setConfig({ testTimeout: 60_000 });
 import { readFileSync } from "node:fs";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { render, draw } from "../src/render.js";
 import { present } from "../src/present.js";
 

@@ -3,7 +3,7 @@
 // section 47). Every expected text was worked by hand from the messages written here. Runs from the repo root.
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { orderGroups } from "../src/orders.js";
 import { orderBook } from "../src/orderbook.js";
 import { render } from "../src/render.js";

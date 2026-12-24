@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { analyse } from '../src/analyse.js';
+import { analyse } from '../src/interpret.js';
 import { createFileWork } from '../src/filework.js';
 import { setLanguage } from '../src/i18n/index.js';
 import en from '../src/i18n/en.js';

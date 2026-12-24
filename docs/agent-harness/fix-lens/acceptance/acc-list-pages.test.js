@@ -5,7 +5,7 @@
 // `render`. Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 
 // hundreds of rows drawn several times: a busy machine must not fail them on time alone

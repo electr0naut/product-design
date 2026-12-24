@@ -3,7 +3,7 @@
 // design v2.0 section 30). The logs were worked by hand from section 29. Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 
 const S = "\x01";

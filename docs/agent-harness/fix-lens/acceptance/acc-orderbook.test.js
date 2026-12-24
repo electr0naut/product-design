@@ -1,7 +1,7 @@
 // FXL-57: the order book without its checks (PRD v2.0 AC-089, AC-090, AC-095 to AC-097; design v2.0 section 47).
 // Every expected figure was worked by hand from the messages written here. Runs from the repo root.
 import { test, expect } from "vitest";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { orderGroups } from "../src/orders.js";
 import { orderBook } from "../src/orderbook.js";
 

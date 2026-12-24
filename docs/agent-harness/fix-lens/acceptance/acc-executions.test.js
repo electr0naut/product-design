@@ -1,7 +1,7 @@
 // FXL-23: executions with their executing party, and cancels and corrections wherever the execution stands
 // (PRD v1.4 AC-041 to AC-044; design v1.4 section 13). Every figure was worked by hand from section 13.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { tradeSummary } from "../src/summary.js";
 
 const S = "\x01";

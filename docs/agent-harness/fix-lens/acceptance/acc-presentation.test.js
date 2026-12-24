@@ -3,7 +3,7 @@
 // root. Order ids are checked by their text only, so these tests hold whether an id is plain text or a button.
 import { test, expect, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 
 const S = "\x01";

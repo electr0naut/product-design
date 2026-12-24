@@ -2,7 +2,7 @@
 // FXL-15: the story of one order (PRD v1.2 US-007; design v1.2 sections 8.2 and 12). Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 
 const S = "\x01";

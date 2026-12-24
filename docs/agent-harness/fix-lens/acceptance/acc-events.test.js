@@ -1,7 +1,7 @@
 // FXL-10: cancel and replace requests, trade cancels, trade corrections and order status (PRD v1.2 AC-009,
 // AC-010, TR-003; design v1.2 section 7 steps 4 to 6).
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { splitMessages } from "../src/framing.js";
 import { timeline } from "../src/timeline.js";
 import { executionKind } from "../src/execution.js";

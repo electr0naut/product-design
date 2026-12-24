@@ -4,7 +4,7 @@
 // Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { READERS, readerFor } from "../src/readers/index.js";
 import { render } from "../src/render.js";
 
@@ -178,16 +178,16 @@ const source = (name) => readFileSync(`src/${name}.js`, "utf8");
 const imports = (text) => [...text.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)].map((m) => m[1]);
 
 test("the layers: analyse reaches the readers through readers/index, which imports the two readers", () => {
-  expect(imports(source("analyse")).sort()).toEqual(["./orderbook.js", "./orders.js", "./readers/index.js"]);
+  expect(imports(source("interpret")).sort()).toEqual(["./orderbook.js", "./orders.js", "./readers/index.js"]);
   expect(imports(source("readers/index")).sort()).toEqual(["./delimited.js", "./fix.js"]);
 });
 
 test("the layers: the FIX reader imports the FIX modules and the limits, and nothing of the core or the page", () => {
-  const banned = ["../orders.js", "../summary.js", "../filters.js", "../paging.js", "../render.js", "../main.js", "../analyse.js", "./index.js"];
+  const banned = ["../orders.js", "../summary.js", "../filters.js", "../paging.js", "../render.js", "../main.js", "../interpret.js", "./index.js"];
   const found = imports(source("readers/fix"));
   expect(found.filter((path) => banned.includes(path))).toEqual([]);
   expect(found).toEqual(expect.arrayContaining(["../framing.js", "../facts.js"]));
   for (const name of ["facts", "framing", "decode", "validate", "groups", "execution", "sessions", "timeline", "dictionary"]) {
-    expect([name, imports(source(name)).filter((path) => /orders|summary|filters|paging|render|main|analyse|readers/.test(path))]).toEqual([name, []]);
+    expect([name, imports(source(name)).filter((path) => /orders|summary|filters|paging|render|main|interpret|readers/.test(path))]).toEqual([name, []]);
   }
 });

@@ -3,7 +3,7 @@
 // here and every expected number was worked out from how they are built. Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 
 const S = "\x01";

@@ -4,7 +4,7 @@
 // the ticket. The names of FIX and of the events are no texts and are the same in both languages.
 // Runs from the repo root.
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { checkLimits } from "../src/limits.js";
 import { createPieceReader } from "../src/pieces.js";
 import { fixReader } from "../src/readers/fix.js";

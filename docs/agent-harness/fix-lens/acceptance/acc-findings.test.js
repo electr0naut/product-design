@@ -2,7 +2,7 @@
 // The expected findings were computed in Python from the pinned Orchestra files and section 18, independently
 // of the product. `body` is the message without 8, 9 and 10; `index` counts from field 8 at 0.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { validate } from "../src/validate.js";
 import { decode } from "../src/decode.js";
 import { splitMessages } from "../src/framing.js";

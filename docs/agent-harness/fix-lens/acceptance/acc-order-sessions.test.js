@@ -1,7 +1,7 @@
 // FXL-55: an order belongs to its session (PRD v2.0 AC-088; design v2.0 section 45).
 // Every expected group follows from who sends each message and which session it is in; none comes from the product.
 import { test, expect } from "vitest";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { orderGroups } from "../src/orders.js";
 
 const S = "\x01";

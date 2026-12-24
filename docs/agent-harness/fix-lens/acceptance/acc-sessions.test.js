@@ -1,7 +1,7 @@
 // FXL-38: the sessions of a log (PRD v2.0 US-014: AC-074, AC-075; design v2.0 section 25). Every expected
 // value was worked by hand from section 25. Parties are written `COMP`, `COMP/SUB` or `COMP/SUB@LOCATION`.
 import { test, expect } from "vitest";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { splitMessages } from "../src/framing.js";
 import { sessions } from "../src/sessions.js";
 

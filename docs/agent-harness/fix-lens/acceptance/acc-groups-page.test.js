@@ -4,7 +4,7 @@
 // message as built here (8 is field 0, 9 is field 1, the body starts at field 7). Runs from the repo root.
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 
 const S = "\x01";

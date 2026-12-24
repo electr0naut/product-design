@@ -1,7 +1,7 @@
 // FXL-59: the same execution on two feeds, and status requests with their answers (PRD v2.0 AC-096, AC-092;
 // design v2.0 section 48). Every expected number is the position of a message written here. Runs from the repo root.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { orderGroups } from "../src/orders.js";
 import { orderBook } from "../src/orderbook.js";
 

@@ -1,7 +1,7 @@
 // FXL-9: the four delimiter forms and a delimiter inside a value (PRD v1.2 TR-002, design v1.2 section 3).
 // Every literal message was computed in Python, BodyLength and CheckSum over SOH, independently of the product.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const S = "\x01";
 const PIPE = "8=FIX.4.4|9=20|35=0|34=1|49=A|56=B|10=125|";

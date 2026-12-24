@@ -4,7 +4,7 @@
 // their fields have no tag unless a test says so. Every figure was worked by hand. Runs from the repo root.
 import { test, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { filterOptions, applyFilters } from "../src/filters.js";
 import { pageLabel } from "../src/paging.js";
 import { render } from "../src/render.js";
@@ -250,7 +250,7 @@ test("the layers: orders, summary, filters, paging and the page look up no FIX f
 });
 
 test("the layers: orders, summary, filters, paging and the page import no module that knows FIX", () => {
-  const allowed = new Set(["./limits.js", "./orders.js", "./summary.js", "./filters.js", "./paging.js", "./analyse.js", "./render.js", "./decimal.js", "./present.js", "./i18n/index.js"]);
+  const allowed = new Set(["./limits.js", "./orders.js", "./summary.js", "./filters.js", "./paging.js", "./interpret.js", "./render.js", "./decimal.js", "./present.js", "./i18n/index.js"]);
   for (const name of CORE) expect([name, imports(source(name)).filter((path) => !allowed.has(path))]).toEqual([name, []]);
   // the decimal module is the core's own: it imports nothing, so no FIX module comes in through it
   expect(imports(source("decimal"))).toEqual([]);

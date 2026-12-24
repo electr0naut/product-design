@@ -2,7 +2,7 @@
 // 8, 9 and 10). Every literal message was computed in Python, BodyLength and CheckSum over SOH, independently
 // of the product.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { splitMessages } from "../src/framing.js";
 
 const S = "\x01";

@@ -20,7 +20,7 @@ async function load() {
   vi.resetModules();
   const framing = await import('../src/framing.js');
   framing.splitMessages.mockClear();
-  const { analyse } = await import('../src/analyse.js');
+  const { analyse } = await import('../src/interpret.js');
   const { checkLimits } = await import('../src/limits.js');
   const { READERS } = await import('../src/readers/index.js');
   const i18n = await import('../src/i18n/index.js');

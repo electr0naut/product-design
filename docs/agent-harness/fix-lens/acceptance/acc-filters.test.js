@@ -1,6 +1,6 @@
 // FXL-13: the five filters (PRD v1.2 US-009; design v1.2 section 14).
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { filterOptions, applyFilters } from "../src/filters.js";
 
 const S = "\x01";

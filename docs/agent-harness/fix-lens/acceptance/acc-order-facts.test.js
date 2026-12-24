@@ -1,7 +1,7 @@
 // FXL-56: more order facts and the OrderStatusRequest event (PRD v2.0 AC-089, AC-090, AC-092; design v2.0 section 46).
 // Every expected value was read by hand from the messages written here. Runs from the repo root.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const S = "\x01";
 const enc = new TextEncoder();

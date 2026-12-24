@@ -7,7 +7,7 @@
 import { test, expect, vi, beforeEach } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { present } from "../src/present.js";
 import { createFileWork } from "../src/filework.js";
 

@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const V1 = "8=FIX.4.4|9=20|35=0|34=1|49=A|56=B|10=125|";
 const V2 = "8=FIX.4.4|9=20|35=0|34=2|49=A|56=B|10=126|";

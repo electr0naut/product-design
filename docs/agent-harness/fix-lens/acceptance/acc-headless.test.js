@@ -1,7 +1,7 @@
 // FXL-30: a line that looks like FIX and has no BeginString is a malformed message (PRD v2.0 AC-073, the
 // validation's finding FL-12; design v2.0 section 20). Expected values follow from the texts built here.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { splitMessages, checkMessage } from "../src/framing.js";
 import { checkLimits } from "../src/limits.js";
 

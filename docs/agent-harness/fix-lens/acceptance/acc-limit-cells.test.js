@@ -1,7 +1,7 @@
 // FXL-92: the cells of a delimited text are limited to 1,000,000: those of the header
 // and of every row, counted as the reader cuts them and before any record is built.
 import { afterEach, expect, test } from 'vitest';
-import { analyse } from '../src/analyse.js';
+import { analyse } from '../src/interpret.js';
 import { delimitedReader, MAX_CELLS } from '../src/readers/delimited.js';
 import { readerFor } from '../src/readers/index.js';
 import { setLanguage } from '../src/i18n/index.js';

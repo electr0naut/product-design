@@ -3,7 +3,7 @@
 // Every figure was worked by hand from sections 25 to 28 for the logs written here. Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { applyFilters } from "../src/filters.js";
 import { render } from "../src/render.js";
 

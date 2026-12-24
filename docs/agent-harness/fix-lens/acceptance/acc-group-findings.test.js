@@ -3,7 +3,7 @@
 // and 19 and the pinned dictionary. Positions are counted in the message as built here: 8 is field 0, 9 is
 // field 1, then 35, 49, 56, 34, 52, so the body starts at field 7.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { decode } from "../src/decode.js";
 import { splitMessages } from "../src/framing.js";
 import { readGroups } from "../src/groups.js";

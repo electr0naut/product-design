@@ -6,7 +6,7 @@ import { test, expect, vi } from "vitest";
 // the generated logs are many; a busy machine must not fail them on time alone
 vi.setConfig({ testTimeout: 60_000 });
 import { serialize } from "node:v8";
-import { analyse, analyseRecords, reanalyse } from "../src/analyse.js";
+import { analyse, analyseRecords, reanalyse } from "../src/interpret.js";
 import { createPieceReader } from "../src/pieces.js";
 import { coreRecord, valueOf, identityOf, textOf, KEPT_TAGS } from "../src/core.js";
 import { tradeSummary, leftOutFills } from "../src/summary.js";

@@ -1,7 +1,7 @@
 // FXL-41: a ResendRequest matched to its answer (PRD v2.0 AC-081; design v2.0 section 28). Every expected
 // range was worked by hand. CLI asks; BRK answers. Runs are [from, to] pairs, ascending.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const S = "\x01";
 const enc = new TextEncoder();

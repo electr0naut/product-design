@@ -1,7 +1,7 @@
 // FXL-43: what the FIX reader says about each record (PRD v2.0 US-019, AC-100; design v2.0 sections 34 and 36).
 // Every expected value was read by hand from the messages written here. Runs from the repo root.
 import { test, expect } from "vitest";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { facts } from "../src/facts.js";
 
 const S = "\x01";

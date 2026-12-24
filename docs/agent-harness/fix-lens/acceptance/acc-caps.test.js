@@ -4,7 +4,7 @@
 // for `Worker` that runs the real file work. Runs from the repo root.
 import { test, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { present } from "../src/present.js";
 import { createFileWork } from "../src/filework.js";
 import { setLanguage } from "../src/i18n/index.js";

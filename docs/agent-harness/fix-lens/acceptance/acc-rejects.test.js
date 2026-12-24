@@ -1,7 +1,7 @@
 // FXL-50: rejects name their message, the tag or message type, and the reason (PRD v2.0 AC-087; design
 // v2.0 section 29). Worked by hand; names and meanings were read from the dictionary of each version.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const S = "\x01";
 const enc = new TextEncoder();

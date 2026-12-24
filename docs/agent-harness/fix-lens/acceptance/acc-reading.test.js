@@ -459,7 +459,7 @@ test("the piece reader and a pasted log stop counting in the same way", async ()
   vi.resetModules();
   const { createPieceReader } = await import("../src/pieces.js");
   const { checkLimits } = await import("../src/limits.js");
-  const { analyse } = await import("../src/analyse.js");
+  const { analyse } = await import("../src/interpret.js");
   const line = `${hb(1)}\n`;
   const reader = createPieceReader({ bytes: 1_000_000, messages: 5 });
   expect(reader.push(utf8(line.repeat(3))).refused).toBeNull();

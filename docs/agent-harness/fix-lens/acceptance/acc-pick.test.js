@@ -3,7 +3,7 @@
 // (PRD v1.4 AC-036, AC-045; design v1.4 sections 8.2, 12 and 13). Runs from the repo root.
 import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render } from "../src/render.js";
 
 const S = "\x01";

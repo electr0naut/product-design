@@ -1,7 +1,7 @@
 // FXL-19: performance at the v1.3 size (PRD v1.3 TR-005; design v1.3 section 9). The log is built here, and the
 // counts it must give were worked out from how it is built, not from the product.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { orderGroups } from "../src/orders.js";
 import { tradeSummary } from "../src/summary.js";
 import { applyFilters } from "../src/filters.js";

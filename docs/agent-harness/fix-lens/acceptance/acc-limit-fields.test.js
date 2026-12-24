@@ -2,7 +2,7 @@
 // A field is one piece between separators of a candidate that begins with 8=FIX,
 // whatever it holds: 8, 9 and 10 count, and so does a piece with no '=' or a bad tag.
 import { afterEach, expect, test } from 'vitest';
-import { analyse } from '../src/analyse.js';
+import { analyse } from '../src/interpret.js';
 import { checkMessage, frameLog, MESSAGE_FIELDS, splitMessages } from '../src/framing.js';
 import { checkLimits } from '../src/limits.js';
 import { createPieceReader, FILE_COUNT_LIMITS, FILE_LIMITS } from '../src/pieces.js';

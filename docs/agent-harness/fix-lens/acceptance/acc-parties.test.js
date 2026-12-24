@@ -1,7 +1,7 @@
 // FXL-22: ids are read within their parties (PRD v1.4 AC-035, AC-036, AC-051; design v1.4 section 12).
 // Every expected group follows from who sends each message; none comes from the product.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { orderGroups, findOrder } from "../src/orders.js";
 import { applyFilters } from "../src/filters.js";
 

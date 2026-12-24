@@ -1,7 +1,7 @@
 // FXL-48: late heartbeats and test requests (PRD v2.0 AC-083, AC-084; design v2.0 section 29). Every time
 // difference was worked by hand. CLI opens the session, so CLI is end a and the session's id is 1.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const S = "\x01";
 const enc = new TextEncoder();

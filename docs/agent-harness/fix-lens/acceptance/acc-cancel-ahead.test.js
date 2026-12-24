@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, test } from 'vitest';
-import { analyse, reanalyse } from '../src/analyse.js';
+import { analyse, reanalyse } from '../src/interpret.js';
 import { createFileWork } from '../src/filework.js';
 import { parse, quotient } from '../src/decimal.js';
 import { orderBook } from '../src/orderbook.js';

@@ -2,7 +2,7 @@
 // The records are written by hand and have no FIX fields at all, so a module that still looks for a tag finds nothing.
 // Every figure was worked by hand. Runs from the repo root.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { orderGroups, findOrder } from "../src/orders.js";
 import { tradeSummary, leftOutFills } from "../src/summary.js";
 

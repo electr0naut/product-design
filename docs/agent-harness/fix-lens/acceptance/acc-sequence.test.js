@@ -2,7 +2,7 @@
 // Every expected event was worked by hand from sections 7 and 26. No two messages here are identical, and no
 // log has a ResendRequest except where only its count is read.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { splitMessages } from "../src/framing.js";
 import { sessions } from "../src/sessions.js";
 import { timeline } from "../src/timeline.js";

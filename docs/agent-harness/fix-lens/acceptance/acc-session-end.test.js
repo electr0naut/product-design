@@ -1,7 +1,7 @@
 // FXL-49: logouts, the clean end, restarts and RestartWithoutLogout (PRD v2.0 AC-085, AC-086; design v2.0
 // section 29). Worked by hand. CLI opens the session, so CLI is end a and the session's id is 1.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const S = "\x01";
 const enc = new TextEncoder();

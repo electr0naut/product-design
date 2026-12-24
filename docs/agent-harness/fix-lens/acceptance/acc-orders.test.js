@@ -1,6 +1,6 @@
 // FXL-11: grouping messages into orders (PRD v1.2 AC-035; design v1.2 section 12).
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { orderGroups, findOrder } from "../src/orders.js";
 
 const S = "\x01";

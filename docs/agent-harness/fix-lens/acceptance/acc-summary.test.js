@@ -1,7 +1,7 @@
 // FXL-12: the trading summary (PRD v1.2 US-008; design v1.2 section 13).
 // The expected figures were computed by an independent Python implementation of section 13.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { tradeSummary } from "../src/summary.js";
 
 const S = "\x01";

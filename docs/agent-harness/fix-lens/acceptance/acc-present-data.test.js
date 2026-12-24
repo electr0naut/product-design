@@ -4,7 +4,7 @@ import { test, expect, vi } from "vitest";
 
 // the generated logs are many; a busy machine must not fail them on time alone
 vi.setConfig({ testTimeout: 60_000 });
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { present } from "../src/present.js";
 
 const S = "\x01";

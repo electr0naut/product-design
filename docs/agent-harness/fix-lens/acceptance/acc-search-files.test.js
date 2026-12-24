@@ -8,7 +8,7 @@ import { test, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { gzipSync } from "node:zlib";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { render, draw } from "../src/render.js";
 import { present } from "../src/present.js";
 import { createFileWork } from "../src/filework.js";

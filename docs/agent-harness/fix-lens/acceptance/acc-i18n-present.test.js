@@ -6,7 +6,7 @@
 // ticket. Runs from the repo root.
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { analyse, reanalyse } from "../src/analyse.js";
+import { analyse, reanalyse } from "../src/interpret.js";
 import { present } from "../src/present.js";
 import { render, draw } from "../src/render.js";
 import { pageLabel } from "../src/paging.js";

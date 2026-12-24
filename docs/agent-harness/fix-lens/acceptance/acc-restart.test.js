@@ -1,7 +1,7 @@
 // FXL-24: a session that starts again at 1 (PRD v1.4 TR-003; design v1.4 section 7, step 1).
 // Every expected gap follows from the sequence numbers written in the test.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 
 const S = "\x01";
 function fixmsg(begin, fields) {

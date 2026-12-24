@@ -110,7 +110,7 @@ test("index.html says no-referrer itself, once, after the policy", () => {
 
 // ---------- the builder publishes a written list of files (AC-200) ----------
 
-const SOURCE = ["analyse.js", "core.js", "decimal.js", "decode.js", "dictionary.js", "dictionary/LICENSE", "dictionary/SOURCE.md",
+const SOURCE = ["interpret.js", "core.js", "decimal.js", "decode.js", "dictionary.js", "dictionary/LICENSE", "dictionary/SOURCE.md",
   "dictionary/fix42.js", "dictionary/fix44.js", "execution.js", "facts.js", "filework.js", "filters.js", "framing.js", "groups.js",
   "i18n/en.js", "i18n/es.js", "i18n/index.js", "limits.js", "main.js", "orderbook.js", "orders.js", "paging.js", "pieces.js",
   "present.js", "readers/delimited.js", "readers/fix.js", "readers/index.js", "render.js", "sessions.js", "summary.js", "timeline.js",

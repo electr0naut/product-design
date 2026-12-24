@@ -2,7 +2,7 @@
 // (design section 13, "found, cancelled: nothing changes. Map its own key to cancelled"; section 21).
 // Every figure was worked by hand.
 import { test, expect } from "vitest";
-import { analyse } from "../src/analyse.js";
+import { analyse } from "../src/interpret.js";
 import { tradeSummary, leftOutFills } from "../src/summary.js";
 
 const S = "\x01";

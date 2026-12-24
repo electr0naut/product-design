@@ -1,7 +1,7 @@
 // FXL-92: a field value is read as a number only when it has at most 64 characters.
 // A longer one is treated at each place as a value that is not a number is treated there.
 import { expect, test } from 'vitest';
-import { analyse } from '../src/analyse.js';
+import { analyse } from '../src/interpret.js';
 import { exact, isDecimal, NUMBER_CHARS, parse, text } from '../src/decimal.js';
 import { present } from '../src/present.js';
 import { checkValue } from '../src/validate.js';

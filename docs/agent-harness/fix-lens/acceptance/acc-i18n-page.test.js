@@ -528,7 +528,7 @@ describe("a file", () => {
     const firstView = w.posted.at(-1);
     expect(firstView.type).toBe("view");
     // what the worker would present: the same log, presented in the page's module graph and so in its language
-    const { analyse } = await import("../src/analyse.js");
+    const { analyse } = await import("../src/interpret.js");
     const { present } = await import("../src/present.js");
     w.answer({ type: "presented", id: firstView.id, presented: present(analyse(LOG), undefined, LOG) });
     expect(shownEl("#progress")).toBe(false);

@@ -48,7 +48,7 @@ function headers() {
 describe('the release folder (AC-164)', () => {
   test('holds the page, its modules, the headers and the list of hashes, and nothing else', () => {
     const source = ["styles.css", ...[
-      "src/analyse.js",
+      "src/interpret.js",
       "src/core.js",
       "src/decimal.js",
       "src/decode.js",
