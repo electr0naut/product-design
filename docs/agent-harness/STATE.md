@@ -1,10 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-24T04:57:15+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-24T05:51:14+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261224-3: unblocked t_9d4d1e42 (FXL-98 · reviewer) [commit fcafe6998e5b, 2026-12-24T03:53:23+00:00, signature: by a listed key]
+- finished: FXL-98
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -123,7 +123,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-94** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-95** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-96** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-98** (open): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: running, triage: done
+- **FXL-98** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 
 ## Blocks
 - none
@@ -132,10 +132,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - none
 
 ## Last hidden-suite result
-{'ticket': 'FXL-96', 'enabled': True, 'passed': 1400, 'total': 1400, 'regressions': [], 'trusted_main': 'e100ffa1da4f2a849f0e4756ca04c591eb77c701'}
+{'ticket': 'FXL-98', 'enabled': True, 'passed': 1400, 'total': 1400, 'regressions': [], 'trusted_main': 'fe7ecc5437a3ed4319a4c56288e6b600976c1a5b'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-24 05:10 +0100: 1 calls, $1.16 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
