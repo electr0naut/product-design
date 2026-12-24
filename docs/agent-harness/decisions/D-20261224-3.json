@@ -1,0 +1,7 @@
+{
+  "id": "D-20261224-3",
+  "action": "unblock_once",
+  "key": "FXL-98",
+  "card": "t_9d4d1e42",
+  "reason": "The review of FXL-98 (head fe7ecc5437a3ed4319a4c56288e6b600976c1a5b, gates passed, no AC missing) never ran: both claude -p calls failed because the Claude login on the host had expired ('this login reached its time limit and cannot be renewed'). Ubay Gonzalez signed in again on 2026-12-24 and a test call answered without error. One retry of the review card; nothing else changes."
+}
