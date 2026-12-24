@@ -1,11 +1,10 @@
 # Harness state
 
-Written by the runner at 2026-12-24T04:04:39+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-24T04:27:28+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- decision applied D-20261224-1: refreshed the fix-lens copies from 65c5ef763c3f: design sha256 d8c1a719d75f, 95 hidden test files [commit 3b64fb1d42a8, 2026-12-24T03:02:38+00:00, signature: by a listed key]
-- decision applied D-20261224-2: loaded 1 ticket(s) from 65c5ef763c3f. FXL-98: triage t_a27466b3, gate t_03883170, triage waits on accept FXL-96 [commit 3b64fb1d42a8, 2026-12-24T03:02:38+00:00, signature: by a listed key]
+- FXL-98: the review is retrying once after a Claude fault, at 2026-12-24 04:32 +0100
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -124,7 +123,8 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-94** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-95** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-96** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-98** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
+- **FXL-98** (open): gatekeeper: done, implementer: done, planner: done, reviewer: scheduled, scribe: todo, triage: done
+  - **retrying once after a Claude fault, at 2026-12-24 04:32 +0100**
 
 ## Blocks
 - none
