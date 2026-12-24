@@ -1,0 +1,10 @@
+{
+  "id": "D-20261224-2",
+  "action": "load_tickets",
+  "key": "FXL-98",
+  "tickets": [
+    "FXL-98"
+  ],
+  "commit": "65c5ef763c3fd174b42df274b4086f0916e1a41e",
+  "reason": "FXL-98, blocked by FXL-96, which is finished. Ticket requested by Ubay Gonzalez on 2026-12-24 ('Queue the rename'), to run before FXL-97 ('Run FXL-98 first'). Loaded alone; copies refreshed from this commit by D-20261224-1. Nothing is held."
+}
