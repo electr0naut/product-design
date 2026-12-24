@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-24T04:27:28+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-24T04:35:49+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- FXL-98: the review is retrying once after a Claude fault, at 2026-12-24 04:32 +0100
+- FXL-98: the wait for Claude ended
+- block: FXL-98 · reviewer
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -123,11 +124,10 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-94** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-95** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-96** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
-- **FXL-98** (open): gatekeeper: done, implementer: done, planner: done, reviewer: scheduled, scribe: todo, triage: done
-  - **retrying once after a Claude fault, at 2026-12-24 04:32 +0100**
+- **FXL-98** (open): gatekeeper: done, implementer: done, planner: done, reviewer: blocked, scribe: todo, triage: done
 
 ## Blocks
-- none
+- FXL-98 · reviewer (`t_9d4d1e42`), head `fe7ecc5437a3ed4319a4c56288e6b600976c1a5b`: reviewer runner failed: claude -p failed: subtype=success error=True
 
 ## Holds
 - none
