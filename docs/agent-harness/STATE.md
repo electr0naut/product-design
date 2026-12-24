@@ -1,10 +1,11 @@
 # Harness state
 
-Written by the runner at 2026-12-20T10:32:13+0100. Host-only copy: `state.json`.
+Written by the runner at 2026-12-24T04:04:39+0100. Host-only copy: `state.json`.
 Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 
 ## What changed
-- finished: FXL-96
+- decision applied D-20261224-1: refreshed the fix-lens copies from 65c5ef763c3f: design sha256 d8c1a719d75f, 95 hidden test files [commit 3b64fb1d42a8, 2026-12-24T03:02:38+00:00, signature: by a listed key]
+- decision applied D-20261224-2: loaded 1 ticket(s) from 65c5ef763c3f. FXL-98: triage t_a27466b3, gate t_03883170, triage waits on accept FXL-96 [commit 3b64fb1d42a8, 2026-12-24T03:02:38+00:00, signature: by a listed key]
 
 ## Tickets
 - **SMK-1** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
@@ -123,6 +124,7 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 - **FXL-94** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-95** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
 - **FXL-96** (finished): gatekeeper: done, implementer: done, planner: done, reviewer: done, scribe: done, triage: done
+- **FXL-98** (open): gatekeeper: todo, implementer: todo, planner: todo, reviewer: todo, scribe: todo, triage: running
 
 ## Blocks
 - none
@@ -134,17 +136,17 @@ Kit: `043a7b31052d44b4c4af2a412c4387db6b2b5617`
 {'ticket': 'FXL-96', 'enabled': True, 'passed': 1400, 'total': 1400, 'regressions': [], 'trusted_main': 'e100ffa1da4f2a849f0e4756ca04c591eb77c701'}
 
 ## Claude's usage windows
-- `five_hour`, resets 2026-12-20 14:00 +0100: 2 calls, $1.84 so far; last answer `allowed` (isUsingOverage False, overageResetsAt 1798761600, overageStatus allowed)
+- none open (as far as the review calls say)
 
 ## Profiles
 | profile | default | fallbacks |
 |---|---|---|
-| triage | qwen3.7-plus | deepseek-flash (deepseek) |
-| planner | gpt-6.2-sol | qwen3.7-plus (alibaba-token-plan), deepseek-flash (deepseek) |
-| implementer | gpt-6.2-sol | deepseek-v4.1-flash-1017 (alibaba-token-plan), qwen4-max (alibaba-token-plan), deepseek-flash (deepseek) |
-| gatekeeper | deepseek-flash | qwen3.7-plus (alibaba-token-plan) |
-| reviewer | deepseek-flash | qwen3.7-plus (alibaba-token-plan) |
-| scribe | deepseek-flash | qwen3.7-plus (alibaba-token-plan) |
+| triage | deepseek-flash |  |
+| planner | gpt-6.2-sol |  |
+| implementer | gpt-6.2-sol |  |
+| gatekeeper | deepseek-flash |  |
+| reviewer | deepseek-flash |  |
+| scribe | deepseek-flash |  |
 
 ## Instructions without a report
 - none
